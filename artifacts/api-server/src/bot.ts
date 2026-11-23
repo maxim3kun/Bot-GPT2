@@ -996,8 +996,8 @@ export function startBot(): void {
                   : "⚠️ Paper trading is unavailable: encrypted storage is not ready.");
               } else if (started.status === "market_unavailable") {
                 await interaction.editReply(fr
-                  ? "⚠️ Les trois marchés Binance n’ont pas fourni assez de bougies synchronisées. Aucun test n’a été démarré."
-                  : "⚠️ Binance did not provide enough synchronized candles for all three markets. No test was started.");
+                  ? "⚠️ Aucune paire EUR éligible n’a fourni assez de bougies horaires synchronisées. Aucun test n’a été démarré."
+                  : "⚠️ No eligible EUR pair supplied enough synchronized hourly candles. No test was started.");
               } else {
                 await interaction.editReply(fr
                   ? "⚠️ Impossible d’enregistrer ce paper trading. Aucun ordre réel n’a été passé."

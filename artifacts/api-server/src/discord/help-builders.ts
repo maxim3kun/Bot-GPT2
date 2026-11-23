@@ -919,12 +919,12 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
           it: "Confronta una regola fissa di medie mobili 24 h / 72 h con compra e mantieni, usando candele pubbliche Binance in euro. Include commissioni, slippage ipotetici e una verifica sugli ultimi 20%; non è una previsione.",
         }[tl] ?? "" },
         { name: "`/crypto pilote demarrer` · `solde` · `arreter`", value: {
-          en: "Bot-owner-only €10 automatic paper test across BTC, ETH and SOL for up to 30 days. Public Binance candles, assumed costs and a fixed rule; no real orders.",
-          fr: "Test automatique fictif de 10 €, réservé au propriétaire du bot, sur BTC, ETH et SOL pendant 30 jours maximum. Bougies publiques et règle fixe; aucun ordre réel.",
-          es: "Ejecuta en privado una prueba automática ficticia de 10 € en BTC, ETH y SOL durante un máximo de 30 días. Usa velas públicas de Binance, costes supuestos y una regla fija; sin órdenes reales.",
-          de: "Führt privat einen automatischen Paper-Test mit 10 € in BTC, ETH und SOL für höchstens 30 Tage aus. Öffentliche Binance-Kerzen, angenommene Kosten und feste Beispielregel; keine echten Aufträge.",
-          pt: "Executa em privado um teste automático fictício de 10 € em BTC, ETH e SOL por até 30 dias. Usa velas públicas da Binance, custos estimados e regra fixa; sem ordens reais.",
-          it: "Esegue in privato un test automatico simulato da 10 € su BTC, ETH e SOL per un massimo di 30 giorni. Usa candele pubbliche Binance, costi ipotetici e regola fissa; nessun ordine reale.",
+          en: "Bot-owner-only €10 automatic paper test for up to 30 days. Ranks liquid EUR spot pairs by confirmed hourly trend and 24 h / 7 d momentum; assumes costs and stops at 20% drawdown. No real orders or profit guarantee.",
+          fr: "Test fictif automatique de 10 €, réservé au propriétaire du bot, pendant 30 jours max. Classe les paires EUR liquides selon la tendance horaire et le momentum 24 h / 7 j; coûts supposés, arrêt à 20 % de recul. Aucun ordre réel ni gain garanti.",
+          es: "Prueba ficticia automática privada de 10 € por hasta 30 días. Clasifica pares EUR líquidos por tendencia horaria y momentum de 24 h / 7 d; costes estimados y parada con una caída del 20 %. Sin órdenes reales ni ganancias garantizadas.",
+          de: "Privater automatischer Paper-Test mit 10 € für höchstens 30 Tage. Bewertet liquide EUR-Spotpaare nach bestätigtem Stundentrend und 24-h-/7-Tage-Momentum; angenommene Kosten, Stopp bei 20 % Rückgang. Keine echten Aufträge oder Gewinnzusage.",
+          pt: "Teste fictício automático privado de 10 € por até 30 dias. Classifica pares EUR líquidos por tendência horária confirmada e momentum de 24 h / 7 d; custos estimados e paragem com queda de 20 %. Sem ordens reais nem garantia de lucro.",
+          it: "Test simulato automatico privato da 10 € per massimo 30 giorni. Classifica le coppie EUR liquide per trend orario confermato e momentum 24 h / 7 g; costi ipotetici e stop al 20% di ribasso. Nessun ordine reale né garanzia di profitto.",
         }[tl] ?? "" },
       );
       break;

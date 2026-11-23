@@ -6,25 +6,25 @@ import {
 import { logger } from "../lib/logger.js";
 import { CRYPTO_ASSETS, isCryptoAsset, type CryptoAsset } from "./crypto-simulator.js";
 import {
-  createBinanceHourlyCandleProvider, CRYPTO_STRATEGY, type HourlyCandle,
+  createBinanceLiquidEurPaperMarketProvider, CRYPTO_PAPER_MARKET_FILTERS,
+  CRYPTO_STRATEGY, isEligibleBinanceEurSpotSymbol, type HourlyCandle,
 } from "./crypto-strategy.js";
 import { DISCORD_OWNER_ID } from "./owner.js";
 
 export const CRYPTO_PAPER_AUTOPILOT_DAYS = 30;
 export const CRYPTO_PAPER_AUTOPILOT_DURATION_MS = CRYPTO_PAPER_AUTOPILOT_DAYS * 24 * 60 * 60 * 1000;
 export const CRYPTO_PAPER_AUTOPILOT_POLL_MS = 5 * 60_000;
-const CANDLE_LOOKBACK = 800; // 30 days plus strategy warm-up.
 const MAX_TRADES_RETAINED = 50;
 const HOUR_MS = 60 * 60 * 1000;
-const ASSETS = Object.keys(CRYPTO_ASSETS) as CryptoAsset[];
 
 export type CryptoPaperAutopilotStatus = "running" | "stopped" | "finished";
 export type CryptoPaperAutopilotTradeReason =
-  | "bullish_cross" | "bearish_cross" | "stronger_trend" | "expired" | "stopped";
+  | "trend_entry" | "bullish_cross" | "bearish_cross" | "stronger_trend"
+  | "risk_limit" | "expired" | "stopped";
 
 export interface CryptoPaperAutopilotTrade {
   side: "buy" | "sell";
-  asset: CryptoAsset;
+  asset: string;
   at: number;
   priceEur: number;
   quantity: number;
@@ -39,7 +39,7 @@ export interface CryptoPaperAutopilotAccount {
   status: CryptoPaperAutopilotStatus;
   budgetEur: 10;
   cashEur: number;
-  asset: CryptoAsset | null;
+  asset: string | null;
   quantity: number;
   startedAt: string;
   endsAt: string;
@@ -72,7 +72,7 @@ type CryptoPaperAutopilotCollection = Pick<
   "find" | "findOne" | "updateOne"
 >;
 
-export type CryptoPaperMarket = Record<CryptoAsset, HourlyCandle[]>;
+export type CryptoPaperMarket = Record<string, HourlyCandle[]>;
 
 type Dependencies = {
   ownerId: () => string;
@@ -81,7 +81,7 @@ type Dependencies = {
   hash: (value: string) => string;
   encrypt: (value: string) => string;
   decrypt: (value: string) => string;
-  market: () => Promise<CryptoPaperMarket>;
+  market: (requiredSymbols?: string[]) => Promise<CryptoPaperMarket>;
   now: () => Date;
 };
 
@@ -103,14 +103,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isPaperAsset(value: unknown): value is string {
+  return isCryptoAsset(value) || isEligibleBinanceEurSpotSymbol(value);
+}
+
+function symbolForAsset(asset: string): string {
+  if (isCryptoAsset(asset)) {
+    const legacySymbols: Record<CryptoAsset, string> = {
+      btc: "BTCEUR", eth: "ETHEUR", sol: "SOLEUR",
+    };
+    return legacySymbols[asset];
+  }
+  return asset;
+}
+
+function marketKeyForAsset(market: CryptoPaperMarket, asset: string): string | null {
+  if (Object.hasOwn(market, asset)) return asset;
+  const symbol = symbolForAsset(asset);
+  return Object.hasOwn(market, symbol) ? symbol : null;
+}
+
+function assetLabel(asset: string): string {
+  if (isCryptoAsset(asset)) {
+    const legacy = CRYPTO_ASSETS[asset];
+    return `${legacy.name} (${legacy.ticker}/EUR)`;
+  }
+  const base = asset.slice(0, -3);
+  return `${base} (${base}/EUR)`;
+}
+
 function isTrade(value: unknown): value is CryptoPaperAutopilotTrade {
   if (!isRecord(value)) return false;
-  return (value.side === "buy" || value.side === "sell") && isCryptoAsset(value.asset) &&
+  return (value.side === "buy" || value.side === "sell") && isPaperAsset(value.asset) &&
     Number.isFinite(value.at) && Number.isFinite(value.priceEur) && Number(value.priceEur) > 0 &&
     Number.isFinite(value.quantity) && Number(value.quantity) > 0 &&
     Number.isFinite(value.feeEur) && Number(value.feeEur) >= 0 &&
     Number.isFinite(value.slippageEur) && Number(value.slippageEur) >= 0 &&
-    ["bullish_cross", "bearish_cross", "stronger_trend", "expired", "stopped"].includes(String(value.reason));
+    ["trend_entry", "bullish_cross", "bearish_cross", "stronger_trend", "risk_limit", "expired", "stopped"]
+      .includes(String(value.reason));
 }
 
 function isAccount(value: unknown): value is CryptoPaperAutopilotAccount {
@@ -120,9 +150,9 @@ function isAccount(value: unknown): value is CryptoPaperAutopilotAccount {
     ["running", "stopped", "finished"].includes(String(value.status)) &&
     value.budgetEur === 10 &&
     Number.isFinite(value.cashEur) && Number(value.cashEur) >= 0 && Number(value.cashEur) <= 10 &&
-    (value.asset === null || isCryptoAsset(value.asset)) &&
+    (value.asset === null || isPaperAsset(value.asset)) &&
     Number.isFinite(value.quantity) && Number(value.quantity) >= 0 &&
-    ((value.asset === null && value.quantity === 0) || (isCryptoAsset(value.asset) && Number(value.quantity) > 0)) &&
+    ((value.asset === null && value.quantity === 0) || (isPaperAsset(value.asset) && Number(value.quantity) > 0)) &&
     typeof value.startedAt === "string" && Number.isFinite(Date.parse(value.startedAt)) &&
     typeof value.endsAt === "string" && Number.isFinite(Date.parse(value.endsAt)) &&
     (value.stoppedAt === undefined || typeof value.stoppedAt === "string") &&
@@ -148,15 +178,16 @@ function meanClose(candles: HourlyCandle[], end: number, window: number): number
 }
 
 function validateMarket(market: CryptoPaperMarket): HourlyCandle[] {
-  const base = market.btc;
+  const assets = Object.keys(market);
+  if (!assets.length || assets.some(asset => !isPaperAsset(asset))) {
+    throw new Error("Binance returned no eligible EUR spot markets");
+  }
+  const base = market[assets[0]!];
   if (!Array.isArray(base) || base.length < CRYPTO_STRATEGY.slowWindow + 2) {
     throw new Error("Insufficient common Binance candle history");
   }
-  const indexes = Object.fromEntries(ASSETS.map(asset => [
-    asset,
-    new Map(market[asset].map((candle, index) => [candle.openTime, index])),
-  ])) as Record<CryptoAsset, Map<number, number>>;
-  const common = base.filter(candle => ASSETS.every(asset => indexes[asset].has(candle.openTime)));
+  const indexes = marketIndexes(market);
+  const common = base.filter(candle => assets.every(asset => indexes[asset]!.has(candle.openTime)));
   if (common.length < CRYPTO_STRATEGY.slowWindow + 2) throw new Error("Insufficient synchronized market history");
   for (let index = 1; index < common.length; index++) {
     if (common[index]!.openTime - common[index - 1]!.openTime !== HOUR_MS) {
@@ -167,27 +198,32 @@ function validateMarket(market: CryptoPaperMarket): HourlyCandle[] {
 }
 
 function marketIndexes(market: CryptoPaperMarket) {
-  return Object.fromEntries(ASSETS.map(asset => [
+  return Object.fromEntries(Object.keys(market).map(asset => [
     asset,
     new Map(market[asset].map((candle, index) => [candle.openTime, index])),
-  ])) as Record<CryptoAsset, Map<number, number>>;
+  ])) as Record<string, Map<number, number>>;
 }
 
-type Signal = { asset: CryptoAsset; bullish: boolean; bearish: boolean; strength: number };
-function signalAt(market: CryptoPaperMarket, indexes: Record<CryptoAsset, Map<number, number>>,
-  asset: CryptoAsset, executionOpenTime: number): Signal | null {
+type Signal = { asset: string; bullish: boolean; bearish: boolean; strength: number };
+function signalAt(market: CryptoPaperMarket, indexes: Record<string, Map<number, number>>,
+  asset: string, executionOpenTime: number): Signal | null {
   const candles = market[asset], index = indexes[asset].get(executionOpenTime - HOUR_MS);
-  if (index === undefined || index < CRYPTO_STRATEGY.slowWindow + 1) return null;
+  const momentumWindow = 24;
+  const relativeStrengthWindow = 168;
+  if (index === undefined || index < Math.max(CRYPTO_STRATEGY.slowWindow + 1, relativeStrengthWindow)) return null;
   const fast = CRYPTO_STRATEGY.fastWindow, slow = CRYPTO_STRATEGY.slowWindow;
-  const previousFast = meanClose(candles, index - 1, fast);
-  const previousSlow = meanClose(candles, index - 1, slow);
   const currentFast = meanClose(candles, index, fast);
   const currentSlow = meanClose(candles, index, slow);
+  const close = candles[index]!.close;
+  const momentum24h = close / candles[index - momentumWindow]!.close - 1;
+  const momentum7d = close / candles[index - relativeStrengthWindow]!.close - 1;
+  const trendStrength = currentFast / currentSlow - 1;
   return {
     asset,
-    bullish: previousFast <= previousSlow && currentFast > currentSlow,
-    bearish: previousFast >= previousSlow && currentFast < currentSlow,
-    strength: currentFast / currentSlow - 1,
+    // Require a confirmed hourly trend and positive 24 h / 7 d momentum.
+    bullish: currentFast > currentSlow && close > currentFast && momentum24h > 0 && momentum7d > 0,
+    bearish: currentFast < currentSlow || close < currentSlow || momentum24h < -0.04,
+    strength: trendStrength * 0.25 + momentum24h * 0.35 + momentum7d * 0.4,
   };
 }
 
@@ -197,7 +233,7 @@ function addTrade(account: CryptoPaperAutopilotAccount, trade: CryptoPaperAutopi
   if (account.trades.length > MAX_TRADES_RETAINED) account.trades.splice(0, account.trades.length - MAX_TRADES_RETAINED);
 }
 
-function buy(account: CryptoPaperAutopilotAccount, asset: CryptoAsset, candle: HourlyCandle,
+function buy(account: CryptoPaperAutopilotAccount, asset: string, candle: HourlyCandle,
   reason: CryptoPaperAutopilotTradeReason) {
   if (account.cashEur <= 0) return;
   const priceEur = candle.open * (1 + account.slippageRate);
@@ -234,11 +270,36 @@ function valueAtClose(account: CryptoPaperAutopilotAccount, market: CryptoPaperM
     account.lastMarkPriceEur = null;
     return account.cashEur;
   }
-  const index = market[account.asset].findIndex(candle => candle.openTime === time);
-  const candle = market[account.asset][index];
+  const key = marketKeyForAsset(market, account.asset);
+  if (!key) throw new Error("Missing held-asset market data");
+  const index = market[key].findIndex(candle => candle.openTime === time);
+  const candle = market[key][index];
   if (!candle) throw new Error("Missing held-asset candle");
   account.lastMarkPriceEur = candle.close;
   return account.cashEur + account.quantity * candle.close * (1 - account.slippageRate) * (1 - account.feeRate);
+}
+
+function stopAtRiskLimit(account: CryptoPaperAutopilotAccount, candle: HourlyCandle) {
+  if (account.asset && account.quantity > 0) {
+    const asset = account.asset;
+    const priceEur = candle.close * (1 - account.slippageRate);
+    const quantity = account.quantity;
+    const grossEur = quantity * priceEur;
+    const feeEur = grossEur * account.feeRate;
+    const slippageEur = quantity * (candle.close - priceEur);
+    account.cashEur = grossEur - feeEur;
+    account.feesEur += feeEur;
+    account.slippageEur += slippageEur;
+    account.asset = null;
+    account.quantity = 0;
+    account.lastMarkPriceEur = null;
+    addTrade(account, { side: "sell", asset, at: candle.closeTime, priceEur, quantity, feeEur, slippageEur, reason: "risk_limit" });
+  }
+  account.status = "stopped";
+  account.stoppedAt = new Date(candle.closeTime).toISOString();
+  account.stopReason = "Limite de recul fictif de 20 % atteinte; le test a été arrêté.";
+  account.lastUpdatedAt = account.stoppedAt;
+  updateRisk(account, account.cashEur);
 }
 
 function updateRisk(account: CryptoPaperAutopilotAccount, value: number) {
@@ -293,19 +354,22 @@ export function advanceCryptoPaperAutopilot(
       throw new Error("Paper autopilot missed one or more closed candles");
     }
 
-    const signals = ASSETS.map(asset => signalAt(market, indexes, asset, executionCandle.openTime))
+    const signals = Object.keys(market).map(asset => signalAt(market, indexes, asset, executionCandle.openTime))
       .filter((signal): signal is Signal => signal !== null);
     const bullish = signals.filter(signal => signal.bullish).sort((a, b) => b.strength - a.strength);
     let nextAsset = bullish[0];
     let rotated = false;
+    let heldKey: string | null = null;
 
     if (account.asset) {
-      const heldSignal = signals.find(signal => signal.asset === account.asset);
-      const rotation = bullish.find(signal => signal.asset !== account.asset &&
-        heldSignal !== undefined && signal.strength > heldSignal.strength);
+      heldKey = marketKeyForAsset(market, account.asset);
+      if (!heldKey) throw new Error("The held asset is missing from the verified EUR market list");
+      const heldSignal = signals.find(signal => signal.asset === heldKey);
+      const rotation = bullish.find(signal => signal.asset !== heldKey &&
+        heldSignal !== undefined && signal.strength > heldSignal.strength + 0.02);
       if (heldSignal?.bearish || rotation) {
-        const heldCandleIndex = indexes[account.asset].get(executionCandle.openTime);
-        const heldCandle = heldCandleIndex === undefined ? undefined : market[account.asset][heldCandleIndex];
+        const heldCandleIndex = indexes[heldKey]!.get(executionCandle.openTime);
+        const heldCandle = heldCandleIndex === undefined ? undefined : market[heldKey][heldCandleIndex];
         if (!heldCandle) throw new Error("Missing held-asset execution candle");
         sell(account, heldCandle, rotation ? "stronger_trend" : "bearish_cross");
         if (rotation) { nextAsset = rotation; rotated = true; }
@@ -313,24 +377,33 @@ export function advanceCryptoPaperAutopilot(
     }
 
     if (!account.asset && account.cashEur > 0 && nextAsset) {
-      const buyCandleIndex = indexes[nextAsset.asset].get(executionCandle.openTime);
+      const buyCandleIndex = indexes[nextAsset.asset]!.get(executionCandle.openTime);
       const buyCandle = buyCandleIndex === undefined ? undefined : market[nextAsset.asset][buyCandleIndex];
       if (!buyCandle) throw new Error("Missing selected-asset execution candle");
-      buy(account, nextAsset.asset, buyCandle, rotated ? "stronger_trend" : "bullish_cross");
+      buy(account, nextAsset.asset, buyCandle, rotated ? "stronger_trend" : "trend_entry");
     }
 
     account.lastProcessedCandleOpenTime = executionCandle.openTime;
     account.lastUpdatedAt = new Date(executionCandle.closeTime).toISOString();
-    updateRisk(account, valueAtClose(account, market, executionCandle.openTime));
+    const value = valueAtClose(account, market, executionCandle.openTime);
+    updateRisk(account, value);
+    if (account.status === "running" && account.maxDrawdownPercent >= 20) {
+      const heldAsset = account.asset ? marketKeyForAsset(market, account.asset) : null;
+      const heldIndex = heldAsset ? indexes[heldAsset]!.get(executionCandle.openTime) : undefined;
+      const heldCandle = heldAsset && heldIndex !== undefined ? market[heldAsset][heldIndex] : undefined;
+      if (heldCandle) stopAtRiskLimit(account, heldCandle);
+    }
     changed = true;
+    if (account.status !== "running") break;
   }
 
   if (nowMs >= endsAt) {
     const finalCandle = [...common].reverse().find(candle => candle.closeTime <= endsAt);
     if (!finalCandle) throw new Error("No verified candle available to finish the paper account");
     if (account.asset) {
-      const assetCandleIndex = indexes[account.asset].get(finalCandle.openTime);
-      const assetCandle = assetCandleIndex === undefined ? undefined : market[account.asset][assetCandleIndex];
+      const heldAsset = marketKeyForAsset(market, account.asset);
+      const assetCandleIndex = heldAsset ? indexes[heldAsset]!.get(finalCandle.openTime) : undefined;
+      const assetCandle = heldAsset && assetCandleIndex !== undefined ? market[heldAsset][assetCandleIndex] : undefined;
       if (!assetCandle) throw new Error("Missing final held-asset candle");
       closeAtExpiry(account, assetCandle);
     } else {
@@ -344,8 +417,9 @@ export function advanceCryptoPaperAutopilot(
   } else if (stopRequested && account.status === "running") {
     const latest = [...common].reverse().find(candle => candle.closeTime <= nowMs);
     if (latest && account.asset) {
-      const assetCandleIndex = indexes[account.asset].get(latest.openTime);
-      const assetCandle = assetCandleIndex === undefined ? undefined : market[account.asset][assetCandleIndex];
+      const heldAsset = marketKeyForAsset(market, account.asset);
+      const assetCandleIndex = heldAsset ? indexes[heldAsset]!.get(latest.openTime) : undefined;
+      const assetCandle = heldAsset && assetCandleIndex !== undefined ? market[heldAsset][assetCandleIndex] : undefined;
       if (!assetCandle) throw new Error("Missing held-asset candle for stop");
       const priceEur = assetCandle.close * (1 - account.slippageRate);
       const quantity = account.quantity;
@@ -411,7 +485,7 @@ function newAccount(ownerDiscordId: string, now: Date, lastProcessedCandleOpenTi
   };
 }
 
-const defaultMarket = createBinanceHourlyCandleProvider(fetch, Date.now, 60_000, CANDLE_LOOKBACK);
+const defaultMarket = createBinanceLiquidEurPaperMarketProvider(fetch, Date.now, CRYPTO_PAPER_MARKET_FILTERS.marketCacheMs);
 const defaultDependencies: Dependencies = {
   ownerId: () => DISCORD_OWNER_ID,
   ready: isDbReady,
@@ -419,10 +493,7 @@ const defaultDependencies: Dependencies = {
   hash: hashUserId,
   encrypt,
   decrypt,
-  market: async () => {
-    const [btc, eth, sol] = await Promise.all(ASSETS.map(asset => defaultMarket(asset)));
-    return { btc, eth, sol };
-  },
+  market: defaultMarket,
   now: () => new Date(),
 };
 
@@ -527,7 +598,9 @@ export function createCryptoPaperAutopilot(dependencies: Dependencies = defaultD
       return existing.status === "ok" ? { status: "ok", account: existing.account } : { status: existing.status };
     }
     try {
-      const market = await dependencies.market();
+      const market = await dependencies.market(
+        existing.account.asset ? [symbolForAsset(existing.account.asset)] : [],
+      );
       const advanced = advanceCryptoPaperAutopilot(existing.account, market, dependencies.now().getTime());
       if (!advanced.changed) return { status: "ok", account: existing.account };
       const saved = await commit(userId, existing.revision, advanced.account);
@@ -548,7 +621,9 @@ export function createCryptoPaperAutopilot(dependencies: Dependencies = defaultD
 
     let account: CryptoPaperAutopilotAccount;
     try {
-      const market = await dependencies.market();
+      const market = await dependencies.market(
+        existing.account.asset ? [symbolForAsset(existing.account.asset)] : [],
+      );
       const result = advanceCryptoPaperAutopilot(existing.account, market, dependencies.now().getTime(), true);
       account = result.account;
     } catch {
@@ -576,9 +651,17 @@ export function createCryptoPaperAutopilot(dependencies: Dependencies = defaultD
     }
     if (!documents.length) return;
 
+    const requiredSymbols = [...new Set(documents.flatMap(document => {
+      try {
+        const decoded = decodeDocument(document, dependencies.decrypt);
+        return decoded.account.asset ? [symbolForAsset(decoded.account.asset)] : [];
+      } catch {
+        return [];
+      }
+    }))];
     let market: CryptoPaperMarket;
     try {
-      market = await dependencies.market();
+      market = await dependencies.market(requiredSymbols);
       validateMarket(market);
     } catch (error) {
       logger.warn({ err: error }, "Crypto paper autopilot market data unavailable");
@@ -628,7 +711,7 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
     style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 4,
   });
   const percent = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-  const name = (asset: CryptoAsset) => `${CRYPTO_ASSETS[asset].name} (${CRYPTO_ASSETS[asset].ticker})`;
+  const name = (asset: string) => assetLabel(asset);
   const position = account.asset
     ? `${name(account.asset)} · ${account.quantity.toFixed(8)} · ${account.lastMarkPriceEur
       ? money.format(account.lastMarkPriceEur) : (french ? "cours en attente" : "waiting for quote")}`
@@ -647,14 +730,15 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
     color: account.currentValueEur >= account.budgetEur ? 0x26a269 : 0xe5534b,
     title: french ? "🧪 Paper trading automatique" : "🧪 Automatic paper trading",
     description: french
-      ? `Simulation fictive de **10 €**, limitée à **30 jours**. Règle fixe : croisements de moyennes mobiles 24 h / 72 h sur BTC, ETH et SOL. **Aucun gain n’est promis; le résultat peut être inférieur à 10 €.**`
-      : `A fictional **€10** simulation limited to **30 days**. Fixed rule: 24 h / 72 h moving-average crossovers on BTC, ETH and SOL. **No profit is promised; the result can be below €10.**`,
+      ? `Simulation fictive de **10 €**, limitée à **30 jours**. Le classement compare les tendances et le momentum sur toutes les paires EUR éligibles; entrée seulement après confirmation sur bougies horaires terminées. **Aucun gain n’est promis; le résultat peut être inférieur à 10 €.**`
+      : `A fictional **€10** simulation limited to **30 days**. Trend and momentum are ranked across all eligible EUR pairs; entries require confirmation on completed hourly candles. **No profit is promised; the result can be below €10.**`,
     fields: [
       { name: french ? "État" : "Status", value: status, inline: true },
       { name: french ? "Portefeuille estimé" : "Estimated portfolio", value: `${money.format(account.currentValueEur)} · ${percent((account.currentValueEur - account.budgetEur) / account.budgetEur * 100)}`, inline: true },
       { name: french ? "Position" : "Position", value: position, inline: false },
       { name: french ? "Ordres fictifs" : "Paper trades", value: String(account.tradeCount), inline: true },
       { name: french ? "Recul maximal" : "Maximum drawdown", value: `${account.maxDrawdownPercent.toFixed(2)}%`, inline: true },
+      { name: french ? "Limite d’arrêt" : "Stop limit", value: "20%", inline: true },
       { name: french ? "Frais / glissement" : "Fees / slippage", value: `${money.format(account.feesEur)} / ${money.format(account.slippageEur)}`, inline: true },
       { name: french ? "Dernière actualisation" : "Last updated", value: new Date(account.lastUpdatedAt).toLocaleString(locale, { timeZone: "Europe/Paris" }), inline: false },
       { name: french ? "Période" : "Period", value: `${new Date(account.startedAt).toLocaleString(locale, { timeZone: "Europe/Paris" })} → ${new Date(account.endsAt).toLocaleString(locale, { timeZone: "Europe/Paris" })}`, inline: false },
@@ -663,8 +747,8 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
     ],
     footer: {
       text: french
-        ? `Cours horaires publics Binance · frais ${account.feeRate * 100}% et glissement ${account.slippageRate * 100}% supposés par côté · aucune clé ni transaction réelle`
-        : `Public Binance hourly candles · assumed ${account.feeRate * 100}% fees and ${account.slippageRate * 100}% slippage per side · no API key or real trade`,
+        ? `Binance public · EUR spot, volume 24 h ≥ ${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("fr-FR")} €, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent} %, historique ≥ 30 j · frais ${account.feeRate * 100}% + glissement ${account.slippageRate * 100}% par côté · aucun ordre réel`
+        : `Public Binance · EUR spot, 24 h volume ≥ €${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("en-GB")}, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent}%, 30+ days history · assumed ${account.feeRate * 100}% fees + ${account.slippageRate * 100}% slippage per side · no real orders`,
     },
   };
   return embed;

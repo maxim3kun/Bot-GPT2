@@ -28,6 +28,91 @@ export interface HourlyCandle {
   closeTime: number;
 }
 
+export interface BinanceEurSpotMarket {
+  symbol: string;
+  baseAsset: string;
+  quoteVolumeEur: number;
+  spreadPercent: number;
+}
+
+const EXCLUDED_BASE_ASSETS = new Set([
+  "EUR", "USDT", "USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "EURC", "UST",
+]);
+const LEVERAGED_SUFFIX = /(UP|DOWN|BULL|BEAR|[0-9]+[LS])$/;
+export const CRYPTO_PAPER_MARKET_FILTERS = {
+  minimumQuoteVolumeEur: 100_000,
+  maximumSpreadPercent: 0.8,
+  minimumHistoryCandles: 720,
+  marketCacheMs: 4 * 60_000,
+} as const;
+
+export function isEligibleBinanceEurSpotSymbol(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Z0-9]{2,18}EUR$/.test(value)) return false;
+  const baseAsset = value.slice(0, -3);
+  return !EXCLUDED_BASE_ASSETS.has(baseAsset) && !LEVERAGED_SUFFIX.test(baseAsset);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+export function selectBinanceEurSpotMarkets(
+  exchangeInfo: unknown,
+  tickerStatistics: unknown,
+  options: {
+    minimumQuoteVolumeEur?: number;
+    maximumSpreadPercent?: number;
+    requiredSymbols?: string[];
+  } = {},
+): BinanceEurSpotMarket[] {
+  const minVolume = options.minimumQuoteVolumeEur ?? CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur;
+  const maxSpread = options.maximumSpreadPercent ?? CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent;
+  if (!Number.isFinite(minVolume) || minVolume < 0 || !Number.isFinite(maxSpread) || maxSpread < 0) {
+    throw new Error("Invalid Binance market filters");
+  }
+  const info = asRecord(exchangeInfo);
+  const symbols = info?.symbols;
+  if (!Array.isArray(symbols) || !Array.isArray(tickerStatistics)) {
+    throw new Error("Binance returned invalid EUR spot-market metadata");
+  }
+
+  const tickerBySymbol = new Map<string, Record<string, unknown>>();
+  for (const value of tickerStatistics) {
+    const ticker = asRecord(value);
+    if (typeof ticker?.symbol === "string") tickerBySymbol.set(ticker.symbol, ticker);
+  }
+  const required = new Set((options.requiredSymbols ?? []).filter(isEligibleBinanceEurSpotSymbol));
+  const candidates: BinanceEurSpotMarket[] = [];
+
+  for (const value of symbols) {
+    const market = asRecord(value);
+    if (!market || market.status !== "TRADING" || market.quoteAsset !== "EUR" ||
+      market.isSpotTradingAllowed === false || typeof market.baseAsset !== "string" ||
+      typeof market.symbol !== "string" || market.symbol !== `${market.baseAsset}EUR` ||
+      !isEligibleBinanceEurSpotSymbol(market.symbol)) continue;
+
+    const ticker = tickerBySymbol.get(market.symbol);
+    if (!ticker) continue;
+    const quoteVolumeEur = Number(ticker.quoteVolume);
+    const bid = Number(ticker.bidPrice);
+    const ask = Number(ticker.askPrice);
+    if (!Number.isFinite(quoteVolumeEur) || quoteVolumeEur < 0 ||
+      !Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask < bid) continue;
+    const midpoint = (bid + ask) / 2;
+    const spreadPercent = midpoint > 0 ? ((ask - bid) / midpoint) * 100 : Number.POSITIVE_INFINITY;
+    if (!Number.isFinite(spreadPercent)) continue;
+    if (!required.has(market.symbol) && (quoteVolumeEur < minVolume || spreadPercent > maxSpread)) continue;
+    candidates.push({ symbol: market.symbol, baseAsset: market.baseAsset, quoteVolumeEur, spreadPercent });
+  }
+
+  candidates.sort((left, right) =>
+    Number(required.has(right.symbol)) - Number(required.has(left.symbol)) ||
+    right.quoteVolumeEur - left.quoteVolumeEur);
+  return candidates;
+}
+
 export interface StrategyTrade {
   side: "buy" | "sell";
   at: number;
@@ -159,6 +244,91 @@ export function createBinanceHourlyCandleProvider(
       return await request;
     } finally {
       inFlight.delete(asset);
+    }
+  };
+}
+
+export function createBinanceLiquidEurPaperMarketProvider(
+  fetcher: typeof fetch = fetch,
+  now: () => number = Date.now,
+  cacheMs = CRYPTO_PAPER_MARKET_FILTERS.marketCacheMs,
+  minimumQuoteVolumeEur = CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur,
+) {
+  if (!Number.isFinite(minimumQuoteVolumeEur) || minimumQuoteVolumeEur < 0) {
+    throw new Error("Minimum EUR market volume is invalid");
+  }
+  let marketCache: { candles: Record<string, HourlyCandle[]>; expiresAt: number } | undefined;
+  let pending: Promise<Record<string, HourlyCandle[]>> | undefined;
+
+  return async (requiredSymbols: string[] = []): Promise<Record<string, HourlyCandle[]>> => {
+    const requiredKey = [...new Set(requiredSymbols.filter(isEligibleBinanceEurSpotSymbol))].sort().join(",");
+    if (marketCache && marketCache.expiresAt > now() &&
+      requiredKey.split(",").filter(Boolean).every(symbol => Object.hasOwn(marketCache!.candles, symbol))) {
+      return marketCache.candles;
+    }
+    if (pending) return pending;
+
+    const request = (async () => {
+      const [exchangeResponse, tickerResponse] = await Promise.all([
+        fetcher("https://api.binance.com/api/v3/exchangeInfo", {
+          signal: AbortSignal.timeout(10_000),
+          redirect: "error",
+          headers: { accept: "application/json" },
+        }),
+        fetcher("https://api.binance.com/api/v3/ticker/24hr", {
+          signal: AbortSignal.timeout(10_000),
+          redirect: "error",
+          headers: { accept: "application/json" },
+        }),
+      ]);
+      if (!exchangeResponse.ok) throw new Error(`Binance exchangeInfo HTTP ${exchangeResponse.status}`);
+      if (!tickerResponse.ok) throw new Error(`Binance ticker HTTP ${tickerResponse.status}`);
+      const [exchangeInfo, tickerStatistics]: [unknown, unknown] = await Promise.all([
+        exchangeResponse.json(), tickerResponse.json(),
+      ]);
+      const markets = selectBinanceEurSpotMarkets(exchangeInfo, tickerStatistics, {
+        minimumQuoteVolumeEur,
+        requiredSymbols,
+      });
+      if (!markets.length) throw new Error("No sufficiently liquid EUR spot markets are available");
+
+      const candlesBySymbol: Record<string, HourlyCandle[]> = {};
+      let nextIndex = 0;
+      const worker = async () => {
+        while (nextIndex < markets.length) {
+          const market = markets[nextIndex++]!;
+          try {
+            const url = `https://api.binance.com/api/v3/klines?symbol=${market.symbol}&interval=1h&limit=${MAX_KLINES - 1}`;
+            const response = await fetcher(url, {
+              signal: AbortSignal.timeout(10_000),
+              redirect: "error",
+              headers: { accept: "application/json" },
+            });
+            if (!response.ok) continue;
+            const candles = parseBinanceHourlyCandles(await response.json(), now());
+            if (candles.length < CRYPTO_PAPER_MARKET_FILTERS.minimumHistoryCandles) continue;
+            candlesBySymbol[market.symbol] = candles;
+          } catch {
+            // One unavailable or new listing must not discard the other valid markets.
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, markets.length) }, worker));
+      const retainedRequired = requiredSymbols.filter(symbol => isEligibleBinanceEurSpotSymbol(symbol));
+      if (retainedRequired.some(symbol => !Object.hasOwn(candlesBySymbol, symbol))) {
+        throw new Error("The currently held EUR asset no longer has verified candle data");
+      }
+      if (!Object.keys(candlesBySymbol).length) {
+        throw new Error("No eligible EUR market has enough synchronized history");
+      }
+      marketCache = { candles: candlesBySymbol, expiresAt: now() + cacheMs };
+      return candlesBySymbol;
+    })();
+    pending = request;
+    try {
+      return await request;
+    } finally {
+      pending = undefined;
     }
   };
 }
