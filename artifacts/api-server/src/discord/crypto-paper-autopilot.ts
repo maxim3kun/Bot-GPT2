@@ -6,6 +6,7 @@ import {
 import { logger } from "../lib/logger.js";
 import { CRYPTO_ASSETS, isCryptoAsset, type CryptoAsset } from "./crypto-simulator.js";
 import {
+  binanceDirectSpotPairKey, CRYPTO_PAPER_DIRECT_SWAP_PAIRS,
   createBinanceLiquidEurPaperMarketProvider, CRYPTO_PAPER_MARKET_FILTERS,
   CRYPTO_STRATEGY, isEligibleBinanceEurSpotSymbol, type HourlyCandle,
 } from "./crypto-strategy.js";
@@ -23,8 +24,9 @@ export type CryptoPaperAutopilotTradeReason =
   | "risk_limit" | "expired" | "stopped";
 
 export interface CryptoPaperAutopilotTrade {
-  side: "buy" | "sell";
+  side: "buy" | "sell" | "swap";
   asset: string;
+  fromAsset?: string;
   at: number;
   priceEur: number;
   quantity: number;
@@ -72,7 +74,9 @@ type CryptoPaperAutopilotCollection = Pick<
   "find" | "findOne" | "updateOne"
 >;
 
-export type CryptoPaperMarket = Record<string, HourlyCandle[]>;
+export type CryptoPaperMarket = Record<string, HourlyCandle[]> & {
+  [CRYPTO_PAPER_DIRECT_SWAP_PAIRS]?: Set<string>;
+};
 
 type Dependencies = {
   ownerId: () => string;
@@ -123,6 +127,12 @@ function marketKeyForAsset(market: CryptoPaperMarket, asset: string): string | n
   return Object.hasOwn(market, symbol) ? symbol : null;
 }
 
+function directSwapAvailable(market: CryptoPaperMarket, fromAsset: string, toAsset: string): boolean {
+  const fromBase = symbolForAsset(fromAsset).slice(0, -3);
+  const toBase = symbolForAsset(toAsset).slice(0, -3);
+  return Boolean(market[CRYPTO_PAPER_DIRECT_SWAP_PAIRS]?.has(binanceDirectSpotPairKey(fromBase, toBase)));
+}
+
 function assetLabel(asset: string): string {
   if (isCryptoAsset(asset)) {
     const legacy = CRYPTO_ASSETS[asset];
@@ -134,7 +144,8 @@ function assetLabel(asset: string): string {
 
 function isTrade(value: unknown): value is CryptoPaperAutopilotTrade {
   if (!isRecord(value)) return false;
-  return (value.side === "buy" || value.side === "sell") && isPaperAsset(value.asset) &&
+  return ["buy", "sell", "swap"].includes(String(value.side)) && isPaperAsset(value.asset) &&
+    (value.side !== "swap" || isPaperAsset(value.fromAsset)) &&
     Number.isFinite(value.at) && Number.isFinite(value.priceEur) && Number(value.priceEur) > 0 &&
     Number.isFinite(value.quantity) && Number(value.quantity) > 0 &&
     Number.isFinite(value.feeEur) && Number(value.feeEur) >= 0 &&
@@ -265,6 +276,31 @@ function sell(account: CryptoPaperAutopilotAccount, candle: HourlyCandle,
   addTrade(account, { side: "sell", asset, at: candle.openTime, priceEur, quantity, feeEur, slippageEur, reason });
 }
 
+function swapDirectly(
+  account: CryptoPaperAutopilotAccount,
+  fromCandle: HourlyCandle,
+  toAsset: string,
+  toCandle: HourlyCandle,
+  at: number,
+) {
+  if (!account.asset || account.quantity <= 0) return;
+  const fromAsset = account.asset;
+  const grossEur = account.quantity * fromCandle.open;
+  const feeEur = grossEur * account.feeRate;
+  const slippageEur = grossEur * account.slippageRate;
+  const netEur = Math.max(0, grossEur - feeEur - slippageEur);
+  const quantity = netEur / toCandle.open;
+  account.feesEur += feeEur;
+  account.slippageEur += slippageEur;
+  account.asset = toAsset;
+  account.quantity = quantity;
+  account.cashEur = 0;
+  addTrade(account, {
+    side: "swap", asset: toAsset, fromAsset, at, priceEur: toCandle.open,
+    quantity, feeEur, slippageEur, reason: "stronger_trend",
+  });
+}
+
 function valueAtClose(account: CryptoPaperAutopilotAccount, market: CryptoPaperMarket, time: number): number {
   if (!account.asset) {
     account.lastMarkPriceEur = null;
@@ -357,8 +393,7 @@ export function advanceCryptoPaperAutopilot(
     const signals = Object.keys(market).map(asset => signalAt(market, indexes, asset, executionCandle.openTime))
       .filter((signal): signal is Signal => signal !== null);
     const bullish = signals.filter(signal => signal.bullish).sort((a, b) => b.strength - a.strength);
-    let nextAsset = bullish[0];
-    let rotated = false;
+    let nextAsset: Signal | undefined = bullish[0];
     let heldKey: string | null = null;
 
     if (account.asset) {
@@ -366,13 +401,23 @@ export function advanceCryptoPaperAutopilot(
       if (!heldKey) throw new Error("The held asset is missing from the verified EUR market list");
       const heldSignal = signals.find(signal => signal.asset === heldKey);
       const rotation = bullish.find(signal => signal.asset !== heldKey &&
-        heldSignal !== undefined && signal.strength > heldSignal.strength + 0.02);
-      if (heldSignal?.bearish || rotation) {
+        heldSignal !== undefined && signal.strength > heldSignal.strength + 0.02 &&
+        directSwapAvailable(market, account.asset!, signal.asset));
+      if (heldSignal?.bearish) {
         const heldCandleIndex = indexes[heldKey]!.get(executionCandle.openTime);
         const heldCandle = heldCandleIndex === undefined ? undefined : market[heldKey][heldCandleIndex];
         if (!heldCandle) throw new Error("Missing held-asset execution candle");
-        sell(account, heldCandle, rotation ? "stronger_trend" : "bearish_cross");
-        if (rotation) { nextAsset = rotation; rotated = true; }
+        sell(account, heldCandle, "bearish_cross");
+        // Do not sell one asset to euros and buy another as a fake direct swap.
+        nextAsset = undefined;
+      } else if (rotation) {
+        const heldCandleIndex = indexes[heldKey]!.get(executionCandle.openTime);
+        const heldCandle = heldCandleIndex === undefined ? undefined : market[heldKey][heldCandleIndex];
+        const targetCandleIndex = indexes[rotation.asset]!.get(executionCandle.openTime);
+        const targetCandle = targetCandleIndex === undefined ? undefined : market[rotation.asset][targetCandleIndex];
+        if (!heldCandle || !targetCandle) throw new Error("Missing direct-swap execution candle");
+        swapDirectly(account, heldCandle, rotation.asset, targetCandle, executionCandle.openTime);
+        nextAsset = undefined;
       }
     }
 
@@ -380,7 +425,7 @@ export function advanceCryptoPaperAutopilot(
       const buyCandleIndex = indexes[nextAsset.asset]!.get(executionCandle.openTime);
       const buyCandle = buyCandleIndex === undefined ? undefined : market[nextAsset.asset][buyCandleIndex];
       if (!buyCandle) throw new Error("Missing selected-asset execution candle");
-      buy(account, nextAsset.asset, buyCandle, rotated ? "stronger_trend" : "trend_entry");
+      buy(account, nextAsset.asset, buyCandle, "trend_entry");
     }
 
     account.lastProcessedCandleOpenTime = executionCandle.openTime;
@@ -722,7 +767,9 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
       ? french ? "Terminé" : "Finished" : french ? "Arrêté" : "Stopped";
   const trades = account.trades.slice(-8).reverse().map(trade => {
     const when = new Date(trade.at).toLocaleString(locale, { timeZone: "Europe/Paris" });
-    const side = trade.side === "buy" ? (french ? "Achat" : "Buy") : (french ? "Vente" : "Sell");
+    const side = trade.side === "swap"
+      ? `${french ? "Échange" : "Swap"} ${name(trade.fromAsset!)} → ${name(trade.asset)}`
+      : trade.side === "buy" ? (french ? "Achat" : "Buy") : (french ? "Vente" : "Sell");
     return `${when} · ${side} ${name(trade.asset)} · ${money.format(trade.priceEur)} · ${
       french ? "frais" : "fee"} ${money.format(trade.feeEur)}`;
   }).join("\n");
@@ -730,8 +777,8 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
     color: account.currentValueEur >= account.budgetEur ? 0x26a269 : 0xe5534b,
     title: french ? "🧪 Paper trading automatique" : "🧪 Automatic paper trading",
     description: french
-      ? `Simulation fictive de **10 €**, limitée à **30 jours**. Le classement compare les tendances et le momentum sur toutes les paires EUR éligibles; entrée seulement après confirmation sur bougies horaires terminées. **Aucun gain n’est promis; le résultat peut être inférieur à 10 €.**`
-      : `A fictional **€10** simulation limited to **30 days**. Trend and momentum are ranked across all eligible EUR pairs; entries require confirmation on completed hourly candles. **No profit is promised; the result can be below €10.**`,
+      ? `Simulation fictive de **10 €**, limitée à **30 jours**. Le classement compare la tendance et le momentum des paires EUR admissibles; les rotations ne se font qu’avec une paire crypto/crypto Binance listée et liquide. **Aucun gain n’est promis; le résultat peut être inférieur à 10 €.**`
+      : `A fictional **€10** simulation limited to **30 days**. It ranks trends and momentum across eligible EUR pairs; rotations require a listed, liquid Binance crypto-to-crypto pair. **No profit is promised; the result can be below €10.**`,
     fields: [
       { name: french ? "État" : "Status", value: status, inline: true },
       { name: french ? "Portefeuille estimé" : "Estimated portfolio", value: `${money.format(account.currentValueEur)} · ${percent((account.currentValueEur - account.budgetEur) / account.budgetEur * 100)}`, inline: true },
@@ -747,8 +794,8 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
     ],
     footer: {
       text: french
-        ? `Binance public · EUR spot hors stablecoins/levier · volume 24 h ≥ ${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("fr-FR")} €, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent} %, historique ≥ 30 j · frais ${account.feeRate * 100}% + glissement ${account.slippageRate * 100}% par côté · aucun ordre réel`
-        : `Public Binance · EUR spot, no stablecoins/leverage · 24 h volume ≥ €${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("en-GB")}, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent}%, 30+ days history · assumed ${account.feeRate * 100}% fees + ${account.slippageRate * 100}% slippage per side · no real orders`,
+        ? `Binance public · EUR spot hors stablecoins/levier · volume 24 h ≥ ${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("fr-FR")} €, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent} %, historique ≥ 30 j · frais supposés ${account.feeRate * 100}% + glissement ${account.slippageRate * 100}% par ordre; aucune remise zéro frais vérifiée · aucun ordre réel`
+        : `Public Binance · EUR spot, no stablecoins/leverage · 24 h volume ≥ €${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("en-GB")}, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent}%, 30+ days history · assumed ${account.feeRate * 100}% fees + ${account.slippageRate * 100}% slippage per simulated trade; no zero-fee discount verified · no real orders`,
     },
   };
   return embed;

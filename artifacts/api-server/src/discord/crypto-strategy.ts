@@ -35,6 +35,11 @@ export interface BinanceEurSpotMarket {
   spreadPercent: number;
 }
 
+export const CRYPTO_PAPER_DIRECT_SWAP_PAIRS = Symbol("crypto-paper-direct-swap-pairs");
+export type BinancePaperCandleMap = Record<string, HourlyCandle[]> & {
+  [CRYPTO_PAPER_DIRECT_SWAP_PAIRS]?: Set<string>;
+};
+
 const EXCLUDED_BASE_ASSETS = new Set([
   "EUR", "USDT", "USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "EURC", "UST",
   "USDE", "EURI", "AEUR", "EURT", "USD1", "PYUSD", "USTC",
@@ -51,6 +56,10 @@ export function isEligibleBinanceEurSpotSymbol(value: unknown): value is string 
   if (typeof value !== "string" || !/^[A-Z0-9]{2,18}EUR$/.test(value)) return false;
   const baseAsset = value.slice(0, -3);
   return !EXCLUDED_BASE_ASSETS.has(baseAsset) && !LEVERAGED_SUFFIX.test(baseAsset);
+}
+
+export function binanceDirectSpotPairKey(firstAsset: string, secondAsset: string): string {
+  return [firstAsset, secondAsset].sort().join(":");
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -293,7 +302,42 @@ export function createBinanceLiquidEurPaperMarketProvider(
       });
       if (!markets.length) throw new Error("No sufficiently liquid EUR spot markets are available");
 
-      const candlesBySymbol: Record<string, HourlyCandle[]> = {};
+      const candlesBySymbol: BinancePaperCandleMap = {};
+      const info = asRecord(exchangeInfo)!;
+      const listedSymbols = info.symbols as unknown[];
+      const tickersBySymbol = new Map<string, Record<string, unknown>>();
+      for (const value of tickerStatistics as unknown[]) {
+        const ticker = asRecord(value);
+        if (typeof ticker?.symbol === "string") tickersBySymbol.set(ticker.symbol, ticker);
+      }
+      const eligibleAssets = new Set(markets.map(market => market.baseAsset));
+      const liquidDirectPairs = new Set<string>();
+      for (const value of listedSymbols) {
+        const listed = asRecord(value);
+        if (!listed || listed.status !== "TRADING" || listed.isSpotTradingAllowed === false ||
+          typeof listed.baseAsset !== "string" || typeof listed.quoteAsset !== "string" ||
+          typeof listed.symbol !== "string" ||
+          listed.baseAsset === listed.quoteAsset || !eligibleAssets.has(listed.baseAsset) ||
+          !eligibleAssets.has(listed.quoteAsset)) continue;
+        const ticker = tickersBySymbol.get(String(listed.symbol));
+        const quoteInEur = tickersBySymbol.get(`${listed.quoteAsset}EUR`);
+        if (!ticker || !quoteInEur) continue;
+        const quoteVolume = Number(ticker.quoteVolume);
+        const quoteAssetPriceEur = Number(quoteInEur.lastPrice);
+        const bid = Number(ticker.bidPrice);
+        const ask = Number(ticker.askPrice);
+        if (!Number.isFinite(quoteVolume) || quoteVolume <= 0 ||
+          !Number.isFinite(quoteAssetPriceEur) || quoteAssetPriceEur <= 0 ||
+          !Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask < bid) continue;
+        const midpoint = (ask + bid) / 2;
+        const spreadPercent = midpoint > 0 ? (ask - bid) / midpoint * 100 : Number.POSITIVE_INFINITY;
+        const quoteVolumeEur = quoteVolume * quoteAssetPriceEur;
+        if (quoteVolumeEur >= minimumQuoteVolumeEur &&
+          spreadPercent <= CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent) {
+          liquidDirectPairs.add(binanceDirectSpotPairKey(listed.baseAsset, listed.quoteAsset));
+        }
+      }
+
       let nextIndex = 0;
       const worker = async () => {
         while (nextIndex < markets.length) {
@@ -322,6 +366,10 @@ export function createBinanceLiquidEurPaperMarketProvider(
       if (!Object.keys(candlesBySymbol).length) {
         throw new Error("No eligible EUR market has enough synchronized history");
       }
+      Object.defineProperty(candlesBySymbol, CRYPTO_PAPER_DIRECT_SWAP_PAIRS, {
+        value: liquidDirectPairs,
+        enumerable: false,
+      });
       marketCache = { candles: candlesBySymbol, expiresAt: now() + cacheMs };
       return candlesBySymbol;
     })();

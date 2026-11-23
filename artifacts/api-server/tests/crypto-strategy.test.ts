@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  binanceDirectSpotPairKey,
   buildCrossoverBacktestEmbed,
   createBinanceLiquidEurPaperMarketProvider,
   createBinanceHourlyCandleProvider,
+  CRYPTO_PAPER_DIRECT_SWAP_PAIRS,
   parseBinanceHourlyCandles,
   runSmaCrossoverBacktest,
   selectBinanceEurSpotMarkets,
@@ -114,26 +116,33 @@ test("paper market provider fetches only the filtered EUR universe and caches th
     if (url.pathname.endsWith("/exchangeInfo")) {
       return response({ symbols: [
         { symbol: "BTCEUR", baseAsset: "BTC", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+        { symbol: "ADAEUR", baseAsset: "ADA", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
         { symbol: "THINEUR", baseAsset: "THIN", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+        { symbol: "ADABTC", baseAsset: "ADA", quoteAsset: "BTC", status: "TRADING", isSpotTradingAllowed: true },
       ] });
     }
     if (url.pathname.endsWith("/ticker/24hr")) {
       return response([
-        { symbol: "BTCEUR", quoteVolume: "1000000", bidPrice: "10", askPrice: "10.01" },
+        { symbol: "BTCEUR", quoteVolume: "1000000", bidPrice: "99.9", askPrice: "100", lastPrice: "100" },
+        { symbol: "ADAEUR", quoteVolume: "500000", bidPrice: "0.999", askPrice: "1", lastPrice: "1" },
         { symbol: "THINEUR", quoteVolume: "100", bidPrice: "10", askPrice: "10.01" },
+        { symbol: "ADABTC", quoteVolume: "20000", bidPrice: "0.0000995", askPrice: "0.0001" },
       ]);
     }
     assert.match(url.pathname, /\/klines$/);
-    assert.equal(url.searchParams.get("symbol"), "BTCEUR");
+    assert.ok(["BTCEUR", "ADAEUR"].includes(url.searchParams.get("symbol") ?? ""));
     return response(history);
   }, () => now, 60_000);
 
   const first = await provider();
   const cached = await provider();
-  assert.deepEqual(Object.keys(first), ["BTCEUR"]);
+  assert.deepEqual(Object.keys(first).sort(), ["ADAEUR", "BTCEUR"]);
   assert.equal(first.BTCEUR?.length, 720);
+  assert.equal(first.ADAEUR?.length, 720);
+  const directPairs = first[CRYPTO_PAPER_DIRECT_SWAP_PAIRS];
+  assert.ok(directPairs?.has(binanceDirectSpotPairKey("ADA", "BTC")));
   assert.equal(cached.BTCEUR?.length, 720);
-  assert.equal(calls, 3, "one metadata request, one ticker request and one eligible candle request");
+  assert.equal(calls, 4, "one metadata request, one ticker request and two eligible candle requests");
 });
 
 test("moving-average crossover waits for completed candles and fills on the next open", () => {

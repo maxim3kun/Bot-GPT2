@@ -9,7 +9,11 @@ import {
   type CryptoPaperMarket,
 } from "../src/discord/crypto-paper-autopilot.js";
 import type { CryptoAsset } from "../src/discord/crypto-simulator.js";
-import type { HourlyCandle } from "../src/discord/crypto-strategy.js";
+import {
+  binanceDirectSpotPairKey,
+  CRYPTO_PAPER_DIRECT_SWAP_PAIRS,
+  type HourlyCandle,
+} from "../src/discord/crypto-strategy.js";
 
 const hour = 60 * 60 * 1000;
 const startTime = Date.parse("2026-11-01T00:00:00.000Z");
@@ -135,22 +139,34 @@ test("the confirmed momentum leader is bought and a clearly stronger EUR pair ca
     SOLEUR: makeCandles(flat),
     ADAEUR: makeCandles(flat),
   };
+  Object.defineProperty(market, CRYPTO_PAPER_DIRECT_SWAP_PAIRS, {
+    value: new Set([binanceDirectSpotPairKey("BTC", "ETH")]),
+    enumerable: false,
+  });
   const source = account(market.BTCEUR[166]!.openTime);
   const result = advanceCryptoPaperAutopilot(source, market, market.BTCEUR.at(-1)!.closeTime + 1);
-  const [first, rotationSell, rotationBuy] = result.account.trades;
+  const [first, rotation] = result.account.trades;
 
   assert.equal(first?.side, "buy");
   assert.equal(first?.asset, "BTCEUR");
   assert.equal(first?.reason, "trend_entry");
   assert.ok(first!.at >= market.BTCEUR[168]!.openTime);
-  assert.equal(rotationSell?.side, "sell");
-  assert.equal(rotationSell?.asset, "BTCEUR");
-  assert.equal(rotationSell?.reason, "stronger_trend");
-  assert.equal(rotationBuy?.side, "buy");
-  assert.equal(rotationBuy?.asset, "ETHEUR");
-  assert.equal(rotationBuy?.reason, "stronger_trend");
+  assert.equal(rotation?.side, "swap");
+  assert.equal(rotation?.fromAsset, "BTCEUR");
+  assert.equal(rotation?.asset, "ETHEUR");
+  assert.equal(rotation?.reason, "stronger_trend");
   assert.ok(first!.feeEur > 0 && first!.slippageEur > 0);
-  assert.ok(rotationSell!.feeEur > 0 && rotationBuy!.feeEur > 0);
+  assert.ok(rotation!.feeEur > 0 && rotation!.slippageEur > 0);
+  assert.equal(result.account.tradeCount, 2, "one direct crypto swap is one simulated order");
+  const heldCandleAtSwap = market.BTCEUR.find(candle => candle.openTime === rotation!.at)!;
+  assert.equal(rotation!.feeEur, first!.quantity * heldCandleAtSwap.open * 0.001);
+
+  const noDirectPair = { ...market };
+  const withoutPair = advanceCryptoPaperAutopilot(
+    source, noDirectPair, noDirectPair.BTCEUR.at(-1)!.closeTime + 1,
+  );
+  assert.equal(withoutPair.account.trades.length, 1, "do not route a rotation through an EUR sale");
+  assert.equal(withoutPair.account.asset, "BTCEUR");
 });
 
 test("a 20% paper drawdown closes the simulated position and stops further trades", () => {
