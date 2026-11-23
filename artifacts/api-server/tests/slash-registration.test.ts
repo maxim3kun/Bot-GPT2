@@ -14,10 +14,10 @@ const localCommands: RESTPostAPIApplicationCommandsJSONBody[] = [
   },
 ];
 
-test("crypto command offers private simulation actions and a fixed asset list", () => {
+test("crypto command offers private simulation and a read-only Binance check", () => {
   const crypto = SLASH_COMMANDS.find(command => command.name === "crypto");
   assert.ok(crypto);
-  assert.deepEqual(crypto.options?.map(option => option.name), ["demarrer", "solde", "reinitialiser", "strategie", "pilote"]);
+  assert.deepEqual(crypto.options?.map(option => option.name), ["demarrer", "solde", "reinitialiser", "strategie", "pilote", "reel"]);
   const start = crypto.options?.find(option => option.name === "demarrer");
   assert.deepEqual(start?.options?.[0]?.choices?.map(choice => choice.value), ["btc", "eth", "sol"]);
   const strategy = crypto.options?.find(option => option.name === "strategie");
@@ -26,6 +26,8 @@ test("crypto command offers private simulation actions and a fixed asset list", 
   assert.equal(strategy?.options?.[2]?.name, "glissement_pct");
   const autopilot = crypto.options?.find(option => option.name === "pilote");
   assert.deepEqual(autopilot?.options?.map(option => option.name), ["demarrer", "solde", "arreter"]);
+  const live = crypto.options?.find(option => option.name === "reel");
+  assert.deepEqual(live?.options?.map(option => option.name), ["verifier"]);
 });
 
 test("bulk overwrite preserves the existing Activity Entry Point", () => {

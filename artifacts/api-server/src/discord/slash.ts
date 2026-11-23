@@ -431,6 +431,22 @@ export const SLASH_COMMANDS = [
             }),
         ),
     )
+    .addSubcommandGroup(group =>
+      group.setName("reel")
+        .setDescription("Verify the private Binance spot connection; no orders")
+        .setDescriptionLocalizations({
+          fr: "Vérifier la connexion Binance privée, sans passer d’ordre",
+          "es-ES": "Verificar la conexión privada de Binance, sin enviar órdenes",
+        })
+        .addSubcommand(sub =>
+          sub.setName("verifier")
+            .setDescription("Check credentials and restricted trading permissions")
+            .setDescriptionLocalizations({
+              fr: "Vérifier la clé et ses permissions restreintes",
+              "es-ES": "Comprobar la clave y sus permisos restringidos",
+            }),
+        ),
+    )
     .toJSON(),
 
   // ── Welcome (admin setup) ─────────────────────────────────────────────────

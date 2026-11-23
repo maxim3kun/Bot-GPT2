@@ -114,6 +114,7 @@ import { buildCrossoverBacktestEmbed, CRYPTO_STRATEGY, getBinanceHourlyCandles, 
 import {
   buildCryptoPaperAutopilotEmbed, cryptoPaperAutopilot, startCryptoPaperAutopilotScheduler,
 } from "./discord/crypto-paper-autopilot.js";
+import { binanceLiveConnection } from "./discord/binance-live-connection.js";
 
 
 // ── Conversation history ──────────────────────────────────────────────────────
@@ -980,7 +981,31 @@ export function startBot(): void {
         case "crypto": {
           const action = interaction.options.getSubcommandGroup(false) ?? interaction.options.getSubcommand();
           const fr = responseLang === "fr";
-          if (action === "pilote") {
+          if (action === "reel") {
+            const result = await binanceLiveConnection.verify(interaction.user.id);
+            const messages = fr
+              ? {
+                  ready: "✅ Connexion Binance vérifiée. Le compte autorise le spot, sans retrait, transfert, marge ni contrats à terme. **Aucun ordre n’a été passé**; le trading réel n’est pas activé.",
+                  forbidden: "🔒 Cette vérification est réservée au propriétaire du bot.",
+                  not_configured: "🔐 Clé Binance absente. Ajoute `BINANCE_SPOT_API_KEY` et `BINANCE_SPOT_API_SECRET` dans les Secrets Replit, jamais dans Discord ou le code. Aucun ordre n’a été passé.",
+                  invalid_credentials: "❌ Binance a refusé la clé ou son accès. Vérifie-la dans les Secrets et dans la configuration des permissions. Aucun ordre n’a été passé.",
+                  unsafe_permissions: "⛔ Permissions refusées : active uniquement le trading spot et désactive retraits, transferts, marge et contrats à terme. Aucun ordre n’a été passé.",
+                  trading_disabled: "⛔ Binance indique que le trading est désactivé pour cette clé. Aucun ordre n’a été passé.",
+                  network_error: "⚠️ Binance n’est pas joignable pour le moment. Aucun ordre n’a été passé.",
+                  exchange_error: "⚠️ Binance n’a pas pu confirmer les permissions. La vérification échoue par sécurité; aucun ordre n’a été passé.",
+                }
+              : {
+                  ready: "✅ Binance connection verified. The account permits spot trading, with withdrawals, transfers, margin and futures disabled. **No order was placed**; live trading is not enabled.",
+                  forbidden: "🔒 This check is reserved for the bot owner.",
+                  not_configured: "🔐 Binance key missing. Add `BINANCE_SPOT_API_KEY` and `BINANCE_SPOT_API_SECRET` in Replit Secrets, never in Discord or code. No order was placed.",
+                  invalid_credentials: "❌ Binance rejected the key or its access. Check it in Secrets and review its permissions. No order was placed.",
+                  unsafe_permissions: "⛔ Permissions rejected: allow spot trading only and disable withdrawals, transfers, margin and futures. No order was placed.",
+                  trading_disabled: "⛔ Binance reports trading disabled for this key. No order was placed.",
+                  network_error: "⚠️ Binance is unreachable right now. No order was placed.",
+                  exchange_error: "⚠️ Binance could not confirm the permissions. Verification fails closed; no order was placed.",
+                };
+            await interaction.editReply(messages[result.status]);
+          } else if (action === "pilote") {
             const pilotAction = interaction.options.getSubcommand();
             if (pilotAction === "demarrer") {
               const started = await cryptoPaperAutopilot.start(interaction.user.id);
