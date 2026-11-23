@@ -37,6 +37,7 @@ export interface BinanceEurSpotMarket {
 
 const EXCLUDED_BASE_ASSETS = new Set([
   "EUR", "USDT", "USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "EURC", "UST",
+  "USDE", "EURI", "AEUR", "EURT", "USD1", "PYUSD", "USTC",
 ]);
 const LEVERAGED_SUFFIX = /(UP|DOWN|BULL|BEAR|[0-9]+[LS])$/;
 export const CRYPTO_PAPER_MARKET_FILTERS = {

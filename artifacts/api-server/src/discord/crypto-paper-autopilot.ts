@@ -747,8 +747,8 @@ export function buildCryptoPaperAutopilotEmbed(account: CryptoPaperAutopilotAcco
     ],
     footer: {
       text: french
-        ? `Binance public · EUR spot, volume 24 h ≥ ${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("fr-FR")} €, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent} %, historique ≥ 30 j · frais ${account.feeRate * 100}% + glissement ${account.slippageRate * 100}% par côté · aucun ordre réel`
-        : `Public Binance · EUR spot, 24 h volume ≥ €${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("en-GB")}, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent}%, 30+ days history · assumed ${account.feeRate * 100}% fees + ${account.slippageRate * 100}% slippage per side · no real orders`,
+        ? `Binance public · EUR spot hors stablecoins/levier · volume 24 h ≥ ${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("fr-FR")} €, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent} %, historique ≥ 30 j · frais ${account.feeRate * 100}% + glissement ${account.slippageRate * 100}% par côté · aucun ordre réel`
+        : `Public Binance · EUR spot, no stablecoins/leverage · 24 h volume ≥ €${CRYPTO_PAPER_MARKET_FILTERS.minimumQuoteVolumeEur.toLocaleString("en-GB")}, spread ≤ ${CRYPTO_PAPER_MARKET_FILTERS.maximumSpreadPercent}%, 30+ days history · assumed ${account.feeRate * 100}% fees + ${account.slippageRate * 100}% slippage per side · no real orders`,
     },
   };
   return embed;

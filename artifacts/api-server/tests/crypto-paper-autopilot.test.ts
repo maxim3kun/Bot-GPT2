@@ -124,28 +124,54 @@ test("flat hourly data advances the private paper account without inventing trad
   assert.equal(result.account.asset, null);
 });
 
-test("a bullish crossover buys on the next candle and a stronger asset can rotate the position", () => {
-  const btcPrices = Array.from({ length: 180 }, (_, index) =>
-    index < 80 ? 100 : index < 96 ? 100 + (index - 79) * 2 : 132);
-  const ethPrices = Array.from({ length: 180 }, (_, index) => index < 110 ? 100 : 1_000);
-  const flat = Array.from({ length: 180 }, () => 100);
-  const market = { btc: makeCandles(btcPrices), eth: makeCandles(ethPrices), sol: makeCandles(flat) };
-  const source = account(market.btc[78]!.openTime);
-  const result = advanceCryptoPaperAutopilot(source, market, market.btc.at(-1)!.closeTime + 1);
+test("the confirmed momentum leader is bought and a clearly stronger EUR pair can replace it", () => {
+  const btcPrices = Array.from({ length: 280 }, (_, index) =>
+    index < 80 ? 100 : index < 96 ? 100 + (index - 79) * 2 : 132 + (index - 96) * 0.2);
+  const ethPrices = Array.from({ length: 280 }, (_, index) => index < 190 ? 100 : index < 210 ? 100 + (index - 189) * 15 : 400);
+  const flat = Array.from({ length: 280 }, () => 100);
+  const market = {
+    BTCEUR: makeCandles(btcPrices),
+    ETHEUR: makeCandles(ethPrices),
+    SOLEUR: makeCandles(flat),
+    ADAEUR: makeCandles(flat),
+  };
+  const source = account(market.BTCEUR[166]!.openTime);
+  const result = advanceCryptoPaperAutopilot(source, market, market.BTCEUR.at(-1)!.closeTime + 1);
   const [first, rotationSell, rotationBuy] = result.account.trades;
 
   assert.equal(first?.side, "buy");
-  assert.equal(first?.asset, "btc");
-  assert.equal(first?.reason, "bullish_cross");
-  assert.ok(first!.at >= market.btc[79]!.openTime);
+  assert.equal(first?.asset, "BTCEUR");
+  assert.equal(first?.reason, "trend_entry");
+  assert.ok(first!.at >= market.BTCEUR[168]!.openTime);
   assert.equal(rotationSell?.side, "sell");
-  assert.equal(rotationSell?.asset, "btc");
+  assert.equal(rotationSell?.asset, "BTCEUR");
   assert.equal(rotationSell?.reason, "stronger_trend");
   assert.equal(rotationBuy?.side, "buy");
-  assert.equal(rotationBuy?.asset, "eth");
+  assert.equal(rotationBuy?.asset, "ETHEUR");
   assert.equal(rotationBuy?.reason, "stronger_trend");
   assert.ok(first!.feeEur > 0 && first!.slippageEur > 0);
   assert.ok(rotationSell!.feeEur > 0 && rotationBuy!.feeEur > 0);
+});
+
+test("a 20% paper drawdown closes the simulated position and stops further trades", () => {
+  const prices = Array.from({ length: 240 }, (_, index) => index < 221 ? 100 : 70);
+  const candles = makeCandles(prices);
+  const source = account(candles[220]!.openTime, {
+    asset: "btc",
+    cashEur: 0,
+    quantity: 0.1,
+    lastMarkPriceEur: 100,
+  });
+  const result = advanceCryptoPaperAutopilot(
+    source,
+    { btc: candles, eth: makeCandles(prices), sol: makeCandles(prices) },
+    candles.at(-1)!.closeTime + 1,
+  );
+  assert.equal(result.account.status, "stopped");
+  assert.equal(result.account.asset, null);
+  assert.equal(result.account.trades.at(-1)?.reason, "risk_limit");
+  assert.match(result.account.stopReason ?? "", /20 %/);
+  assert.equal(result.account.cashEur < 8, true);
 });
 
 test("the 30-day finish liquidates a simulated position with both assumed costs", () => {
@@ -239,8 +265,9 @@ test("status embed states that automation is fictional and reports cost and stop
   const embed = buildCryptoPaperAutopilotEmbed(account(candles[98]!.openTime), "fr");
   assert.match(embed.description, /fictive/);
   assert.match(embed.description, /Aucun gain n’est promis/);
-  assert.match(embed.footer.text, /aucune clé ni transaction réelle/);
+  assert.match(embed.footer.text, /aucun ordre réel/);
   assert.ok(embed.fields.some(field => field.name === "Ordres fictifs"));
   assert.ok(embed.fields.some(field => field.name === "Frais / glissement"));
+  assert.ok(embed.fields.some(field => field.name === "Limite d’arrêt"));
 });
 

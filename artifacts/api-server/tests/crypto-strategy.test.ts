@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildCrossoverBacktestEmbed,
+  createBinanceLiquidEurPaperMarketProvider,
   createBinanceHourlyCandleProvider,
   parseBinanceHourlyCandles,
   runSmaCrossoverBacktest,
+  selectBinanceEurSpotMarkets,
   type HourlyCandle,
 } from "../src/discord/crypto-strategy.js";
 
@@ -64,6 +66,74 @@ test("public Binance candle provider uses a fixed EUR symbol and short cache", a
   assert.match(requested, /api\.binance\.com\/api\/v3\/klines\?symbol=BTCEUR&interval=1h&limit=721/);
   assert.equal(first.length, 1);
   assert.equal(cached[0]?.close, 11);
+});
+
+test("EUR universe keeps every liquid spot pair and excludes stable, leveraged and thin markets", () => {
+  const exchangeInfo = { symbols: [
+    { symbol: "BTCEUR", baseAsset: "BTC", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+    { symbol: "ADAEUR", baseAsset: "ADA", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+    { symbol: "USDCEUR", baseAsset: "USDC", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+    { symbol: "BTCDOWNEUR", baseAsset: "BTCDOWN", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+    { symbol: "THINEUR", baseAsset: "THIN", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+    { symbol: "WIDEEUR", baseAsset: "WIDE", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+    { symbol: "OLDEUR", baseAsset: "OLD", quoteAsset: "EUR", status: "BREAK", isSpotTradingAllowed: true },
+    { symbol: "BTCUSDT", baseAsset: "BTC", quoteAsset: "USDT", status: "TRADING", isSpotTradingAllowed: true },
+  ] };
+  const tickerStatistics = [
+    { symbol: "BTCEUR", quoteVolume: "1000000", bidPrice: "100", askPrice: "100.2" },
+    { symbol: "ADAEUR", quoteVolume: "150000", bidPrice: "1", askPrice: "1.005" },
+    { symbol: "USDCEUR", quoteVolume: "10000000", bidPrice: "0.99", askPrice: "1" },
+    { symbol: "BTCDOWNEUR", quoteVolume: "10000000", bidPrice: "1", askPrice: "1.001" },
+    { symbol: "THINEUR", quoteVolume: "99999", bidPrice: "1", askPrice: "1.001" },
+    { symbol: "WIDEEUR", quoteVolume: "900000", bidPrice: "1", askPrice: "1.02" },
+    { symbol: "OLDEUR", quoteVolume: "900000", bidPrice: "1", askPrice: "1.001" },
+    { symbol: "BTCUSDT", quoteVolume: "900000", bidPrice: "1", askPrice: "1.001" },
+  ];
+  assert.deepEqual(selectBinanceEurSpotMarkets(exchangeInfo, tickerStatistics).map(market => market.symbol), [
+    "BTCEUR", "ADAEUR",
+  ]);
+  assert.deepEqual(
+    selectBinanceEurSpotMarkets(exchangeInfo, tickerStatistics, { requiredSymbols: ["THINEUR"] })
+      .map(market => market.symbol),
+    ["THINEUR", "BTCEUR", "ADAEUR"],
+    "keep a held asset available for a safe paper exit even after it falls below the entry liquidity threshold",
+  );
+});
+
+test("paper market provider fetches only the filtered EUR universe and caches the candle set", async () => {
+  let calls = 0;
+  const currentHourOpen = Math.floor(now / hour) * hour;
+  const history = Array.from({ length: 720 }, (_, index) => {
+    const openTime = currentHourOpen - 720 * hour + index * hour;
+    return row(openTime, 10, 11, 9, 10, openTime + hour - 1);
+  });
+  const response = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+  const provider = createBinanceLiquidEurPaperMarketProvider(async input => {
+    calls++;
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/exchangeInfo")) {
+      return response({ symbols: [
+        { symbol: "BTCEUR", baseAsset: "BTC", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+        { symbol: "THINEUR", baseAsset: "THIN", quoteAsset: "EUR", status: "TRADING", isSpotTradingAllowed: true },
+      ] });
+    }
+    if (url.pathname.endsWith("/ticker/24hr")) {
+      return response([
+        { symbol: "BTCEUR", quoteVolume: "1000000", bidPrice: "10", askPrice: "10.01" },
+        { symbol: "THINEUR", quoteVolume: "100", bidPrice: "10", askPrice: "10.01" },
+      ]);
+    }
+    assert.match(url.pathname, /\/klines$/);
+    assert.equal(url.searchParams.get("symbol"), "BTCEUR");
+    return response(history);
+  }, () => now, 60_000);
+
+  const first = await provider();
+  const cached = await provider();
+  assert.deepEqual(Object.keys(first), ["BTCEUR"]);
+  assert.equal(first.BTCEUR?.length, 720);
+  assert.equal(cached.BTCEUR?.length, 720);
+  assert.equal(calls, 3, "one metadata request, one ticker request and one eligible candle request");
 });
 
 test("moving-average crossover waits for completed candles and fills on the next open", () => {
