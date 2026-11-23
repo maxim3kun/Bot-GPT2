@@ -12,12 +12,16 @@ function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 }
 
-const safeRestrictions = {
+const readOnlyRestrictions = {
+  enableReading: true,
   enableWithdrawals: false,
   enableInternalTransfer: false,
   enableMargin: false,
   enableFutures: false,
-  enableSpotAndMarginTrading: true,
+  enableSpotAndMarginTrading: false,
+  enableVanillaOptions: false,
+  enablePortfolioMarginTrading: false,
+  permitsUniversalTransfer: false,
 };
 
 function fakeBinance(fetcherOverride?: (url: URL, init?: RequestInit) => Response) {
@@ -27,8 +31,16 @@ function fakeBinance(fetcherOverride?: (url: URL, init?: RequestInit) => Respons
     requests.push({ url, init });
     if (fetcherOverride) return fetcherOverride(url, init);
     if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
-    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(safeRestrictions);
-    if (url.pathname === "/api/v3/account") return jsonResponse({ canTrade: true });
+    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(readOnlyRestrictions);
+    if (url.pathname === "/api/v3/account") {
+      return jsonResponse({
+        balances: [
+          { asset: "BTC", free: "0.00012000", locked: "0.00000000" },
+          { asset: "EUR", free: "8.50", locked: "1.50" },
+          { asset: "ETH", free: "0.00000000", locked: "0.00000000" },
+        ],
+      });
+    }
     return jsonResponse({ code: -1100, msg: "unknown endpoint" }, 400);
   };
   return { requests, fetcher };
@@ -42,11 +54,11 @@ test("missing credentials fail closed without contacting Binance", async () => {
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.verify(ownerId), { status: "not_configured" });
+  assert.deepEqual(await client.getBalance(ownerId), { status: "not_configured" });
   assert.equal(requests.length, 0);
 });
 
-test("only the configured Discord owner can verify the Binance key", async () => {
+test("only the configured Discord owner can read the Binance balance", async () => {
   const { requests, fetcher } = fakeBinance();
   const client = createBinanceLiveConnection({
     ownerId,
@@ -54,11 +66,11 @@ test("only the configured Discord owner can verify the Binance key", async () =>
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.verify("another-discord-user"), { status: "forbidden" });
+  assert.deepEqual(await client.getBalance("another-discord-user"), { status: "forbidden" });
   assert.equal(requests.length, 0);
 });
 
-test("verification signs private read-only calls and never sends an order", async () => {
+test("balance reads sign private GET calls and only return non-zero assets", async () => {
   const { requests, fetcher } = fakeBinance();
   const client = createBinanceLiveConnection({
     ownerId,
@@ -67,9 +79,13 @@ test("verification signs private read-only calls and never sends an order", asyn
     now: () => fixedTime,
   });
 
-  assert.deepEqual(await client.verify(ownerId), {
+  assert.deepEqual(await client.getBalance(ownerId), {
     status: "ready",
-    verifiedAt: new Date(fixedTime).toISOString(),
+    retrievedAt: new Date(fixedTime).toISOString(),
+    balances: [
+      { asset: "BTC", free: "0.00012000", locked: "0.00000000" },
+      { asset: "EUR", free: "8.50", locked: "1.50" },
+    ],
   });
   assert.equal(requests.length, 3);
   assert.deepEqual(requests.map(({ url }) => url.pathname), [
@@ -87,24 +103,29 @@ test("verification signs private read-only calls and never sends an order", asyn
     assert.equal(signature, createHmac("sha256", apiSecret).update(params.toString()).digest("hex"));
     assert.equal(url.href.includes(apiSecret), false);
   }
-  assert.ok(requests.every(({ url }) => !url.pathname.endsWith("/order")));
+  assert.ok(requests.every(({ url }) => !url.pathname.includes("/order")));
+  assert.ok(requests.every(({ init }) => init?.method === "GET" || init?.method === undefined));
 });
 
-test("withdrawal, transfer, margin, futures, or missing permission blocks readiness", async () => {
+test("any non-read permission or missing read permission blocks balance access", async () => {
   for (const patch of [
+    { enableReading: false },
     { enableWithdrawals: true },
     { enableInternalTransfer: true },
     { enableMargin: true },
     { enableFutures: true },
-    { enableSpotAndMarginTrading: false },
+    { enableSpotAndMarginTrading: true },
+    { enableVanillaOptions: true },
+    { enablePortfolioMarginTrading: true },
+    { permitsUniversalTransfer: true },
     { enableWithdrawals: undefined },
   ]) {
     const { fetcher } = fakeBinance(url => {
       if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
       if (url.pathname === "/sapi/v1/account/apiRestrictions") {
-        return jsonResponse({ ...safeRestrictions, ...patch });
+        return jsonResponse({ ...readOnlyRestrictions, ...patch });
       }
-      return jsonResponse({ canTrade: true });
+      return jsonResponse({ balances: [] });
     });
     const client = createBinanceLiveConnection({
       ownerId,
@@ -112,15 +133,15 @@ test("withdrawal, transfer, margin, futures, or missing permission blocks readin
       fetcher,
       now: () => fixedTime,
     });
-    assert.deepEqual(await client.verify(ownerId), { status: "unsafe_permissions" });
+    assert.deepEqual(await client.getBalance(ownerId), { status: "unsafe_permissions" });
   }
 });
 
-test("Binance must confirm trading is enabled", async () => {
+test("malformed account balances are not returned", async () => {
   const { fetcher } = fakeBinance(url => {
     if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
-    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(safeRestrictions);
-    return jsonResponse({ canTrade: false });
+    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(readOnlyRestrictions);
+    return jsonResponse({ balances: [{ asset: "@everyone", free: "10", locked: "0" }] });
   });
   const client = createBinanceLiveConnection({
     ownerId,
@@ -128,7 +149,7 @@ test("Binance must confirm trading is enabled", async () => {
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.verify(ownerId), { status: "trading_disabled" });
+  assert.deepEqual(await client.getBalance(ownerId), { status: "exchange_error" });
 });
 
 test("invalid keys return a generic status without exposing Binance response text", async () => {
@@ -142,7 +163,7 @@ test("invalid keys return a generic status without exposing Binance response tex
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.verify(ownerId), { status: "invalid_credentials" });
+  assert.deepEqual(await client.getBalance(ownerId), { status: "invalid_credentials" });
 });
 
 test("transport failures do not leak credentials or query signatures", async () => {
@@ -152,7 +173,7 @@ test("transport failures do not leak credentials or query signatures", async () 
     fetcher: async () => { throw new Error(`${apiSecret} ${apiKey}`); },
     now: () => fixedTime,
   });
-  const result = await client.verify(ownerId);
+  const result = await client.getBalance(ownerId);
   assert.deepEqual(result, { status: "network_error" });
   assert.equal(JSON.stringify(result).includes(apiSecret), false);
   assert.equal(JSON.stringify(result).includes(apiKey), false);

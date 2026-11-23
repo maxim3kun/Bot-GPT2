@@ -668,7 +668,7 @@ export function buildHelpEmbed(lang: HelpLanguage, page: HelpPage, prefix = "!")
       },
       {
         name: lang === "fr" ? "Simulation crypto" : "Crypto simulation",
-        value: "`/crypto demarrer` · `/crypto solde` · `/crypto strategie`\n`/crypto pilote demarrer` · `solde` · `arreter`\n`/crypto reel verifier`",
+        value: "`/crypto demarrer` · `/crypto solde` · `/crypto strategie`\n`/crypto pilote demarrer` · `solde` · `arreter`\n`/crypto reel solde`",
       },
     );
   } else if (page === 3) {
@@ -918,13 +918,13 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
           pt: "Compara uma regra fixa de médias móveis de 24 h / 72 h com comprar e manter usando velas públicas da Binance em euros. Inclui taxas, derrapagem hipotéticas e validação nos 20 % finais; não é uma previsão.",
           it: "Confronta una regola fissa di medie mobili 24 h / 72 h con compra e mantieni, usando candele pubbliche Binance in euro. Include commissioni, slippage ipotetici e una verifica sugli ultimi 20%; non è una previsione.",
         }[tl] ?? "" },
-        { name: "`/crypto reel verifier`", value: {
-          en: "Owner-only Binance credential and permission check; no orders are placed.",
-          fr: "Vérification privée de la clé Binance et des permissions; aucun ordre n’est passé.",
-          es: "Verificación privada de la clave y permisos de Binance; no se envían órdenes.",
-          de: "Private Binance-Schlüssel- und Berechtigungsprüfung; es werden keine Orders ausgeführt.",
-          pt: "Verificação privada da chave e permissões da Binance; nenhuma ordem é enviada.",
-          it: "Verifica privata della chiave Binance e dei permessi; nessun ordine viene inviato.",
+        { name: "`/crypto reel solde`", value: {
+          en: "Privately shows non-zero Binance Spot balances. Requires a read-only API key; no orders or transfers.",
+          fr: "Affiche en privé les soldes Binance Spot non nuls. Clé en lecture seule requise; aucun ordre ni transfert.",
+          es: "Muestra en privado los saldos Spot no nulos de Binance. Requiere una clave de solo lectura; sin órdenes ni transferencias.",
+          de: "Zeigt private, nicht-null Binance-Spot-Guthaben. Erfordert einen Nur-Lese-API-Schlüssel; keine Orders oder Transfers.",
+          pt: "Mostra em privado os saldos Spot não nulos da Binance. Requer uma chave somente de leitura; sem ordens ou transferências.",
+          it: "Mostra in privato i saldi Spot non nulli di Binance. Richiede una chiave di sola lettura; nessun ordine o trasferimento.",
         }[tl] ?? "Owner-only Binance key and permissions check; no orders are placed." },
         { name: "`/crypto pilote demarrer` · `solde` · `arreter`", value: {
           en: "Bot-owner-only €10 automatic paper test for up to 30 days. Ranks liquid EUR spot pairs by confirmed hourly trend and 24 h / 7 d momentum; rotates only through a listed, liquid direct crypto pair, assumes costs and stops at 20% drawdown. No real orders or profit guarantee.",

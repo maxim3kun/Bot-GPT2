@@ -433,17 +433,17 @@ export const SLASH_COMMANDS = [
     )
     .addSubcommandGroup(group =>
       group.setName("reel")
-        .setDescription("Verify the private Binance spot connection; no orders")
+        .setDescription("Privately view your Binance spot balances; read-only")
         .setDescriptionLocalizations({
-          fr: "Vérifier la connexion Binance privée, sans passer d’ordre",
-          "es-ES": "Verificar la conexión privada de Binance, sin enviar órdenes",
+          fr: "Afficher en privé les soldes Binance, en lecture seule",
+          "es-ES": "Ver en privado los saldos de Binance, en modo de solo lectura",
         })
         .addSubcommand(sub =>
-          sub.setName("verifier")
-            .setDescription("Check credentials and restricted trading permissions")
+          sub.setName("solde")
+            .setDescription("Show your Binance spot balances privately")
             .setDescriptionLocalizations({
-              fr: "Vérifier la clé et ses permissions restreintes",
-              "es-ES": "Comprobar la clave y sus permisos restringidos",
+              fr: "Afficher tes soldes Binance spot en privé",
+              "es-ES": "Mostrar tus saldos Spot de Binance en privado",
             }),
         ),
     )

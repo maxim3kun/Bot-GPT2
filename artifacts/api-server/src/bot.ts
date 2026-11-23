@@ -982,27 +982,41 @@ export function startBot(): void {
           const action = interaction.options.getSubcommandGroup(false) ?? interaction.options.getSubcommand();
           const fr = responseLang === "fr";
           if (action === "reel") {
-            const result = await binanceLiveConnection.verify(interaction.user.id);
+            const result = await binanceLiveConnection.getBalance(interaction.user.id);
+            if (result.status === "ready") {
+              const rows = result.balances.slice(0, 30).map(({ asset, free, locked }) =>
+                `\`${asset}\` · Libre **${free}** · Bloqué ${locked}`,
+              );
+              if (result.balances.length > rows.length) {
+                rows.push(fr
+                  ? `… et ${result.balances.length - 30} autres actifs`
+                  : `… and ${result.balances.length - 30} more assets`);
+              }
+              const embed = new EmbedBuilder()
+                .setColor(0x5865f2)
+                .setTitle(fr ? "Solde Binance Spot" : "Binance Spot balance")
+                .setDescription(rows.length
+                  ? rows.join("\n")
+                  : fr ? "Aucun actif non nul." : "No non-zero assets.");
+              await interaction.editReply({ embeds: [embed] });
+              break;
+            }
             const messages = fr
               ? {
-                  ready: "✅ Connexion Binance vérifiée. Le compte autorise le spot, sans retrait, transfert, marge ni contrats à terme. **Aucun ordre n’a été passé**; le trading réel n’est pas activé.",
                   forbidden: "🔒 Cette vérification est réservée au propriétaire du bot.",
-                  not_configured: "🔐 Clé Binance absente. Ajoute `BINANCE_SPOT_API_KEY` et `BINANCE_SPOT_API_SECRET` dans les Secrets Replit, jamais dans Discord ou le code. Aucun ordre n’a été passé.",
-                  invalid_credentials: "❌ Binance a refusé la clé ou son accès. Vérifie-la dans les Secrets et dans la configuration des permissions. Aucun ordre n’a été passé.",
-                  unsafe_permissions: "⛔ Permissions refusées : active uniquement le trading spot et désactive retraits, transferts, marge et contrats à terme. Aucun ordre n’a été passé.",
-                  trading_disabled: "⛔ Binance indique que le trading est désactivé pour cette clé. Aucun ordre n’a été passé.",
-                  network_error: "⚠️ Binance n’est pas joignable pour le moment. Aucun ordre n’a été passé.",
-                  exchange_error: "⚠️ Binance n’a pas pu confirmer les permissions. La vérification échoue par sécurité; aucun ordre n’a été passé.",
+                  not_configured: "🔐 Clé Binance absente. Ajoute une clé **en lecture seule** dans les Secrets Replit, jamais dans Discord ou le code.",
+                  invalid_credentials: "❌ Binance a refusé la clé ou son accès. Vérifie-la dans les Secrets et autorise uniquement la lecture du compte.",
+                  unsafe_permissions: "⛔ Clé refusée : elle doit être en lecture seule, sans trading, retrait, transfert, marge ni contrats à terme.",
+                  network_error: "⚠️ Binance n’est pas joignable pour le moment.",
+                  exchange_error: "⚠️ Binance n’a pas pu confirmer le solde. La lecture échoue par sécurité.",
                 }
               : {
-                  ready: "✅ Binance connection verified. The account permits spot trading, with withdrawals, transfers, margin and futures disabled. **No order was placed**; live trading is not enabled.",
                   forbidden: "🔒 This check is reserved for the bot owner.",
-                  not_configured: "🔐 Binance key missing. Add `BINANCE_SPOT_API_KEY` and `BINANCE_SPOT_API_SECRET` in Replit Secrets, never in Discord or code. No order was placed.",
-                  invalid_credentials: "❌ Binance rejected the key or its access. Check it in Secrets and review its permissions. No order was placed.",
-                  unsafe_permissions: "⛔ Permissions rejected: allow spot trading only and disable withdrawals, transfers, margin and futures. No order was placed.",
-                  trading_disabled: "⛔ Binance reports trading disabled for this key. No order was placed.",
-                  network_error: "⚠️ Binance is unreachable right now. No order was placed.",
-                  exchange_error: "⚠️ Binance could not confirm the permissions. Verification fails closed; no order was placed.",
+                  not_configured: "🔐 Binance key missing. Add a **read-only** key in Replit Secrets, never in Discord or code.",
+                  invalid_credentials: "❌ Binance rejected the key or its access. Check it in Secrets and allow account reading only.",
+                  unsafe_permissions: "⛔ Key rejected: it must be read-only, with trading, withdrawals, transfers, margin and futures disabled.",
+                  network_error: "⚠️ Binance is unreachable right now.",
+                  exchange_error: "⚠️ Binance could not confirm the balance. The read fails closed.",
                 };
             await interaction.editReply(messages[result.status]);
           } else if (action === "pilote") {

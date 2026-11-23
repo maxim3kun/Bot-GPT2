@@ -14,40 +14,81 @@ export type BinanceLiveConnectionStatus =
   | "not_configured"
   | "invalid_credentials"
   | "unsafe_permissions"
-  | "trading_disabled"
   | "network_error"
   | "exchange_error";
+type BinanceLiveConnectionFailure = Exclude<BinanceLiveConnectionStatus, "ready">;
 
-export type BinanceLiveConnectionResult = {
-  status: BinanceLiveConnectionStatus;
-  verifiedAt?: string;
+export type BinanceAccountBalance = {
+  asset: string;
+  free: string;
+  locked: string;
 };
 
+export type BinanceLiveConnectionResult =
+  | { status: "ready"; balances: BinanceAccountBalance[]; retrievedAt: string }
+  | { status: Exclude<BinanceLiveConnectionStatus, "ready"> };
+
 type ApiRestrictions = {
+  enableReading?: boolean;
   enableWithdrawals?: boolean;
   enableInternalTransfer?: boolean;
   enableMargin?: boolean;
   enableFutures?: boolean;
   enableSpotAndMarginTrading?: boolean;
+  enableVanillaOptions?: boolean;
+  enablePortfolioMarginTrading?: boolean;
+  permitsUniversalTransfer?: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function exchangeErrorStatus(payload: unknown): BinanceLiveConnectionStatus {
+function exchangeErrorStatus(payload: unknown): BinanceLiveConnectionFailure {
   if (!isRecord(payload) || typeof payload.code !== "number") return "exchange_error";
   if (payload.code === -2014 || payload.code === -2015) return "invalid_credentials";
   return "exchange_error";
 }
 
-function restrictionsAreSafe(value: unknown): value is ApiRestrictions {
+function restrictionsAreReadOnly(value: unknown): value is ApiRestrictions {
   if (!isRecord(value)) return false;
-  return value.enableWithdrawals === false &&
+  return value.enableReading === true &&
+    value.enableWithdrawals === false &&
     value.enableInternalTransfer === false &&
     value.enableMargin === false &&
     value.enableFutures === false &&
-    value.enableSpotAndMarginTrading === true;
+    value.enableSpotAndMarginTrading === false &&
+    value.enableVanillaOptions === false &&
+    value.enablePortfolioMarginTrading === false &&
+    value.permitsUniversalTransfer === false;
+}
+
+function isDecimalString(value: unknown): value is string {
+  return typeof value === "string" &&
+    value.length <= 80 &&
+    /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value);
+}
+
+function isPositiveDecimal(value: string): boolean {
+  return /[1-9]/.test(value);
+}
+
+function parseBalances(value: unknown): BinanceAccountBalance[] | null {
+  if (!isRecord(value) || !Array.isArray(value.balances)) return null;
+  const balances: BinanceAccountBalance[] = [];
+  for (const item of value.balances) {
+    if (!isRecord(item) ||
+      typeof item.asset !== "string" ||
+      !/^[A-Z0-9]{1,20}$/.test(item.asset) ||
+      !isDecimalString(item.free) ||
+      !isDecimalString(item.locked)) {
+      return null;
+    }
+    if (isPositiveDecimal(item.free) || isPositiveDecimal(item.locked)) {
+      balances.push({ asset: item.asset, free: item.free, locked: item.locked });
+    }
+  }
+  return balances.sort((a, b) => a.asset.localeCompare(b.asset));
 }
 
 export function createBinanceLiveConnection(options: {
@@ -66,7 +107,7 @@ export function createBinanceLiveConnection(options: {
 
   async function requestJson(url: string, init?: RequestInit): Promise<
     | { ok: true; value: unknown }
-    | { ok: false; status: BinanceLiveConnectionStatus }
+    | { ok: false; status: BinanceLiveConnectionFailure }
   > {
     let response: Response;
     try {
@@ -102,7 +143,7 @@ export function createBinanceLiveConnection(options: {
     return `${BINANCE_API_ORIGIN}${path}?${query}&signature=${signature}`;
   }
 
-  async function verify(userId: string): Promise<BinanceLiveConnectionResult> {
+  async function getBalance(userId: string): Promise<BinanceLiveConnectionResult> {
     if (userId !== ownerId) return { status: "forbidden" };
     const { apiKey, apiSecret } = credentials();
     if (!apiKey || !apiSecret) return { status: "not_configured" };
@@ -119,22 +160,20 @@ export function createBinanceLiveConnection(options: {
       { method: "GET", headers: { "X-MBX-APIKEY": apiKey } },
     );
     if (!restrictions.ok) return { status: restrictions.status };
-    if (!restrictionsAreSafe(restrictions.value)) return { status: "unsafe_permissions" };
+    if (!restrictionsAreReadOnly(restrictions.value)) return { status: "unsafe_permissions" };
 
     const account = await requestJson(
       signedUrl("/api/v3/account", apiSecret, serverOffset),
       { method: "GET", headers: { "X-MBX-APIKEY": apiKey } },
     );
     if (!account.ok) return { status: account.status };
-    if (!isRecord(account.value) || typeof account.value.canTrade !== "boolean") {
-      return { status: "exchange_error" };
-    }
-    if (!account.value.canTrade) return { status: "trading_disabled" };
+    const balances = parseBalances(account.value);
+    if (!balances) return { status: "exchange_error" };
 
-    return { status: "ready", verifiedAt: new Date(now()).toISOString() };
+    return { status: "ready", balances, retrievedAt: new Date(now()).toISOString() };
   }
 
-  return { verify };
+  return { getBalance };
 }
 
 export const binanceLiveConnection = createBinanceLiveConnection();
