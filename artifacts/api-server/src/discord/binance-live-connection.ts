@@ -19,6 +19,10 @@ export type BinanceLiveConnectionStatus =
   | "invalid_time_response"
   | "invalid_permissions_response"
   | "invalid_balance_response"
+  | "balance_list_missing"
+  | "balance_list_invalid"
+  | "balance_entry_invalid"
+  | "balance_value_invalid"
   | "rate_limited"
   | "unsafe_permissions"
   | "network_error"
@@ -46,6 +50,14 @@ type ApiRestrictions = {
   enablePortfolioMarginTrading?: boolean;
   permitsUniversalTransfer?: boolean;
 };
+
+type ParsedBalances =
+  | { ok: true; balances: BinanceAccountBalance[] }
+  | { ok: false; status: Extract<
+    BinanceLiveConnectionFailure,
+    "invalid_balance_response" | "balance_list_missing" | "balance_list_invalid" |
+    "balance_entry_invalid" | "balance_value_invalid"
+  > };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,22 +99,25 @@ function isPositiveDecimal(value: string): boolean {
   return /[1-9]/.test(value);
 }
 
-function parseBalances(value: unknown): BinanceAccountBalance[] | null {
-  if (!isRecord(value) || !Array.isArray(value.balances)) return null;
+function parseBalances(value: unknown): ParsedBalances {
+  if (!isRecord(value)) return { ok: false, status: "invalid_balance_response" };
+  if (!("balances" in value)) return { ok: false, status: "balance_list_missing" };
+  if (!Array.isArray(value.balances)) return { ok: false, status: "balance_list_invalid" };
   const balances: BinanceAccountBalance[] = [];
   for (const item of value.balances) {
     if (!isRecord(item) ||
       typeof item.asset !== "string" ||
-      !/^[A-Z0-9]{1,20}$/.test(item.asset) ||
-      !isDecimalString(item.free) ||
-      !isDecimalString(item.locked)) {
-      return null;
+      !/^[A-Z0-9]{1,20}$/.test(item.asset)) {
+      return { ok: false, status: "balance_entry_invalid" };
+    }
+    if (!isDecimalString(item.free) || !isDecimalString(item.locked)) {
+      return { ok: false, status: "balance_value_invalid" };
     }
     if (isPositiveDecimal(item.free) || isPositiveDecimal(item.locked)) {
       balances.push({ asset: item.asset, free: item.free, locked: item.locked });
     }
   }
-  return balances.sort((a, b) => a.asset.localeCompare(b.asset));
+  return { ok: true, balances: balances.sort((a, b) => a.asset.localeCompare(b.asset)) };
 }
 
 export function createBinanceLiveConnection(options: {
@@ -157,6 +172,9 @@ export function createBinanceLiveConnection(options: {
       };
     }
     if (!response.ok) return { ok: false, status: exchangeErrorStatus(payload, response.status) };
+    if (isRecord(payload) && typeof payload.code === "number" && typeof payload.msg === "string") {
+      return { ok: false, status: exchangeErrorStatus(payload, response.status) };
+    }
     return { ok: true, value: payload };
   }
 
@@ -196,10 +214,10 @@ export function createBinanceLiveConnection(options: {
       { method: "GET", headers: { "X-MBX-APIKEY": apiKey } },
     );
     if (!account.ok) return { status: account.status };
-    const balances = parseBalances(account.value);
-    if (!balances) return { status: "invalid_balance_response" };
+    const parsedBalances = parseBalances(account.value);
+    if (!parsedBalances.ok) return { status: parsedBalances.status };
 
-    return { status: "ready", balances, retrievedAt: new Date(now()).toISOString() };
+    return { status: "ready", balances: parsedBalances.balances, retrievedAt: new Date(now()).toISOString() };
   }
 
   return { getBalance };
