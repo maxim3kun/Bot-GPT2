@@ -16,7 +16,9 @@ export type BinanceLiveConnectionStatus =
   | "access_restricted"
   | "signature_error"
   | "timestamp_error"
-  | "invalid_response"
+  | "invalid_time_response"
+  | "invalid_permissions_response"
+  | "invalid_balance_response"
   | "rate_limited"
   | "unsafe_permissions"
   | "network_error"
@@ -117,7 +119,11 @@ export function createBinanceLiveConnection(options: {
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
 
-  async function requestJson(url: string, init?: RequestInit): Promise<
+  async function requestJson(
+    url: string,
+    stage: "time" | "permissions" | "balance",
+    init?: RequestInit,
+  ): Promise<
     | { ok: true; value: unknown }
     | { ok: false; status: BinanceLiveConnectionFailure }
   > {
@@ -143,7 +149,11 @@ export function createBinanceLiveConnection(options: {
         ok: false,
         status: response.status === 401 || response.status === 403
           ? "access_restricted"
-          : "invalid_response",
+          : stage === "time"
+            ? "invalid_time_response"
+            : stage === "permissions"
+              ? "invalid_permissions_response"
+              : "invalid_balance_response",
       };
     }
     if (!response.ok) return { ok: false, status: exchangeErrorStatus(payload, response.status) };
@@ -165,15 +175,16 @@ export function createBinanceLiveConnection(options: {
     const { apiKey, apiSecret } = credentials();
     if (!apiKey || !apiSecret) return { status: "not_configured" };
 
-    const serverTime = await requestJson(`${BINANCE_API_ORIGIN}/api/v3/time`);
+    const serverTime = await requestJson(`${BINANCE_API_ORIGIN}/api/v3/time`, "time");
     if (!serverTime.ok || !isRecord(serverTime.value) ||
       !Number.isSafeInteger(serverTime.value.serverTime)) {
-      return { status: serverTime.ok ? "invalid_response" : serverTime.status };
+      return { status: serverTime.ok ? "invalid_time_response" : serverTime.status };
     }
     const serverOffset = Number(serverTime.value.serverTime) - now();
 
     const restrictions = await requestJson(
       signedUrl("/sapi/v1/account/apiRestrictions", apiSecret, serverOffset),
+      "permissions",
       { method: "GET", headers: { "X-MBX-APIKEY": apiKey } },
     );
     if (!restrictions.ok) return { status: restrictions.status };
@@ -181,11 +192,12 @@ export function createBinanceLiveConnection(options: {
 
     const account = await requestJson(
       signedUrl("/api/v3/account", apiSecret, serverOffset),
+      "balance",
       { method: "GET", headers: { "X-MBX-APIKEY": apiKey } },
     );
     if (!account.ok) return { status: account.status };
     const balances = parseBalances(account.value);
-    if (!balances) return { status: "invalid_response" };
+    if (!balances) return { status: "invalid_balance_response" };
 
     return { status: "ready", balances, retrievedAt: new Date(now()).toISOString() };
   }

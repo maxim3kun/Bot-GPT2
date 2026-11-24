@@ -149,7 +149,39 @@ test("malformed account balances are not returned", async () => {
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.getBalance(ownerId), { status: "invalid_response" });
+  assert.deepEqual(await client.getBalance(ownerId), { status: "invalid_balance_response" });
+});
+
+test("unexpected Binance response identifies only the failing endpoint category", async () => {
+  const cases = [
+    {
+      path: "/api/v3/time",
+      expected: "invalid_time_response",
+    },
+    {
+      path: "/sapi/v1/account/apiRestrictions",
+      expected: "invalid_permissions_response",
+    },
+    {
+      path: "/api/v3/account",
+      expected: "invalid_balance_response",
+    },
+  ] as const;
+  for (const { path, expected } of cases) {
+    const { fetcher } = fakeBinance(url => {
+      if (url.pathname === path) return new Response("<html>private response</html>", { status: 200 });
+      if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
+      if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(readOnlyRestrictions);
+      return jsonResponse({ balances: [] });
+    });
+    const client = createBinanceLiveConnection({
+      ownerId,
+      credentials: () => ({ apiKey, apiSecret }),
+      fetcher,
+      now: () => fixedTime,
+    });
+    assert.deepEqual(await client.getBalance(ownerId), { status: expected });
+  }
 });
 
 test("invalid API key responses are classified without exposing Binance response text", async () => {
