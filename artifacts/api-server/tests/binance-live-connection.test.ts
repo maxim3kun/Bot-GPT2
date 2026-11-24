@@ -149,13 +149,13 @@ test("malformed account balances are not returned", async () => {
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.getBalance(ownerId), { status: "exchange_error" });
+  assert.deepEqual(await client.getBalance(ownerId), { status: "invalid_response" });
 });
 
-test("invalid keys return a generic status without exposing Binance response text", async () => {
+test("invalid API key responses are classified without exposing Binance response text", async () => {
   const { fetcher } = fakeBinance(url => {
     if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
-    return jsonResponse({ code: -2015, msg: "private detail that must not escape" }, 401);
+    return jsonResponse({ code: -2014, msg: "private detail that must not escape" }, 401);
   });
   const client = createBinanceLiveConnection({
     ownerId,
@@ -164,6 +164,31 @@ test("invalid keys return a generic status without exposing Binance response tex
     now: () => fixedTime,
   });
   assert.deepEqual(await client.getBalance(ownerId), { status: "invalid_credentials" });
+});
+
+test("restricted access, signature, timestamp and rate-limit errors are safely classified", async () => {
+  const cases = [
+    { code: -2015, expected: "access_restricted" },
+    { code: -1022, expected: "signature_error" },
+    { code: -1021, expected: "timestamp_error" },
+    { code: -1003, expected: "rate_limited" },
+  ] as const;
+  for (const { code, expected } of cases) {
+    const { fetcher } = fakeBinance(url => {
+      if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
+      return jsonResponse({ code, msg: `${apiKey} ${apiSecret}` }, 401);
+    });
+    const client = createBinanceLiveConnection({
+      ownerId,
+      credentials: () => ({ apiKey, apiSecret }),
+      fetcher,
+      now: () => fixedTime,
+    });
+    const result = await client.getBalance(ownerId);
+    assert.deepEqual(result, { status: expected });
+    assert.equal(JSON.stringify(result).includes(apiKey), false);
+    assert.equal(JSON.stringify(result).includes(apiSecret), false);
+  }
 });
 
 test("transport failures do not leak credentials or query signatures", async () => {

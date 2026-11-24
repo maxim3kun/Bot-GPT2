@@ -1005,18 +1005,28 @@ export function startBot(): void {
               ? {
                   forbidden: "🔒 Cette vérification est réservée au propriétaire du bot.",
                   not_configured: "🔐 Clé Binance absente. Ajoute une clé **en lecture seule** dans les Secrets Replit, jamais dans Discord ou le code.",
-                  invalid_credentials: "❌ Binance a refusé la clé ou son accès. Vérifie-la dans les Secrets et autorise uniquement la lecture du compte.",
+                  invalid_credentials: "❌ Binance ne reconnaît pas la clé API. Vérifie que la clé et le secret associés sont ceux de la même clé.",
+                  access_restricted: "🔒 Binance refuse cet accès. Vérifie que la lecture du compte est autorisée et que l’adresse IP du serveur est permise dans les restrictions de la clé.",
+                  signature_error: "🔐 Binance refuse la signature. La clé API et le secret ne correspondent peut-être pas.",
+                  timestamp_error: "🕒 Binance refuse l’horodatage de la demande. Réessaie dans un instant.",
+                  invalid_response: "⚠️ Binance a renvoyé une réponse inattendue; aucun solde n’a été affiché.",
+                  rate_limited: "⏳ Binance limite temporairement les demandes. Réessaie dans un instant.",
                   unsafe_permissions: "⛔ Clé refusée : elle doit être en lecture seule, sans trading, retrait, transfert, marge ni contrats à terme.",
                   network_error: "⚠️ Binance n’est pas joignable pour le moment.",
-                  exchange_error: "⚠️ Binance n’a pas pu confirmer le solde. La lecture échoue par sécurité.",
+                  exchange_error: "⚠️ Binance rencontre un problème temporaire. Aucun solde n’a été affiché.",
                 }
               : {
                   forbidden: "🔒 This check is reserved for the bot owner.",
                   not_configured: "🔐 Binance key missing. Add a **read-only** key in Replit Secrets, never in Discord or code.",
-                  invalid_credentials: "❌ Binance rejected the key or its access. Check it in Secrets and allow account reading only.",
+                  invalid_credentials: "❌ Binance does not recognize the API key. Check that the API key and secret belong to the same key.",
+                  access_restricted: "🔒 Binance denied this access. Check that account reading is enabled and the server IP is allowed by the key restrictions.",
+                  signature_error: "🔐 Binance rejected the signature. The API key and secret may not match.",
+                  timestamp_error: "🕒 Binance rejected the request timestamp. Try again shortly.",
+                  invalid_response: "⚠️ Binance returned an unexpected response; no balance was displayed.",
+                  rate_limited: "⏳ Binance is temporarily rate-limiting requests. Try again shortly.",
                   unsafe_permissions: "⛔ Key rejected: it must be read-only, with trading, withdrawals, transfers, margin and futures disabled.",
                   network_error: "⚠️ Binance is unreachable right now.",
-                  exchange_error: "⚠️ Binance could not confirm the balance. The read fails closed.",
+                  exchange_error: "⚠️ Binance has a temporary problem. No balance was displayed.",
                 };
             await interaction.editReply(messages[result.status]);
           } else if (action === "pilote") {

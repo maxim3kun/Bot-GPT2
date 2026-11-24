@@ -13,6 +13,11 @@ export type BinanceLiveConnectionStatus =
   | "forbidden"
   | "not_configured"
   | "invalid_credentials"
+  | "access_restricted"
+  | "signature_error"
+  | "timestamp_error"
+  | "invalid_response"
+  | "rate_limited"
   | "unsafe_permissions"
   | "network_error"
   | "exchange_error";
@@ -44,9 +49,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function exchangeErrorStatus(payload: unknown): BinanceLiveConnectionFailure {
-  if (!isRecord(payload) || typeof payload.code !== "number") return "exchange_error";
-  if (payload.code === -2014 || payload.code === -2015) return "invalid_credentials";
+function exchangeErrorStatus(payload: unknown, httpStatus: number): BinanceLiveConnectionFailure {
+  if (!isRecord(payload) || typeof payload.code !== "number") {
+    if (httpStatus === 401 || httpStatus === 403) return "access_restricted";
+    return "exchange_error";
+  }
+  if (payload.code === -2014) return "invalid_credentials";
+  if (payload.code === -2015) return "access_restricted";
+  if (payload.code === -1021) return "timestamp_error";
+  if (payload.code === -1022) return "signature_error";
+  if (payload.code === -1003 || payload.code === -1015) return "rate_limited";
   return "exchange_error";
 }
 
@@ -127,9 +139,14 @@ export function createBinanceLiveConnection(options: {
     try {
       payload = await response.json();
     } catch {
-      return { ok: false, status: "exchange_error" };
+      return {
+        ok: false,
+        status: response.status === 401 || response.status === 403
+          ? "access_restricted"
+          : "invalid_response",
+      };
     }
-    if (!response.ok) return { ok: false, status: exchangeErrorStatus(payload) };
+    if (!response.ok) return { ok: false, status: exchangeErrorStatus(payload, response.status) };
     return { ok: true, value: payload };
   }
 
@@ -151,7 +168,7 @@ export function createBinanceLiveConnection(options: {
     const serverTime = await requestJson(`${BINANCE_API_ORIGIN}/api/v3/time`);
     if (!serverTime.ok || !isRecord(serverTime.value) ||
       !Number.isSafeInteger(serverTime.value.serverTime)) {
-      return { status: serverTime.ok ? "exchange_error" : serverTime.status };
+      return { status: serverTime.ok ? "invalid_response" : serverTime.status };
     }
     const serverOffset = Number(serverTime.value.serverTime) - now();
 
@@ -168,7 +185,7 @@ export function createBinanceLiveConnection(options: {
     );
     if (!account.ok) return { status: account.status };
     const balances = parseBalances(account.value);
-    if (!balances) return { status: "exchange_error" };
+    if (!balances) return { status: "invalid_response" };
 
     return { status: "ready", balances, retrievedAt: new Date(now()).toISOString() };
   }
