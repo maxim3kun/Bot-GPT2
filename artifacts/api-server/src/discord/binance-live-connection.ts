@@ -22,6 +22,7 @@ export type BinanceLiveConnectionStatus =
   | "balance_list_missing"
   | "balance_list_invalid"
   | "balance_entry_invalid"
+  | "balance_asset_invalid"
   | "balance_value_invalid"
   | "rate_limited"
   | "unsafe_permissions"
@@ -56,7 +57,7 @@ type ParsedBalances =
   | { ok: false; status: Extract<
     BinanceLiveConnectionFailure,
     "invalid_balance_response" | "balance_list_missing" | "balance_list_invalid" |
-    "balance_entry_invalid" | "balance_value_invalid"
+    "balance_entry_invalid" | "balance_asset_invalid" | "balance_value_invalid"
   > };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -105,16 +106,18 @@ function parseBalances(value: unknown): ParsedBalances {
   if (!Array.isArray(value.balances)) return { ok: false, status: "balance_list_invalid" };
   const balances: BinanceAccountBalance[] = [];
   for (const item of value.balances) {
-    if (!isRecord(item) ||
-      typeof item.asset !== "string" ||
-      !/^[A-Z0-9]{1,20}$/.test(item.asset)) {
+    if (!isRecord(item)) {
       return { ok: false, status: "balance_entry_invalid" };
+    }
+    const asset = typeof item.asset === "string" ? item.asset.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(asset)) {
+      return { ok: false, status: "balance_asset_invalid" };
     }
     if (!isDecimalString(item.free) || !isDecimalString(item.locked)) {
       return { ok: false, status: "balance_value_invalid" };
     }
     if (isPositiveDecimal(item.free) || isPositiveDecimal(item.locked)) {
-      balances.push({ asset: item.asset, free: item.free, locked: item.locked });
+      balances.push({ asset, free: item.free, locked: item.locked });
     }
   }
   return { ok: true, balances: balances.sort((a, b) => a.asset.localeCompare(b.asset)) };

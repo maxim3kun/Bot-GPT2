@@ -157,7 +157,8 @@ test("balance response shape failures are reported without returning private val
     { value: {}, expected: "balance_list_missing" },
     { value: { balances: {} }, expected: "balance_list_invalid" },
     { value: { balances: [{ asset: "BTC", free: "1", locked: 4 }] }, expected: "balance_value_invalid" },
-    { value: { balances: [{ asset: "@everyone", free: "1", locked: "0" }] }, expected: "balance_entry_invalid" },
+    { value: { balances: [null] }, expected: "balance_entry_invalid" },
+    { value: { balances: [{ asset: "@everyone", free: "1", locked: "0" }] }, expected: "balance_asset_invalid" },
   ] as const;
   for (const { value, expected } of cases) {
     const { fetcher } = fakeBinance(url => {
