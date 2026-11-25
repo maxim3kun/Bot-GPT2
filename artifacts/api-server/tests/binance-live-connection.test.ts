@@ -149,7 +149,7 @@ test("malformed account balances are not returned", async () => {
     fetcher,
     now: () => fixedTime,
   });
-  assert.deepEqual(await client.getBalance(ownerId), { status: "balance_entry_invalid" });
+  assert.deepEqual(await client.getBalance(ownerId), { status: "balance_asset_invalid" });
 });
 
 test("balance response shape failures are reported without returning private values", async () => {
