@@ -41,6 +41,13 @@ function fakeBinance(fetcherOverride?: (url: URL, init?: RequestInit) => Respons
         ],
       });
     }
+    if (url.pathname === "/api/v3/ticker/price") {
+      return jsonResponse([
+        { symbol: "BTCEUR", price: "10000" },
+        { symbol: "BTCUSDT", price: "10800" },
+        { symbol: "EURUSDT", price: "1.08" },
+      ]);
+    }
     return jsonResponse({ code: -1100, msg: "unknown endpoint" }, 400);
   };
   return { requests, fetcher };
@@ -82,18 +89,25 @@ test("balance reads sign private GET calls and only return non-zero assets", asy
   assert.deepEqual(await client.getBalance(ownerId), {
     status: "ready",
     retrievedAt: new Date(fixedTime).toISOString(),
+      valuation: {
+        status: "complete",
+        estimatedTotalEur: 11.2,
+        unpricedAssets: [],
+        pricesObservedAt: new Date(fixedTime).toISOString(),
+      },
     balances: [
-      { asset: "BTC", free: "0.00012000", locked: "0.00000000" },
-      { asset: "EUR", free: "8.50", locked: "1.50" },
+      { asset: "BTC", free: "0.00012000", locked: "0.00000000", estimatedValueEur: 1.2 },
+      { asset: "EUR", free: "8.50", locked: "1.50", estimatedValueEur: 10 },
     ],
   });
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.deepEqual(requests.map(({ url }) => url.pathname), [
     "/api/v3/time",
     "/sapi/v1/account/apiRestrictions",
     "/api/v3/account",
+    "/api/v3/ticker/price",
   ]);
-  for (const { url, init } of requests.slice(1)) {
+  for (const { url, init } of requests.slice(1, 3)) {
     assert.equal(init?.method, "GET");
     assert.equal(init?.headers && (init.headers as Record<string, string>)["X-MBX-APIKEY"], apiKey);
     const signature = url.searchParams.get("signature");
@@ -105,6 +119,7 @@ test("balance reads sign private GET calls and only return non-zero assets", asy
   }
   assert.ok(requests.every(({ url }) => !url.pathname.includes("/order")));
   assert.ok(requests.every(({ init }) => init?.method === "GET" || init?.method === undefined));
+  assert.equal(requests[3]?.init?.headers && (requests[3].init?.headers as Record<string, string>)["X-MBX-APIKEY"], undefined);
 });
 
 test("any non-read permission or missing read permission blocks balance access", async () => {
@@ -193,8 +208,79 @@ test("zero balances with an unsupported asset label are safely ignored", async (
   assert.deepEqual(await client.getBalance(ownerId), {
     status: "ready",
     retrievedAt: new Date(fixedTime).toISOString(),
+    valuation: {
+      status: "complete",
+      estimatedTotalEur: null,
+      unpricedAssets: [],
+      pricesObservedAt: null,
+    },
     balances: [],
   });
+});
+
+test("direct EUR markets and USDT conversion create an estimated total", async () => {
+  const { fetcher } = fakeBinance(url => {
+    if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
+    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(readOnlyRestrictions);
+    if (url.pathname === "/api/v3/account") {
+      return jsonResponse({
+        balances: [
+          { asset: "EDU", free: "0.93219953", locked: "0" },
+          { asset: "EUR", free: "1", locked: "0" },
+        ],
+      });
+    }
+    if (url.pathname === "/api/v3/ticker/price") {
+      return jsonResponse([
+        { symbol: "EDUEUR", price: "0.04314" },
+        { symbol: "EDUUSDT", price: "0.05" },
+        { symbol: "EURUSDT", price: "1.25" },
+      ]);
+    }
+    return jsonResponse({ code: -1100, msg: "unknown endpoint" }, 400);
+  });
+  const client = createBinanceLiveConnection({
+    ownerId,
+    credentials: () => ({ apiKey, apiSecret }),
+    fetcher,
+    now: () => fixedTime,
+  });
+  const result = await client.getBalance(ownerId);
+  assert.equal(result.status, "ready");
+  if (result.status !== "ready") return;
+  assert.equal(result.balances.find(({ asset }) => asset === "EUR")?.estimatedValueEur, 1);
+  assert.equal(result.balances.find(({ asset }) => asset === "EDU")?.estimatedValueEur, 0.040215087724199995);
+  assert.equal(result.valuation.status, "complete");
+  assert.equal(result.valuation.estimatedTotalEur, 1.040215087724199995);
+});
+
+test("missing market prices keep the private balance readable and label estimates partial", async () => {
+  const { fetcher } = fakeBinance(url => {
+    if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
+    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(readOnlyRestrictions);
+    if (url.pathname === "/api/v3/account") {
+      return jsonResponse({
+        balances: [
+          { asset: "EUR", free: "1", locked: "0" },
+          { asset: "UNKNOWN", free: "2", locked: "0" },
+        ],
+      });
+    }
+    if (url.pathname === "/api/v3/ticker/price") return jsonResponse([]);
+    return jsonResponse({ code: -1100, msg: "unknown endpoint" }, 400);
+  });
+  const client = createBinanceLiveConnection({
+    ownerId,
+    credentials: () => ({ apiKey, apiSecret }),
+    fetcher,
+    now: () => fixedTime,
+  });
+  const result = await client.getBalance(ownerId);
+  assert.equal(result.status, "ready");
+  if (result.status !== "ready") return;
+  assert.equal(result.valuation.status, "partial");
+  assert.equal(result.valuation.estimatedTotalEur, 1);
+  assert.deepEqual(result.valuation.unpricedAssets, ["UNKNOWN"]);
 });
 
 test("unexpected Binance response identifies only the failing endpoint category", async () => {

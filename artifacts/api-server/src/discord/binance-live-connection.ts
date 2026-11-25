@@ -34,10 +34,24 @@ export type BinanceAccountBalance = {
   asset: string;
   free: string;
   locked: string;
+  estimatedValueEur: number | null;
+};
+type BinanceRawAccountBalance = Omit<BinanceAccountBalance, "estimatedValueEur">;
+
+export type BinanceBalanceValuation = {
+  status: "complete" | "partial" | "unavailable";
+  estimatedTotalEur: number | null;
+  unpricedAssets: string[];
+  pricesObservedAt: string | null;
 };
 
 export type BinanceLiveConnectionResult =
-  | { status: "ready"; balances: BinanceAccountBalance[]; retrievedAt: string }
+  | {
+    status: "ready";
+    balances: BinanceAccountBalance[];
+    valuation: BinanceBalanceValuation;
+    retrievedAt: string;
+  }
   | { status: Exclude<BinanceLiveConnectionStatus, "ready"> };
 
 type ApiRestrictions = {
@@ -53,7 +67,7 @@ type ApiRestrictions = {
 };
 
 type ParsedBalances =
-  | { ok: true; balances: BinanceAccountBalance[] }
+  | { ok: true; balances: BinanceRawAccountBalance[] }
   | { ok: false; status: Extract<
     BinanceLiveConnectionFailure,
     "invalid_balance_response" | "balance_list_missing" | "balance_list_invalid" |
@@ -104,7 +118,7 @@ function parseBalances(value: unknown): ParsedBalances {
   if (!isRecord(value)) return { ok: false, status: "invalid_balance_response" };
   if (!("balances" in value)) return { ok: false, status: "balance_list_missing" };
   if (!Array.isArray(value.balances)) return { ok: false, status: "balance_list_invalid" };
-  const balances: BinanceAccountBalance[] = [];
+  const balances: BinanceRawAccountBalance[] = [];
   for (const item of value.balances) {
     if (!isRecord(item)) {
       return { ok: false, status: "balance_entry_invalid" };
@@ -137,6 +151,8 @@ export function createBinanceLiveConnection(options: {
   }));
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
+  let priceCache: { expiresAt: number; prices: Map<string, number> | null } | null = null;
+  let priceRequest: Promise<Map<string, number> | null> | null = null;
 
   async function requestJson(
     url: string,
@@ -192,6 +208,94 @@ export function createBinanceLiveConnection(options: {
     return `${BINANCE_API_ORIGIN}${path}?${query}&signature=${signature}`;
   }
 
+  async function getSpotPrices(): Promise<Map<string, number> | null> {
+    if (priceCache && priceCache.expiresAt > now()) return priceCache.prices;
+    if (priceRequest) return priceRequest;
+
+    const request = (async () => {
+      try {
+        const response = await fetcher(`${BINANCE_API_ORIGIN}/api/v3/ticker/price`, {
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          headers: { accept: "application/json" },
+        });
+        if (!response.ok) return null;
+        const payload: unknown = await response.json();
+        if (!Array.isArray(payload)) return null;
+        const prices = new Map<string, number>();
+        for (const item of payload) {
+          if (!isRecord(item) ||
+            typeof item.symbol !== "string" ||
+            !/^[A-Z0-9]{2,40}$/.test(item.symbol) ||
+            !isDecimalString(item.price)) continue;
+          const price = Number(item.price);
+          if (Number.isFinite(price) && price > 0) prices.set(item.symbol, price);
+        }
+        return prices.size ? prices : null;
+      } catch {
+        return null;
+      }
+    })();
+    priceRequest = request;
+    try {
+      const prices = await request;
+      priceCache = { expiresAt: now() + 15_000, prices };
+      return prices;
+    } finally {
+      priceRequest = null;
+    }
+  }
+
+  function estimateBalances(
+    balances: ParsedBalances & { ok: true },
+    prices: Map<string, number> | null,
+  ): { balances: BinanceAccountBalance[]; valuation: BinanceBalanceValuation } {
+    const eurUsdtRate = prices?.get("EURUSDT");
+    const valuedBalances = balances.balances.map((balance) => {
+      const quantity = Number(balance.free) + Number(balance.locked);
+      let estimatedValueEur: number | null = null;
+      if (balance.asset === "EUR") {
+        estimatedValueEur = Number.isFinite(quantity) ? quantity : null;
+      } else if (prices) {
+        const directPrice = prices.get(`${balance.asset}EUR`);
+        const usdtPrice = prices.get(`${balance.asset}USDT`);
+        const priceEur = directPrice ?? (
+          usdtPrice !== undefined && eurUsdtRate !== undefined
+            ? usdtPrice / eurUsdtRate
+            : undefined
+        );
+        if (priceEur !== undefined && Number.isFinite(quantity)) {
+          const estimate = quantity * priceEur;
+          if (Number.isFinite(estimate)) estimatedValueEur = estimate;
+        }
+      }
+      return { ...balance, estimatedValueEur };
+    });
+
+    const unpricedAssets = valuedBalances
+      .filter((balance) => balance.estimatedValueEur === null)
+      .map((balance) => balance.asset);
+    const pricedValues = valuedBalances.flatMap((balance) =>
+      balance.estimatedValueEur === null ? [] : [balance.estimatedValueEur],
+    );
+    const status = unpricedAssets.length === 0
+      ? "complete"
+      : pricedValues.length > 0
+        ? "partial"
+        : "unavailable";
+
+    return {
+      balances: valuedBalances,
+      valuation: {
+        status,
+        estimatedTotalEur: pricedValues.length
+          ? pricedValues.reduce((total, value) => total + value, 0)
+          : null,
+        unpricedAssets,
+        pricesObservedAt: prices ? new Date(now()).toISOString() : null,
+      },
+    };
+  }
+
   async function getBalance(userId: string): Promise<BinanceLiveConnectionResult> {
     if (userId !== ownerId) return { status: "forbidden" };
     const { apiKey, apiSecret } = credentials();
@@ -220,8 +324,13 @@ export function createBinanceLiveConnection(options: {
     if (!account.ok) return { status: account.status };
     const parsedBalances = parseBalances(account.value);
     if (!parsedBalances.ok) return { status: parsedBalances.status };
+    const needsCryptoPrices = parsedBalances.balances.some((balance) => balance.asset !== "EUR");
+    const { balances, valuation } = estimateBalances(
+      parsedBalances,
+      needsCryptoPrices ? await getSpotPrices() : null,
+    );
 
-    return { status: "ready", balances: parsedBalances.balances, retrievedAt: new Date(now()).toISOString() };
+    return { status: "ready", balances, valuation, retrievedAt: new Date(now()).toISOString() };
   }
 
   return { getBalance };

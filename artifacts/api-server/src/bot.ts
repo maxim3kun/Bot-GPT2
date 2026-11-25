@@ -984,20 +984,60 @@ export function startBot(): void {
           if (action === "reel") {
             const result = await binanceLiveConnection.getBalance(interaction.user.id);
             if (result.status === "ready") {
-              const rows = result.balances.slice(0, 30).map(({ asset, free, locked }) =>
-                `\`${asset}\` · Libre **${free}** · Bloqué ${locked}`,
+              const locale = fr ? "fr-FR" : "en-GB";
+              const estimate = new Intl.NumberFormat(locale, {
+                style: "currency",
+                currency: "EUR",
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 6,
+              });
+              const totalEstimate = new Intl.NumberFormat(locale, {
+                style: "currency",
+                currency: "EUR",
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              });
+              const rows = result.balances.slice(0, 25).map(({ asset, free, locked, estimatedValueEur }) =>
+                `\`${asset}\` · Libre ${free} · Bloqué ${locked} · ${
+                  estimatedValueEur === null
+                    ? fr ? "Valeur EUR indisponible" : "EUR value unavailable"
+                    : `≈ ${estimate.format(estimatedValueEur)}`
+                }`,
               );
               if (result.balances.length > rows.length) {
                 rows.push(fr
-                  ? `… et ${result.balances.length - 30} autres actifs`
-                  : `… and ${result.balances.length - 30} more assets`);
+                  ? `… et ${result.balances.length - 25} autres actifs`
+                  : `… and ${result.balances.length - 25} more assets`);
               }
+              const totalLine = result.valuation.estimatedTotalEur === null
+                ? fr
+                  ? "Valeur totale estimée : indisponible"
+                  : "Estimated total value: unavailable"
+                : result.valuation.status === "partial"
+                  ? fr
+                    ? `Sous-total estimé : **${totalEstimate.format(result.valuation.estimatedTotalEur)}** · estimation partielle`
+                    : `Estimated subtotal: **${totalEstimate.format(result.valuation.estimatedTotalEur)}** · partial estimate`
+                  : fr
+                    ? `Valeur totale estimée : **${totalEstimate.format(result.valuation.estimatedTotalEur)}**`
+                    : `Estimated total value: **${totalEstimate.format(result.valuation.estimatedTotalEur)}**`;
               const embed = new EmbedBuilder()
                 .setColor(0x5865f2)
                 .setTitle(fr ? "Solde Binance Spot" : "Binance Spot balance")
                 .setDescription(rows.length
-                  ? rows.join("\n")
+                  ? `${totalLine}\n\n${rows.join("\n")}`
                   : fr ? "Aucun actif non nul." : "No non-zero assets.");
+              if (result.valuation.unpricedAssets.length) {
+                embed.addFields({
+                  name: fr ? "Estimation indisponible pour" : "No estimate for",
+                  value: result.valuation.unpricedAssets.slice(0, 10).map(asset => `\`${asset}\``).join(", "),
+                  inline: false,
+                });
+              }
+              embed.setFooter({
+                text: fr
+                  ? "Estimations indicatives à partir des cours Binance Spot; valeur de vente réelle susceptible de varier."
+                  : "Indicative estimates from Binance Spot prices; actual selling value may vary.",
+              });
               await interaction.editReply({ embeds: [embed] });
               break;
             }
