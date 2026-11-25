@@ -176,6 +176,27 @@ test("balance response shape failures are reported without returning private val
   }
 });
 
+test("zero balances with an unsupported asset label are safely ignored", async () => {
+  const { fetcher } = fakeBinance(url => {
+    if (url.pathname === "/api/v3/time") return jsonResponse({ serverTime: fixedTime });
+    if (url.pathname === "/sapi/v1/account/apiRestrictions") return jsonResponse(readOnlyRestrictions);
+    return jsonResponse({
+      balances: [{ free: "0.00000000", locked: "0.00000000" }],
+    });
+  });
+  const client = createBinanceLiveConnection({
+    ownerId,
+    credentials: () => ({ apiKey, apiSecret }),
+    fetcher,
+    now: () => fixedTime,
+  });
+  assert.deepEqual(await client.getBalance(ownerId), {
+    status: "ready",
+    retrievedAt: new Date(fixedTime).toISOString(),
+    balances: [],
+  });
+});
+
 test("unexpected Binance response identifies only the failing endpoint category", async () => {
   const cases = [
     {

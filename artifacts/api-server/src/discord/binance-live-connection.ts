@@ -109,12 +109,13 @@ function parseBalances(value: unknown): ParsedBalances {
     if (!isRecord(item)) {
       return { ok: false, status: "balance_entry_invalid" };
     }
-    const asset = typeof item.asset === "string" ? item.asset.trim().toUpperCase() : "";
-    if (!/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(asset)) {
-      return { ok: false, status: "balance_asset_invalid" };
-    }
     if (!isDecimalString(item.free) || !isDecimalString(item.locked)) {
       return { ok: false, status: "balance_value_invalid" };
+    }
+    const asset = typeof item.asset === "string" ? item.asset.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(asset)) {
+      if (!isPositiveDecimal(item.free) && !isPositiveDecimal(item.locked)) continue;
+      return { ok: false, status: "balance_asset_invalid" };
     }
     if (isPositiveDecimal(item.free) || isPositiveDecimal(item.locked)) {
       balances.push({ asset, free: item.free, locked: item.locked });
