@@ -997,13 +997,15 @@ export function startBot(): void {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               });
-              const rows = result.balances.slice(0, 25).map(({ asset, free, locked, estimatedValueEur }) =>
-                `\`${asset}\` · Libre ${free} · Bloqué ${locked} · ${
-                  estimatedValueEur === null
-                    ? fr ? "Valeur EUR indisponible" : "EUR value unavailable"
-                    : `≈ ${estimate.format(estimatedValueEur)}`
-                }`,
-              );
+              const rows = result.balances.slice(0, 25).map(({ asset, free, locked, estimatedValueEur }) => {
+                const lockedAmount = Number(locked) > 0
+                  ? ` · ${fr ? "Bloqué" : "Locked"} ${locked}`
+                  : "";
+                const estimatedValue = estimatedValueEur === null
+                  ? fr ? "Valeur EUR indisponible" : "EUR value unavailable"
+                  : `≈ ${estimate.format(estimatedValueEur)}`;
+                return `\`${asset}\` · ${fr ? "Libre" : "Available"} ${free}${lockedAmount} · ${estimatedValue}`;
+              });
               if (result.balances.length > rows.length) {
                 rows.push(fr
                   ? `… et ${result.balances.length - 25} autres actifs`
