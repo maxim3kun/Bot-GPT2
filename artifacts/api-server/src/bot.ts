@@ -1842,12 +1842,13 @@ export function startBot(): void {
         responseLang,
         addressedToBot,
       )) return;
-      if (await handleWeatherDialogue(message, cleanedContent,
-        getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
-        { continuationOnly: !addressedToBot })) return;
-      if (await handleTransportDialogue(message, cleanedContent,
-        getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
-        { continuationOnly: !addressedToBot })) return;
+      // In servers, weather and transport follow-ups are still explicit bot
+      // interactions: ambient messages must not trigger consent checks or
+      // Discord's "typing" indicator.
+      if (addressedToBot && await handleWeatherDialogue(message, cleanedContent,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
+      if (addressedToBot && await handleTransportDialogue(message, cleanedContent,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       // Route follow-ups have their own isolated context and must not become
       // city answers to a previous clock/time-zone question.
       const timeFollowUp = await consumeTimeFollowUp(message, cleanedContent);
