@@ -1,5 +1,9 @@
 import type { AiPersonaSessionRecord } from "../lib/db.js";
 
+export function shouldHandlePersonaNaturalMessage(isDirectMessage: boolean, addressedToBot: boolean): boolean {
+  return isDirectMessage || addressedToBot;
+}
+
 export function selectPersonaSession(
   userId: string,
   guildId: string | null,

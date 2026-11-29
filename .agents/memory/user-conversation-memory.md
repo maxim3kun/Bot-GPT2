@@ -9,6 +9,12 @@ The user wants the bot to retain more context per user through conversation summ
 
 **How to apply:** Keep persistent context encrypted and isolated by author and server, with a separate DM scope. Never fetch another person's private memory merely because they are mentioned. Discord IDs identify participants; display names are not unique.
 
+In servers, natural-language persona replies require the author to mention the bot in that message. An active persona session alone is not permission to answer ambient chat or request AI consent. Direct messages and commands explicitly invoked by a member remain direct requests.
+
+**Why:** The user said members were bothered when the bot asked them to accept AI consent even though they had not chosen to talk to it.
+
+**How to apply:** Check explicit address before reading persona conversation state or prompting for consent. Keep prefix/slash commands usable when invoked, and do not send consent prompts for unrelated server messages.
+
 Keep Discord IDs as internal identity metadata, not normal forms of address.
 
 **Why:** The user reported that a persona greeted them with their numeric Discord ID. Participant disambiguation should not make conversational replies expose technical metadata.

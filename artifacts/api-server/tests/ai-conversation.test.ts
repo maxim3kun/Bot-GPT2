@@ -20,7 +20,7 @@ import {
   isAiPersonaVisibleToViewer,
   updateAiPersonaGuildAccess,
 } from "../src/lib/ai-persona-public-view.js";
-import { selectPersonaSession, stopPersonaSession } from "../src/discord/ai-persona-session-policy.js";
+import { selectPersonaSession, shouldHandlePersonaNaturalMessage, stopPersonaSession } from "../src/discord/ai-persona-session-policy.js";
 import { applyPersonaEdit, parsePersonaEditInput } from "../src/discord/persona-input-policy.js";
 import { AI_ECOLOGY_GUIDANCE } from "../src/discord/ai-ecology-policy.js";
 import { researchForTurn } from "../src/discord/ai-research-service.js";
@@ -189,6 +189,12 @@ test("Persona picker switches and stops only the requesting user's scoped sessio
   });
   assert.equal(bob.activePersonaId, "persona-b");
   assert.equal(selectPersonaSession("alice", null, "persona-private").guildId, null);
+});
+
+test("Natural persona chat waits for a bot mention in servers but remains available in DMs", () => {
+  assert.equal(shouldHandlePersonaNaturalMessage(false, false), false);
+  assert.equal(shouldHandlePersonaNaturalMessage(false, true), true);
+  assert.equal(shouldHandlePersonaNaturalMessage(true, false), true);
 });
 
 test("Persona picker opens only for explicit requests to choose or speak with a persona", () => {

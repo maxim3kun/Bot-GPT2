@@ -79,7 +79,7 @@ import { isVoiceId } from "./piper-tts.js";
 import { getUserLangOverride, type UserLang } from "./user-lang-store.js";
 import { isPersonaCreationRequest, isPersonaPickerRequest } from "./ai-persona-intent-policy.js";
 import { applyPersonaEdit, parsePersonaEditInput } from "./persona-input-policy.js";
-import { selectPersonaSession, stopPersonaSession } from "./ai-persona-session-policy.js";
+import { selectPersonaSession, shouldHandlePersonaNaturalMessage, stopPersonaSession } from "./ai-persona-session-policy.js";
 import {
   getMaximeCreatorObservationsForViewer,
   hasMaximeCreatorContributionConsent,
@@ -2693,6 +2693,7 @@ export async function handleAiPersonaNaturalMessage(
   language: UserLang,
   addressedToBot: boolean,
 ): Promise<boolean> {
+  if (!shouldHandlePersonaNaturalMessage(message.channel.isDMBased(), addressedToBot)) return false;
   const cleaned = text.trim().slice(0, 1_500);
   const startRequest = parsePersonaStartRequest(cleaned);
   const wantsCreation = addressedToBot && isPersonaCreationRequest(cleaned);
