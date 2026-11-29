@@ -36,3 +36,4 @@
 - [API bundle runtime externals](api-bundle-runtime-externals.md) — Externals in the API esbuild must be direct runtime dependencies; keep jsdom external to preserve its bundled stylesheet assets.
 - [Discord Activity setup](discord-activity-setup.md) — A browser preview is not an Activity launch; Discord needs the application ID, a public URL, and Developer Portal URL mapping.
 - [Discord Activity privacy model](discord-activity-privacy.md) — One shared session per server, with personalized private state per authenticated member.
+- [Tracked assets for Railway builds](tracked-assets-railway.md) — The machine-wide Git ignore excludes attached_assets; verify required imports are tracked before deployment.
