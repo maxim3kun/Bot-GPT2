@@ -1,7 +1,7 @@
 import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
-import { classifyAiMessage } from "../src/discord/ai-router.js";
+import { classifyAiMessage, needsFallbackWebResearch } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
@@ -103,6 +103,15 @@ test("Authorization outages and handler failures never produce success", async (
 test("An improvement question is not mistaken for a creator question", () => {
   const route = classifyAiMessage("Peux tu me dire tout ce qui est nécessaire pour que tu sois un meilleur agent IA ?");
   assert.notEqual(route.intent, "creator");
+});
+
+test("Factual uncertainty triggers one web-research retry, not creative or personal replies", () => {
+  assert.equal(needsFallbackWebResearch("Je ne sais pas qui a gagné ce match.", "factual"), true);
+  assert.equal(needsFallbackWebResearch("I can't verify the latest result.", "general"), true);
+  assert.equal(needsFallbackWebResearch("Je ne sais pas ce que tu veux dire. Peux-tu préciser ?", "factual"), false);
+  assert.equal(needsFallbackWebResearch("Je ne sais pas.", "creative"), false);
+  assert.equal(needsFallbackWebResearch("Je ne sais pas.", "personal"), false);
+  assert.equal(needsFallbackWebResearch("Le résultat est confirmé.", "factual"), false);
 });
 
 test("Actual creator questions still work", () => {

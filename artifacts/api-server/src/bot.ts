@@ -76,7 +76,7 @@ import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
-import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directGreeting, directIdentityAnswer, isLatestNewsRequest, isWeatherRequest, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
+import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directGreeting, directIdentityAnswer, isLatestNewsRequest, isWeatherRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
 import { handlePublicTransportRequest } from "./discord/public-transport.js";
 import { handleTransportDialogue, handleJourneyCommand } from "./discord/transport-dialogue.js";
 import { handleWeatherDialogue, handleWeatherCommand } from "./discord/weather-dialogue.js";
@@ -509,8 +509,8 @@ export function startBot(): void {
       const searchQuery = shouldSearch
         ? isLatestNewsRequest(prompt) ? prompt : buildMessageResearchQuery(message, prompt)
         : prompt;
-      const research = await researchForTurn(message, prompt, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang);
-      const webResults = research.results;
+      let research = await researchForTurn(message, prompt, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang);
+      let webResults = research.results;
       if (research.immediateReply) {
         addToHistory(conversationKey(message), "assistant", research.immediateReply);
         await message.reply({ content: research.immediateReply, allowedMentions: { parse: [] } });
@@ -520,23 +520,73 @@ export function startBot(): void {
         rememberConversationTurn(message, prompt, openai);
         return;
       }
-      const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+      let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
         { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
         { role: "system", content: await buildSpeakerContext(message) },
         { role: "system", content: research.guidance },
         ...getAiHistory(conversationKey(message)),
       ];
-      const response = await createReliableCompletion(openai, {
+      const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
         max_completion_tokens: 2048,
         currentUserText: stripMentions(prompt),
-        evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
+        evidence, correction, responseLanguage: aiResponseLang,
         messages,
       });
+      let response = await createAnswer(webResults, research.correction);
       if (response.intentionallySilent) return;
-      const verifiedSources = response.reviewedSources ?? webResults;
-      const rawReply = response.choices[0]?.message?.content
+      let rawReply = response.choices[0]?.message?.content
         ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
+      let retriedWithResearch = false;
+      if (webResults.length === 0 && needsFallbackWebResearch(rawReply, route.intent)) {
+        retriedWithResearch = true;
+        if (isSendable(message.channel)) await message.channel.sendTyping();
+        let fallbackResearch: Awaited<ReturnType<typeof researchForTurn>>;
+        try {
+          fallbackResearch = await researchForTurn(
+            message,
+            prompt,
+            getAiHistory(conversationKey(message)),
+            true,
+            buildMessageResearchQuery(message, prompt),
+            aiResponseLang,
+          );
+        } catch (error) {
+          logger.warn({ err: error }, "Uncertain answer web fallback failed");
+          await message.reply(aiResponseLang === "fr"
+            ? "J’ai essayé de vérifier sur Internet, mais la recherche ne répond pas. Je préfère ne pas inventer la réponse."
+            : "I tried to check online, but search is unavailable. I won't invent the answer.");
+          return;
+        }
+        if (fallbackResearch.immediateReply) {
+          await message.reply({ content: fallbackResearch.immediateReply, allowedMentions: { parse: [] } });
+          return;
+        }
+        if (fallbackResearch.results.length === 0) {
+          await message.reply(aiResponseLang === "fr"
+            ? "J’ai vérifié sur Internet, mais je n’ai pas trouvé de source exploitable pour répondre sans risquer de me tromper."
+            : "I checked online, but couldn't find usable evidence to answer reliably.");
+          return;
+        }
+        research = fallbackResearch;
+        webResults = research.results;
+        messages = [
+          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
+          { role: "system", content: await buildSpeakerContext(message) },
+          { role: "system", content: research.guidance },
+          ...getAiHistory(conversationKey(message)),
+        ];
+        response = await createAnswer(webResults, research.correction);
+        if (response.intentionallySilent) return;
+        rawReply = response.choices[0]?.message?.content
+          ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
+      }
+      if (retriedWithResearch && needsFallbackWebResearch(rawReply, route.intent)) {
+        rawReply = aiResponseLang === "fr"
+          ? "J’ai vérifié les sources accessibles, mais elles ne permettent pas de confirmer une réponse fiable."
+          : "I checked the available sources, but they don't support a reliable answer.";
+      }
+      const verifiedSources = response.reviewedSources ?? webResults;
       const reply = webResults.length ? normalizeResearchAnswer(rawReply) : rawReply;
       addToHistory(conversationKey(message), "assistant", reply);
       await replyWithAiAnswer(message, reply, verifiedSources, prompt, aiResponseLang, {

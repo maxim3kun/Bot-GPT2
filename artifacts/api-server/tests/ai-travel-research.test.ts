@@ -386,20 +386,29 @@ test("football answers separate fresh fixtures from final scores and reject stal
   assert.match(psgEndpoint, /soccer\/fra\.1\/scoreboard/);
   assert.ok(psg?.some((item) => /Paris Saint-Germain/.test(item.title)));
 
+  let unsupportedSearchQuery = "";
   const unsupported = await researchForTurn(message, "Quel est le prochain match du Real Salt Lake ?", [], true,
-    "Quel est le prochain match du Real Salt Lake ?", "fr", async () => [], async () => {
+    "Quel est le prochain match du Real Salt Lake ?", "fr", async (query) => { unsupportedSearchQuery = query; return []; }, async () => {
       throw new Error("Unsupported competition must not call a guessed endpoint");
     });
-  assert.match(unsupported.immediateReply!, /n’est pas couverte/);
+  assert.match(unsupported.immediateReply!, /essayé de vérifier le football sur Internet/);
+  assert.match(unsupportedSearchQuery, /Real Salt Lake/);
 
+  const fallbackEvidence = {
+    title: "Arsenal fixtures",
+    url: "https://www.bbc.com/sport/football",
+    snippet: "Arsenal football fixtures and results.",
+    content: "Arsenal Premier League fixtures and results. This public football page lists the team's scheduled matches and recent results. ".repeat(3),
+  };
   const absent = await researchForTurn(message, "Quel est le prochain match Arsenal Premier League ?", [], true,
-    "Quel est le prochain match Arsenal Premier League ?", "fr", async () => [], async () =>
+    "Quel est le prochain match Arsenal Premier League ?", "fr", async () => [fallbackEvidence], async () =>
       new Response(JSON.stringify({ leagues: [{ calendar }], events: [] }), { status: 200 }));
-  assert.match(absent.immediateReply!, /n’ai pas trouvé de match récent ou à venir vérifiable/);
+  assert.equal(absent.results.length, 1);
+  assert.match(absent.guidance, /general web-search fallback/);
 
   const unavailable = await researchForTurn(message, "Quel est le prochain match Arsenal Premier League ?", [], true,
     "Quel est le prochain match Arsenal Premier League ?", "fr", async () => [], async () => { throw new Error("offline"); });
-  assert.match(unavailable.immediateReply!, /source de résultats de football n’a pas pu être chargée/);
+  assert.match(unavailable.immediateReply!, /essayé de vérifier le football sur Internet/);
 });
 
 test("football coverage includes more divisions and verified public league tables", async () => {
@@ -450,6 +459,5 @@ test("football coverage includes more divisions and verified public league table
     }, async () => {
       throw new Error("This competition has no configured standings source");
     });
-  assert.match(unavailableTable.immediateReply!, /pas trouvé de classement vérifiable/);
-  assert.match(unavailableTable.immediateReply!, /couverture des divisions est partielle/);
+  assert.match(unavailableTable.immediateReply!, /source sportive et la recherche web/);
 });

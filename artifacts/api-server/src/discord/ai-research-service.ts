@@ -12,8 +12,7 @@ import {
   liveServiceKind, liveServiceSearchQuery, parseCurrencyRequest,
 } from "./ai-live-services.js";
 import {
-  fetchFootballEvidence, fetchJobEvidence, jobSearchClarification, noFootballEvidenceReply,
-  noJobEvidenceReply, unsupportedFootballReply,
+  fetchFootballEvidence, fetchJobEvidence, jobSearchClarification, noJobEvidenceReply,
 } from "./ai-public-sports-jobs.js";
 
 export interface TurnResearch {
@@ -87,17 +86,34 @@ export async function researchForTurn(
     }
   }
   if (liveKind === "football") {
+    const fallbackFootballSearch = async (): Promise<TurnResearch> => {
+      try {
+        const results = prepareEvidence(await search(liveQuery, { verify: true }), now.getTime(), liveQuery);
+        if (results.length === 0) return {
+          results: [], correction, guidance: "",
+          immediateReply: language === "fr"
+            ? "J’ai essayé de vérifier le football sur Internet, mais je n’ai trouvé aucune source exploitable pour confirmer l’information."
+            : "I tried to check football information online, but couldn't find a usable source to confirm it.",
+        };
+        return {
+          results, correction,
+          guidance: `${liveServiceGuidance("football", checkedOn, language)}\nThis is a general web-search fallback, not a guaranteed live feed. Never label a score live unless the source explicitly says it is live.`,
+        };
+      } catch {
+        return {
+          results: [], correction, guidance: "",
+          immediateReply: language === "fr"
+            ? "Je n’ai pas pu vérifier cette information de football : la source sportive et la recherche web n’ont fourni aucune donnée vérifiable."
+            : "I couldn't verify this football information: neither the sports source nor web search provided verifiable data.",
+        };
+      }
+    };
     try {
       const results = await fetchFootballEvidence(liveQuery, now, fetcher);
-      if (results === null) return {
-        results: [], correction, guidance: "", immediateReply: unsupportedFootballReply(language),
-      };
-      if (results.length === 0) return {
-        results: [], correction, guidance: "", immediateReply: noFootballEvidenceReply(language, liveQuery),
-      };
+      if (results === null || results.length === 0) return fallbackFootballSearch();
       return { results, correction, guidance: liveServiceGuidance("football", checkedOn, language) };
     } catch {
-      return { results: [], correction, guidance: "", immediateReply: formatLiveLookupFailure("football", language) };
+      return fallbackFootballSearch();
     }
   }
   if (liveKind === "tv") {

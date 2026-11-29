@@ -24,6 +24,15 @@ export interface AiRoute {
   needsConfirmation: boolean;
 }
 
+export function needsFallbackWebResearch(answer: string, intent: AiIntent): boolean {
+  if (intent !== "factual" && intent !== "general") return false;
+  const normalized = normalize(answer);
+  if (/\b(?:peux[- ]tu preciser|peux[- ]tu clarifier|que veux[- ]tu dire|which do you mean|could you clarify)\b/.test(normalized)) {
+    return false;
+  }
+  return /\b(?:je ne sais pas|je ne connais pas|je n[' ]ai pas (?:assez d[' ]information|d[' ]information|les informations|acces aux? informations?|acces a internet)|je ne dispose pas d[' ]informations?|je ne peux pas (?:confirmer|verifier|repondre avec certitude|donner (?:une reponse fiable|d[' ]information fiable|une information fiable))|je ne suis pas en mesure de (?:confirmer|verifier|repondre)|impossible de (?:confirmer|verifier|determiner)|i do not know|i don[' ]t know|i cannot (?:confirm|verify|answer confidently)|i can[' ]t (?:confirm|verify)|i don[' ]t have (?:enough )?information)\b/.test(normalized);
+}
+
 /** Narrow opt-in to tool selection; ordinary questions keep the existing routes. */
 export function isAiCommandRequest(text: string): boolean {
   const normalized = normalize(text).replace(/[?!.,]+$/g, "").trim();
