@@ -1,4 +1,4 @@
-modules = ["web", "bash", "python-base-3.13", "nodejs-22"]
+modules = ["web", "bash", "nodejs-22", "python-3.10"]
 
 [deployment]
 router = "application"
@@ -104,3 +104,4 @@ DISCORD_BOT_ENABLED = "false"
 
 [nix]
 channel = "stable-25_05"
+packages = ["pkg-config"]
