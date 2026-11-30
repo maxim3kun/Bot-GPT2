@@ -20,7 +20,12 @@ import {
   isAiPersonaVisibleToViewer,
   updateAiPersonaGuildAccess,
 } from "../src/lib/ai-persona-public-view.js";
-import { selectPersonaSession, shouldHandlePersonaNaturalMessage, stopPersonaSession } from "../src/discord/ai-persona-session-policy.js";
+import {
+  selectPersonaSession,
+  shouldHandlePersonaNaturalMessage,
+  shouldPersonaHandleActiveSessionMessage,
+  stopPersonaSession,
+} from "../src/discord/ai-persona-session-policy.js";
 import { applyPersonaEdit, parsePersonaEditInput } from "../src/discord/persona-input-policy.js";
 import { AI_ECOLOGY_GUIDANCE } from "../src/discord/ai-ecology-policy.js";
 import { researchForTurn } from "../src/discord/ai-research-service.js";
@@ -195,6 +200,12 @@ test("Natural persona chat waits for a bot mention in servers but remains availa
   assert.equal(shouldHandlePersonaNaturalMessage(false, false), false);
   assert.equal(shouldHandlePersonaNaturalMessage(false, true), true);
   assert.equal(shouldHandlePersonaNaturalMessage(true, false), true);
+});
+
+test("An explicit server mention goes to the classic bot unless replying to a persona", () => {
+  assert.equal(shouldPersonaHandleActiveSessionMessage(false, true, false), false);
+  assert.equal(shouldPersonaHandleActiveSessionMessage(false, true, true), true);
+  assert.equal(shouldPersonaHandleActiveSessionMessage(true, true, false), true);
 });
 
 test("Persona picker opens only for explicit requests to choose or speak with a persona", () => {

@@ -79,7 +79,12 @@ import { isVoiceId } from "./piper-tts.js";
 import { getUserLangOverride, type UserLang } from "./user-lang-store.js";
 import { isPersonaCreationRequest, isPersonaPickerRequest } from "./ai-persona-intent-policy.js";
 import { applyPersonaEdit, parsePersonaEditInput } from "./persona-input-policy.js";
-import { selectPersonaSession, shouldHandlePersonaNaturalMessage, stopPersonaSession } from "./ai-persona-session-policy.js";
+import {
+  selectPersonaSession,
+  shouldHandlePersonaNaturalMessage,
+  shouldPersonaHandleActiveSessionMessage,
+  stopPersonaSession,
+} from "./ai-persona-session-policy.js";
 import {
   getMaximeCreatorObservationsForViewer,
   hasMaximeCreatorContributionConsent,
@@ -2835,7 +2840,15 @@ export async function handleAiPersonaNaturalMessage(
       await respondWithPersona(message, repliedPersona, cleaned, openai, language, true);
       return true;
     }
-    if (!session?.activePersonaId || !cleaned) return false;
+    if (
+      !session?.activePersonaId
+      || !cleaned
+      || !shouldPersonaHandleActiveSessionMessage(
+        message.channel.isDMBased(),
+        addressedToBot,
+        Boolean(repliedPersona),
+      )
+    ) return false;
 
     const persona = await findVisiblePersona(message, session.activePersonaId);
     if (!persona) {
@@ -2851,7 +2864,7 @@ export async function handleAiPersonaNaturalMessage(
   } catch (error) {
     logger.error({ err: error, userId: message.author.id }, "AI persona natural message failed");
     await reportModuleFailure(message, "ai", error);
-    if (wantsCreation || addressedToBot || hasPendingOrActiveSession) {
+    if (wantsCreation || wantsStart || wantsPicker || hasPendingOrActiveSession) {
       await safeReply(message, localized(
         language,
         wantsCreation

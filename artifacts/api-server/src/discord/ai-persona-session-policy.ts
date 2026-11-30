@@ -4,6 +4,15 @@ export function shouldHandlePersonaNaturalMessage(isDirectMessage: boolean, addr
   return isDirectMessage || addressedToBot;
 }
 
+export function shouldPersonaHandleActiveSessionMessage(
+  isDirectMessage: boolean,
+  addressedToBot: boolean,
+  replyingToPersona: boolean,
+): boolean {
+  if (replyingToPersona) return true;
+  return isDirectMessage || !addressedToBot;
+}
+
 export function selectPersonaSession(
   userId: string,
   guildId: string | null,
