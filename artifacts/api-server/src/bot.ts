@@ -211,8 +211,7 @@ function buildMessageResearchQuery(message: Message, text: string): string {
   text = text.replace(/<@!?\d+>/g, "[Discord member]");
   const key = `${message.channelId}:${message.author.id}`;
   if (isCurrentGameOverviewRequest(text)) {
-    const year = new Date().getFullYear();
-    const query = `GTA 6 Grand Theft Auto VI latest official confirmed information Rockstar release date platforms gameplay ${year}`;
+    const query = "GTA 6 Rockstar official release date platforms";
     lastResearchQueries.set(key, { query, timestamp: Date.now() });
     return query;
   }

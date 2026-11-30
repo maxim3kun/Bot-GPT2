@@ -5,6 +5,7 @@ import { isOfficialTravelSource, prepareEvidence } from "./ai-research-policy.js
 import { readAccessibleReference } from "./ai-speaker-context.js";
 import { isLatestNewsRequest } from "./ai-router.js";
 import { researchNotice } from "./ai-research-i18n.js";
+import { isCurrentGameOverviewRequest } from "./ai-router.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchGuidance, travelResearchKind } from "./ai-travel-research.js";
 import {
   fetchCurrencyEvidence, fetchQuebecTvScheduleEvidence, fetchTvScheduleEvidence, findTvCountry,
@@ -20,6 +21,12 @@ export interface TurnResearch {
   correction?: CorrectionContext;
   guidance: string;
   immediateReply?: string;
+}
+
+function unavailableGameResearchReply(language: string): string {
+  return language === "fr"
+    ? "J’ai essayé de rechercher des informations actuelles sur GTA 6, mais aucune source exploitable n’a été récupérée. Je préfère ne pas ressortir d’anciennes informations comme si elles étaient à jour."
+    : "I tried to find current information about GTA 6, but no usable sources were retrieved. I won't present old information as if it were current.";
 }
 
 export async function researchForTurn(
@@ -181,6 +188,8 @@ export async function researchForTurn(
   if (!results.some((result) => result.content?.trim())) return {
     results: [], correction, guidance, immediateReply: liveKind === "tv"
       ? noTvListingsReply(language)
+      : isCurrentGameOverviewRequest(correction?.question ?? text)
+      ? unavailableGameResearchReply(language)
       : travelKind === "visa"
       ? staleOfficialTravelSource
         ? language === "fr"

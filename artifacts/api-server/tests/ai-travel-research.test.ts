@@ -20,6 +20,22 @@ const officialAndUnverified = [
     snippet: "Not HTTPS.", content: "Government information. ".repeat(12) },
 ];
 
+test("GTA 6 reports clearly when Internet search returns no usable sources", async () => {
+  let calls = 0;
+  const result = await researchForTurn(
+    message,
+    "Recherche sur Internet et parle moi de GTA 6",
+    [],
+    true,
+    "GTA 6 Rockstar official release date platforms",
+    "fr",
+    async () => { calls++; return []; },
+  );
+  assert.equal(calls, 1);
+  assert.match(result.immediateReply!, /rechercher des informations actuelles sur GTA 6/);
+  assert.match(result.immediateReply!, /aucune source exploitable/);
+});
+
 test("visa questions ask passport nationality before searching", async () => {
   let calls = 0;
   const result = await researchForTurn(message, "Visa pour le Japon", [], true, "Visa pour le Japon", "fr",

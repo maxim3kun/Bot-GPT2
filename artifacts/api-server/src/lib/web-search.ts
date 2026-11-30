@@ -131,7 +131,7 @@ function normalizeNewsText(value: string): string {
   return normalizedQuery(value).replace(/[’']/g, " ").replace(/\s+/g, " ").trim();
 }
 
-type ResearchTopic = "general" | "practical" | "comparison" | "current" | "health" | "legal" | "technology" | "science" | "travel" | "flight" | "jobs" | "football";
+type ResearchTopic = "general" | "practical" | "comparison" | "current" | "game" | "health" | "legal" | "technology" | "science" | "travel" | "flight" | "jobs" | "football";
 
 interface ResearchPlan {
   initialPages: number;
@@ -146,6 +146,7 @@ function getResearchPlan(query: string): ResearchPlan {
   const jobs = /\b(?:offres? d emploi|emploi|job search|job opening|job vacancy|vacanc(?:y|ies)|recruit(?:ment)?|hiring)\b/.test(normalized);
   const football = /\b(?:football|soccer|match(?:s)? de foot|match(?:s)? de football|resultat(?:s)? de foot|score(?:s)? de foot|fixtures?)\b/.test(normalized);
   const travel = /\b(?:visa|visas|passeport|passport|formalites? d entree|conditions? d entree|entry requirements|immigration requirements|fiche\s+(?:du\s+)?pays|infos?\s+pratiques?|informations?\s+pratiques?|guide\s+(?:de\s+)?voyage|travel\s+(?:guide|advice|information)|country\s+profile)\b/.test(normalized);
+  const game = /\b(?:gta\s*(?:6|vi)|grand theft auto\s*(?:6|vi))\b/.test(normalized);
   const health = /\b(?:sante|sante|medical|medic(?:al|ine)|maladie|symptome|traitement|nutrition)\b/.test(normalized);
   const legal = /\b(?:juridique|legal|loi|droit|administration|impot|visa|passeport|demarche)\b/.test(normalized);
   const technology = /\b(?:code|coder|programm(?:e|ation)|logiciel|api|documentation|installer|bug|erreur|javascript|typescript|python|discord|application|appli|app|jeu|game|gaming|multijoueur|multiplayer)\b/.test(normalized);
@@ -160,6 +161,7 @@ function getResearchPlan(query: string): ResearchPlan {
   if (jobs) return { initialPages: 3, maxPages: 5, topic: "jobs" };
   if (football) return { initialPages: 4, maxPages: 6, topic: "football" };
   if (explicitConflict || current) return { initialPages: 4, maxPages: 6, topic: current ? "current" : "general" };
+  if (game) return { initialPages: 3, maxPages: 5, topic: "game" };
   if (health) return { initialPages: 4, maxPages: 6, topic: "health" };
   if (legal) return { initialPages: 4, maxPages: 6, topic: "legal" };
   if (technology) return { initialPages: comparison ? 3 : 2, maxPages: 6, topic: "technology" };
@@ -217,6 +219,7 @@ function sourceQualityScore(result: WebSearchResult, plan: ResearchPlan): number
   if (plan.topic === "health" && (government || matchesDomain("who.int") || academic)) score += 5;
   if (plan.topic === "legal" && government) score += 5;
   if (plan.topic === "travel" && government) score += 5;
+  if (plan.topic === "game" && (matchesDomain("rockstargames.com") || matchesDomain("take2games.com"))) score += 10;
   if (plan.topic === "flight" && /\b(?:airport|airline|flightaware|flightradar24|flightstats)\b/.test(hostname)) score += 5;
   if (plan.topic === "jobs" && [
     "francetravail.fr", "eures.europa.eu", "jobbank.gc.ca", "findajob.dwp.gov.uk", "arbeitsagentur.de",
@@ -309,6 +312,7 @@ function buildTargetedQuery(query: string, plan: ResearchPlan): string | undefin
   if (plan.topic === "flight") return `${query} flight status schedule airline airport`;
   if (plan.topic === "legal") return `${query} site:gouv.fr`;
   if (plan.topic === "health") return `${query} site:who.int OR site:sante.gouv.fr`;
+  if (plan.topic === "game") return `${query} site:rockstargames.com OR site:take2games.com`;
   if (plan.topic === "technology") {
     if (/\b(?:application|appli|app|jeu|game|gaming|multijoueur|multiplayer)\b/.test(normalizedQuery(query))) {
       return `${query} official app`;
