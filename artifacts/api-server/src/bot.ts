@@ -60,6 +60,7 @@ import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.j
 import { handleAiPersonaNaturalMessage } from "./discord/ai-personas.js";
 import { moderateMentionedMessage } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
+import { RELEASE_CHRONOLOGY_GUIDANCE } from "./discord/ai-research-policy.js";
 import { attachAnswerDetailsCollector, buildAnswerDetailsRow, generateAnswerDetails, shouldOfferAnswerDetails } from "./discord/ai-answer-details.js";
 import { createSearchSourceButton, getSearchSources } from "./discord/ai-research-sources.js";
 import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
@@ -272,6 +273,7 @@ const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
   "Do not start with a list of websites, do not repeat search snippets, and do not mention site names unless the user asks for sources. " +
   "If several sources agree, combine their useful details instead of presenting them separately; if they conflict, explain the relevant difference briefly. " +
   "For video games and upcoming releases, distinguish official confirmed details from leaks and rumors. Never present rumors as facts; for release dates and platforms, rely on publisher sources when available and say when the provided evidence does not confirm them. " +
+  `${RELEASE_CHRONOLOGY_GUIDANCE} ` +
   "For a cooking request, prioritize a concrete recipe with quantities, cooking time, and serving guidance over a discussion of recipes found online. " +
   "Never use the non-French word 'adultique'; in French, say 'pornographique' or 'contenu pour adultes'. " +
   "For requests to find, list, rank, or recommend pornographic websites, do not search, name, link, or rank any site; give a brief refusal instead. ";

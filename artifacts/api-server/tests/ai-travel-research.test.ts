@@ -36,6 +36,39 @@ test("GTA 6 reports clearly when Internet search returns no usable sources", asy
   assert.match(result.immediateReply!, /aucune source exploitable/);
 });
 
+test("GTA VI research guidance treats a passed planned date as historical", async () => {
+  const result = await researchForTurn(
+    message,
+    "Parle moi de GTA 6",
+    [],
+    true,
+    "GTA 6 Rockstar official release date platforms",
+    "fr",
+    async () => [
+      {
+        title: "Grand Theft Auto VI Now Available",
+        url: "https://www.rockstargames.com/newswire/article/gta-vi-now-available",
+        snippet: "Grand Theft Auto VI is available worldwide.",
+        publishedAt: "2026-11-19T12:00:00Z",
+        content: "Grand Theft Auto VI is now available worldwide for PlayStation 5 and Xbox Series X|S. ".repeat(3),
+      },
+      {
+        title: "Grand Theft Auto VI is Now Set to Launch November 19, 2026",
+        url: "https://www.rockstargames.com/newswire/article/gta-vi-is-set-to-launch",
+        snippet: "The previous launch announcement said November 19, 2026.",
+        publishedAt: "2025-11-06T12:00:00Z",
+        content: "Grand Theft Auto VI will now release on Thursday, November 19, 2026. ".repeat(3),
+      },
+    ],
+    undefined,
+    () => new Date("2026-11-30T18:00:00Z"),
+  );
+  assert.equal(result.results.length, 2);
+  assert.match(result.guidance, /Checked date in Europe\/Paris: 30 novembre 2026/);
+  assert.match(result.guidance, /treat that statement as historical/);
+  assert.match(result.guidance, /do not call it a contradiction/);
+});
+
 test("visa questions ask passport nationality before searching", async () => {
   let calls = 0;
   const result = await researchForTurn(message, "Visa pour le Japon", [], true, "Visa pour le Japon", "fr",

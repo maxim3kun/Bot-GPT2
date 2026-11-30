@@ -2,6 +2,9 @@ import type { WebSearchResult } from "../lib/web-search.js";
 import { splitAiAnswer } from "./ai-answer-format.js";
 import { researchNotice } from "./ai-research-i18n.js";
 
+export const RELEASE_CHRONOLOGY_GUIDANCE =
+  "For scheduled release claims, compare the planned date with the current date and the source publication date. Once a planned date has passed, treat that statement as historical. If a newer official publisher source says a game is now available, report the current availability; do not call it a contradiction with the old schedule.";
+
 function normalized(text: string): string {
   return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 }
