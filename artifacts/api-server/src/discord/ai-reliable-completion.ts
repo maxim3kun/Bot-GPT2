@@ -4,6 +4,7 @@ import { calculateVerified, CALCULATION_INSTRUCTIONS } from "./ai-calculator.js"
 import { recordDiagnosticMetadata } from "./ai-observability-store.js";
 import { CONVERSATION_GUIDANCE, isCondescendingRemark, validSilenceRequest } from "./ai-conversation-policy.js";
 import { ecologyGuidanceFor } from "./ai-ecology-policy.js";
+import { localizeGenericSafetyRefusal } from "./ai-language-guard.js";
 import type { WebSearchResult } from "../lib/web-search.js";
 import type { CorrectionContext } from "./ai-correction-policy.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
@@ -67,6 +68,20 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
       return { ...completion, verifiedCalculations };
     }
     if (!assistantMessage.tool_calls?.length) {
+      const localizedRefusal = localizeGenericSafetyRefusal(
+        assistantMessage.content ?? assistantMessage.refusal ?? "",
+        responseLanguage ?? "fr",
+        Boolean(assistantMessage.refusal),
+      );
+      if (localizedRefusal) {
+        return {
+          ...completion,
+          verifiedCalculations,
+          choices: completion.choices.map((item) => item.message
+            ? { ...item, message: { ...item.message, content: localizedRefusal } }
+            : item),
+        };
+      }
       if (choice?.finish_reason === "length") recordDiagnosticMetadata("ai", { name: "GenerationLimit" }, "groq");
       else if (!assistantMessage.content?.trim() && choice?.finish_reason !== "content_filter") {
         recordDiagnosticMetadata("ai", { name: "EmptyAiResponse" }, "groq");

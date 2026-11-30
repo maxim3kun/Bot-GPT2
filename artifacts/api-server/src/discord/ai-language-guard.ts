@@ -33,7 +33,7 @@ export function detectUserLanguage(text: string): UserLang | null {
     .toLowerCase();
   const strongPhrases: Partial<Record<UserLang, RegExp>> = {
     en: /\b(?:hello|hi|hey|thanks|thank you)\b/,
-    fr: /\b(?:bonjour|bonsoir|salut|coucou|merci|ca va|comment ca va|qu en penses[- ]tu|tu en penses quoi|tu peux|est[- ]ce que|je suis|je veux|j ai|j aimerais|c est|s il te plait|bonne nuit|bonne journee)\b/,
+    fr: /\b(?:bonjour|bonsoir|salut|coucou|merci|ca va|comment ca va|qu en penses[- ]tu|tu en penses quoi|tu peux|est[- ]ce que|je suis|je veux|j ai|j aimerais|c est|s il te plait|bonne nuit|bonne journee|combien de fois|cb(?: de)? fois|par jour)\b/,
     es: /\b(?:hola|gracias|buenos dias|buenas tardes)\b/,
     de: /\b(?:hallo|danke|guten tag)\b/,
     pt: /\b(?:oi|ola|obrigado|obrigada)\b/,
@@ -101,6 +101,34 @@ export function buildLanguageGuardPrompt(userLanguage: string): string {
 • Example of RIGHT: Staying in French throughout, mentioning command names when helpful
 
 The user wrote to you in ${langNames[userLanguage] || userLanguage}. Maintain this language throughout your response.`;
+}
+
+const LOCALIZED_GENERIC_REFUSALS: Record<UserLang, string> = {
+  en: "Sorry, I can't help with that request.",
+  fr: "Désolé, je ne peux pas aider avec cette demande.",
+  es: "Lo siento, no puedo ayudar con esa solicitud.",
+  de: "Tut mir leid, bei dieser Anfrage kann ich nicht helfen.",
+  pt: "Desculpe, não posso ajudar com esse pedido.",
+  it: "Mi dispiace, non posso aiutarti con questa richiesta.",
+  ja: "申し訳ありませんが、そのリクエストには対応できません。",
+  nl: "Sorry, ik kan niet helpen met dat verzoek.",
+  ru: "Извините, я не могу помочь с этим запросом.",
+  pl: "Przepraszam, nie mogę pomóc w tej prośbie.",
+  tr: "Üzgünüm, bu isteğe yardımcı olamam.",
+};
+
+const GENERIC_ENGLISH_REFUSAL =
+  /^(?:(?:i am sorry|i'm sorry|sorry)[,;:]?\s*)?(?:but\s*)?i (?:cannot|can't|can not|am unable to) (?:help|assist)(?: you)? (?:with|on) (?:that|this)(?: request)?[.!]?$/i;
+
+/** Localize short stock refusals; never rewrite a substantive answer. */
+export function localizeGenericSafetyRefusal(
+  text: string,
+  language: string,
+  providerRefusal = false,
+): string | null {
+  const normalized = text.replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
+  if (!providerRefusal && !GENERIC_ENGLISH_REFUSAL.test(normalized)) return null;
+  return LOCALIZED_GENERIC_REFUSALS[language as UserLang] ?? LOCALIZED_GENERIC_REFUSALS.fr;
 }
 
 /**

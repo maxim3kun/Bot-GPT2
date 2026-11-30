@@ -37,12 +37,13 @@ import {
 } from "../src/discord/ai-bully-policy.js";
 import { AI_INTERACTION_BOUNDARIES } from "../src/discord/ai-interaction-boundaries.js";
 import { generateConversationSummary } from "../src/discord/ai-conversation-memory.js";
+import { detectUserLanguage } from "../src/discord/ai-language-guard.js";
 
-function completion(content: string | null, silence = false) {
+function completion(content: string | null, silence = false, refusal: string | null = null) {
   return {
     id: "test", object: "chat.completion", created: 0, model: "test",
     choices: [{ index: 0, finish_reason: silence ? "tool_calls" : "stop", logprobs: null, message: {
-      role: "assistant", content, refusal: null,
+      role: "assistant", content, refusal,
       ...(silence ? { tool_calls: [{ id: "tool-test", type: "function", function: {
         name: "choose_silence", arguments: '{"reason":"targeted_abuse"}',
       } }] } : {}),
@@ -71,6 +72,28 @@ test("The real completion adapter returns explicit silence, not an empty-respons
   assert.equal(response.choices[0]?.message.content, null);
   assert.equal(requests.length, 1);
   assert.equal(Object.hasOwn(requests[0]!, "currentUserText"), false);
+});
+
+test("Short colloquial French questions are recognized as French", () => {
+  assert.equal(detectUserLanguage("Cb de fois tu te branles ?"), "fr");
+  assert.equal(detectUserLanguage("Combien de fois @Unknown par jour ?"), "fr");
+});
+
+test("Generic safety refusals follow the user's language, including provider refusals", async () => {
+  const { client } = provider([
+    completion("I'm sorry, but I can't help with that."),
+    completion(null, false, "I can't help with that request."),
+  ]);
+  const params = {
+    model: "test",
+    max_completion_tokens: 100,
+    responseLanguage: "fr",
+    messages: [{ role: "user" as const, content: "Cb de fois tu te branles ?" }],
+  };
+  const generatedRefusal = await createReliableCompletion(client, params);
+  const providerRefusal = await createReliableCompletion(client, params);
+  assert.equal(generatedRefusal.choices[0]?.message.content, "Désolé, je ne peux pas aider avec cette demande.");
+  assert.equal(providerRefusal.choices[0]?.message.content, "Désolé, je ne peux pas aider avec cette demande.");
 });
 
 test("A provider response with a null assistant message is treated as an empty answer, not a crash", async () => {
