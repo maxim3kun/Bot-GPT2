@@ -349,6 +349,10 @@ export function getTransportPreferencesCollection(): Collection<TransportPrefere
 export function getCommandFavoritesCollection(): Collection<CommandFavoritesDoc> | null {
   return commandFavoritesCol;
 }
+/** Encrypted, owner-managed custom command replies, partitioned by Discord bot ID. */
+export function getCustomBotCommandsCollection<T extends import("mongodb").Document>(): Collection<T> | null {
+  return db?.collection<T>("bot_custom_commands") ?? null;
+}
 export function getConversationMemoryCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("ai_conversation_memory") ?? null;
 }

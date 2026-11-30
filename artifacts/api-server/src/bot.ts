@@ -117,6 +117,7 @@ import {
 } from "./discord/crypto-paper-autopilot.js";
 import { binanceLiveConnection } from "./discord/binance-live-connection.js";
 import { isBotOwner } from "./discord/owner.js";
+import { handleCustomCommandManagement, runCustomCommand } from "./discord/custom-commands.js";
 
 
 // ── Conversation history ──────────────────────────────────────────────────────
@@ -2174,6 +2175,10 @@ export function startBot(): void {
     }
 
     try {
+      if (command === "custom") {
+        await handleCustomCommandManagement(message, args);
+        return;
+      }
       if (command && isCivicCommand(command)) {
         await handleCivicCommand(message, command, args, responseLang);
         return;
@@ -3853,6 +3858,8 @@ export function startBot(): void {
 
           // Fuzzy command suggestion (with opt-in preference per user)
           if (!command) break;
+
+          if (await runCustomCommand(message, command, client.user?.id ?? "")) break;
 
           await handleUnknownCommand(message, command, guildPrefix, async (match) => {
             switch (match.cmd) {

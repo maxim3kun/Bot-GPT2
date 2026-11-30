@@ -91,6 +91,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!ai remember <information>` — mémoire personnelle facultative, chiffrée et cloisonnée par serveur
 - `!ai memory` / `!ai forget <numéro|all>` — consulter en DM ou supprimer sa mémoire
 - En DM, les commandes personnelles et celles réservées au propriétaire sont utilisables; les commandes qui modifient un serveur gardent leurs contrôles d’administration. `!ai remember <information>` et « mémorise que … » ajoutent une note privée dans le contexte DM.
+- Le propriétaire gère les commandes texte personnalisées en DM avec `!custom create <nom> | <réponse>`, `!custom list` et `!custom delete <nom>`; elles sont chiffrées, limitées à 50 par bot et n’exécutent ni code ni actions.
 - `!ai server remember <information>` — mémoire commune réservée aux administrateurs
 - En mentionnant le bot, `mémorise que …` ajoute une note privée pour l’auteur dans ce serveur; `mémorise pour le serveur que …` ajoute une note commune réservée aux administrateurs. Un membre ne peut pas créer un souvenir privé au sujet d’un autre membre.
 - Lorsqu’il est mentionné, le bot peut ignorer une insulte, réagir, supprimer une insulte grave et appliquer un timeout progressif si les abus répétés continuent. Il ne se moque pas des utilisateurs.
