@@ -52,6 +52,24 @@ function stripHtml(value: string): string {
   );
 }
 
+function tagAttribute(tag: string, name: string): string | undefined {
+  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
+  const value = match?.[1] ?? match?.[2] ?? match?.[3];
+  return value ? decodeHtml(value).trim() : undefined;
+}
+
+function extractPageDescriptions(html: string): string {
+  const descriptions = new Set<string>();
+  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = match[0];
+    const key = tagAttribute(tag, "name") ?? tagAttribute(tag, "property") ?? "";
+    if (!/^(?:description|og:description|twitter:description)$/i.test(key)) continue;
+    const content = tagAttribute(tag, "content")?.replace(/\s+/g, " ").trim();
+    if (content && content.length >= 30) descriptions.add(content);
+  }
+  return [...descriptions].join("\n");
+}
+
 function isSafeUrl(value: string): boolean {
   try {
     const url = new URL(value);
@@ -109,8 +127,11 @@ async function readPage(result: WebSearchResult, query: string): Promise<boolean
     const main = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1]
       ?? html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ?? html;
     const text = stripHtml(main);
-    if (!text) return false;
-    result.content = relevantPageText(text, query, MAX_PAGE_CHARS);
+    const description = extractPageDescriptions(html).slice(0, 500);
+    if (!text && !description) return false;
+    const contentBudget = Math.max(200, MAX_PAGE_CHARS - description.length - (text ? 1 : 0));
+    const pageText = text ? relevantPageText(text, query, contentBudget) : "";
+    result.content = [description, pageText].filter(Boolean).join("\n").slice(0, MAX_PAGE_CHARS);
     result.publishedAt = extractPublishedAt(html);
     return true;
   } catch (err) {
