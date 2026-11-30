@@ -84,7 +84,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `@bot <message>` — chat IA (fonctionne aussi en DM)
 - Les demandes naturelles de Pokédex comme « donne-moi les infos du Pokémon Flambusard » utilisent directement PokéAPI et comprennent les alias français connus.
 - Les demandes composées (par exemple heure + météo sur plusieurs jours) sont traitées en entier ; la partie météo déclenche une recherche web et l’heure est ajoutée comme contexte déterministe.
-- Les demandes d’actualité ou de recherche explicite consultent DuckDuckGo Lite. Les sources restent masquées derrière le bouton 🔎 pour ne pas encombrer le salon.
+- Les demandes d’actualité ou de recherche explicite consultent DuckDuckGo Lite. Le bouton 🔎 Sources ouvre une liste privée regroupée par domaine, avec les dates disponibles et de courts extraits; les réponses ne citent pas de numéros de source ambigus.
 - `/image <description>` / `!image <description>` — génère une image (Cloudflare en priorité, Hugging Face en secours si configuré)
 - `!ai battle <sujet>` — débat entre deux bots IA
 - `!ai stop` — arrête le débat

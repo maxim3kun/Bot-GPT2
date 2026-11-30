@@ -37,6 +37,10 @@ const SOURCE_COLUMN = /^(?:source|sources|site|website|publisher|provider|fuente
  */
 export function normalizeResearchAnswer(answer: string): string {
   const lines = answer
+    .replace(/\s*\(\s*sources?\s*\d+(?:\s*(?:,|and|et|&)\s*(?:sources?\s*)?\d+)*\s*\)/gi, "")
+    .replace(/\s*\[\s*sources?\s*\d+(?:\s*(?:,|and|et|&)\s*(?:sources?\s*)?\d+)*\s*\]/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.!?])/g, "$1")
     .replace(/<br\s*\/?>/gi, " — ")
     .split(/\r?\n/)
     .filter((line) => !/^\s{0,3}#{1,6}\s/.test(line));

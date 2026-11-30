@@ -36,7 +36,7 @@ test("GTA 6 reports clearly when Internet search returns no usable sources", asy
   assert.match(result.immediateReply!, /aucune source exploitable/);
 });
 
-test("GTA VI research guidance treats a passed planned date as historical", async () => {
+test("GTA VI research treats passed dates as historical and excludes secondary sources", async () => {
   const result = await researchForTurn(
     message,
     "Parle moi de GTA 6",
@@ -59,11 +59,26 @@ test("GTA VI research guidance treats a passed planned date as historical", asyn
         publishedAt: "2025-11-06T12:00:00Z",
         content: "Grand Theft Auto VI will now release on Thursday, November 19, 2026. ".repeat(3),
       },
+      {
+        title: "Rockstar Games Announces GTA VI Now Available",
+        url: "https://www.take2games.com/ir/news/gta-vi-now-available",
+        snippet: "Take-Two confirms the global launch of Grand Theft Auto VI.",
+        publishedAt: "2026-11-19T12:00:00Z",
+        content: "Take-Two Interactive announced the worldwide launch of Grand Theft Auto VI. The title is available to players on PlayStation 5 and Xbox Series X|S. This investor release confirms the launch date and supported consoles. ",
+      },
+      {
+        title: "Grand Theft Auto VI",
+        url: "https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI",
+        snippet: "Game information.",
+        content: "Grand Theft Auto VI is a video game. ".repeat(12),
+      },
     ],
     undefined,
     () => new Date("2026-11-30T18:00:00Z"),
   );
-  assert.equal(result.results.length, 2);
+  assert.equal(result.results.length, 3);
+  assert.ok(result.results.some(source => source.url.includes("take2games.com")));
+  assert.ok(result.results.every(source => !source.url.includes("wikipedia.org")));
   assert.match(result.guidance, /Checked date in Europe\/Paris: 30 novembre 2026/);
   assert.match(result.guidance, /treat that statement as historical/);
   assert.match(result.guidance, /do not call it a contradiction/);

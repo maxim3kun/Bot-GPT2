@@ -7,6 +7,8 @@ import {
   buildAnswerDetailsRow,
   shouldOfferAnswerDetails,
 } from "../src/discord/ai-answer-details.js";
+import { normalizeResearchAnswer } from "../src/discord/ai-answer-format.js";
+import { createSearchSourceButton } from "../src/discord/ai-research-sources.js";
 
 test("Details are offered for substantive answers, but not after a request for a detailed reply", () => {
   assert.equal(shouldOfferAnswerDetails("Salut", "Bonjour !", false), false);
@@ -39,6 +41,16 @@ test("The details button shares the sources row and uses localized labels", () =
   assert.equal(row.components[1]?.data.label, "Détails");
   assert.equal(buildAnswerDetailsRow("ai_details:en", "en").components[0]?.data.label, "More");
   assert.equal(buildAnswerDetailsRow("ai_details:es", "es").components[0]?.data.label, "Detalles");
+});
+
+test("Research answers remove ambiguous source numbers and the source button names its action", () => {
+  const normalized = normalizeResearchAnswer(
+    "GTA VI is available worldwide (source2). The earlier plan was dated November 6, 2025 (source 1 et 2).",
+  );
+  assert.equal(normalized, "GTA VI is available worldwide. The earlier plan was dated November 6, 2025.");
+  const sources = [{ title: "Official page", url: "https://example.com/news", snippet: "A source excerpt." }];
+  assert.equal(createSearchSourceButton(sources, "author", "fr")?.components[0]?.data.label, "Sources");
+  assert.equal(createSearchSourceButton(sources, "author", "en")?.components[0]?.data.label, "Sources");
 });
 
 test("Only the question author can request details, and generated details are cached", async () => {

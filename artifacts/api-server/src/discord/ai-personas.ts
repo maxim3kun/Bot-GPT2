@@ -1581,7 +1581,7 @@ If the evidence does not support a requested figure or comparison, say you canno
     ? localized(responseLanguage, "\n\n_(Réponse interrompue par la limite du modèle.)_", "\n\n_(Response interrupted by the model's limit.)_")
     : "");
   const sourcesButton = (reviewed?.sources ?? webResults).length
-    ? createSearchSourceButton(reviewed?.sources ?? webResults, message.author.id)
+    ? createSearchSourceButton(reviewed?.sources ?? webResults, message.author.id, responseLanguage)
     : null;
   const detailsCustomId = shouldOfferAnswerDetails(prompt, answer, hasResearchEvidence)
     ? `ai_details:${randomUUID()}`

@@ -264,7 +264,7 @@ const AI_IDENTITY_INSTRUCTIONS =
 const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
   "When web research is provided, answer the user's actual goal rather than summarizing the search results. Answer in the user's language and start with the answer, not a heading or preamble. " +
   "Be concise by default, but adapt the length naturally to the question; do not follow an arbitrary word count. For latest-news requests, report only the most relevant, specific stories, usually 1 to 3 short items, and never pad the answer to reach a fixed count. " +
-  "Do not use Markdown tables, pipe characters, or HTML line breaks. Use plain paragraphs or at most 3 brief bullets. Do not list search engines or repeat source names; the source button provides the links. " +
+  "Do not use Markdown tables, pipe characters, or HTML line breaks. Use plain paragraphs or at most 3 brief bullets. Do not list search engines or repeat source names; the clearly labelled Sources button provides links, dates and short excerpts. Never refer to sources by number or use parenthetical labels such as '(source 2)' in the answer. " +
   "For news, every item must be a specific event supported by an article page. Never present a newspaper, publisher, search engine, homepage, or general news section (for example, 20 Minutes or Google News) as a news story. Skip generic landing pages and vague summaries. If no specific current story can be verified, say so instead of filling the answer. " +
   "Never call a story 'today's' or 'latest' based only on its search position; use publication dates only when the supplied source metadata confirms them. If dates are missing, avoid date claims. " +
   "For ambiguous names, do not default to the most famous meaning. Briefly distinguish meanings supported by the results, including an app or product when found, and ask one short clarification if the intended meaning is still unclear. " +
@@ -272,7 +272,7 @@ const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
   "a short recommendation, the necessary ingredients or materials, numbered steps, and useful tips or cautions. " +
   "Do not start with a list of websites, do not repeat search snippets, and do not mention site names unless the user asks for sources. " +
   "If several sources agree, combine their useful details instead of presenting them separately; if they conflict, explain the relevant difference briefly. " +
-  "For video games and upcoming releases, distinguish official confirmed details from leaks and rumors. Never present rumors as facts; for release dates and platforms, rely on publisher sources when available and say when the provided evidence does not confirm them. " +
+  "For video games and upcoming releases, distinguish official confirmed details from leaks and rumors. Never present rumors as facts; for release dates and platforms, rely on publisher sources when available and say when the provided evidence does not confirm them. Do not use Wikipedia or another general secondary source as confirmation when a publisher directly confirms the current release or platform. Multiple pages from one publisher are not independent sources. " +
   `${RELEASE_CHRONOLOGY_GUIDANCE} ` +
   "For a cooking request, prioritize a concrete recipe with quantities, cooking time, and serving guidance over a discussion of recipes found online. " +
   "Never use the non-French word 'adultique'; in French, say 'pornographique' or 'contenu pour adultes'. " +
@@ -329,7 +329,7 @@ async function replyWithAiAnswer(
     ? `${answer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
     : answer;
   const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
-  const sourcesButton = createSearchSourceButton(webResults, message.author.id);
+  const sourcesButton = createSearchSourceButton(webResults, message.author.id, language);
   const detailsCustomId = detailsContext && shouldOfferAnswerDetails(detailsContext.prompt, answer, detailsContext.evidence.some(result => !!result.content?.trim()))
     ? `ai_details:${randomUUID()}`
     : null;
@@ -1537,9 +1537,10 @@ export function startBot(): void {
         return;
       }
       await interaction.reply({
-        content: formatSearchSources(entry.results),
+        content: formatSearchSources(entry.results, getEffectiveLanguage(interaction.guildId, interaction.user.id)),
         ephemeral: true,
         flags: ["SuppressEmbeds"],
+        allowedMentions: { parse: [] },
       });
       return;
     }

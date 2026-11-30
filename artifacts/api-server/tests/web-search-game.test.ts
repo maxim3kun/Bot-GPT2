@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { searchWeb } from "../src/lib/web-search.js";
+import { formatSearchContext, formatSearchSources, searchWeb } from "../src/lib/web-search.js";
 import { prepareEvidence, validateEvidenceReview } from "../src/discord/ai-research-policy.js";
 
 test("GTA VI searches do not use the seven-day news window and keep publisher evidence", async () => {
@@ -53,4 +53,51 @@ test("GTA VI searches do not use the seven-day news window and keep publisher ev
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("source panel groups pages by domain and shows publication dates and excerpts", () => {
+  const sources = [
+    {
+      title: "Grand Theft Auto VI Now Available",
+      url: "https://www.rockstargames.com/newswire/article/gta-vi-now-available",
+      snippet: "Rockstar says GTA VI is available.",
+      content: "Today we are proud to announce that Grand Theft Auto VI is now available worldwide.",
+      publishedAt: "2026-11-19T12:00:00.000Z",
+    },
+    {
+      title: "Grand Theft Auto VI is Now Set to Launch November 19, 2026",
+      url: "https://www.rockstargames.com/newswire/article/gta-vi-release-date",
+      snippet: "The game will release on November 19, 2026.",
+      content: "Grand Theft Auto VI will now release on Thursday, November 19, 2026.",
+      publishedAt: "2025-11-06T12:00:00.000Z",
+    },
+    {
+      title: "Grand Theft Auto VI",
+      url: "https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI",
+      snippet: "Game information.",
+      content: "The game was released on November 19, 2026.",
+    },
+    {
+      title: "Duplicate result",
+      url: "https://example.org/duplicate",
+      snippet: "Duplicate.",
+      content: "This result is already represented by the first source.",
+      duplicateOf: "https://www.rockstargames.com/newswire/article/gta-vi-now-available",
+    },
+  ];
+
+  const panel = formatSearchSources(sources, "fr");
+  assert.match(panel, /Sources consultées · 3/);
+  assert.match(panel, /rockstargames\.com · 2 pages/);
+  assert.match(panel, /wikipedia\.org/);
+  assert.match(panel, /19 nov\. 2026/);
+  assert.match(panel, /6 nov\. 2025/);
+  assert.match(panel, /now available worldwide/);
+  assert.doesNotMatch(panel, /Duplicate result/);
+  assert.doesNotMatch(panel, /\(source\s*\d+\)/i);
+  assert.ok(panel.length <= 1_850);
+
+  const context = formatSearchContext(sources);
+  assert.match(context, /Retrieved page: Grand Theft Auto VI Now Available/);
+  assert.doesNotMatch(context, /^\[1\]/m);
 });
