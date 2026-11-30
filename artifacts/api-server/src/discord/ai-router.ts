@@ -126,6 +126,15 @@ export function isLatestNewsRequest(text: string): boolean {
   return /\b(?:dernier(?:e|es)?\s+actualites?|actualites?\s+(?:du jour|recentes?|en direct)|infos?\s+du jour|latest news|news today|current news|breaking news)\b/.test(normalized);
 }
 
+export function isCurrentGameOverviewRequest(text: string): boolean {
+  const normalized = normalize(text);
+  const isGtaSix = /\b(?:gta\s*(?:6|vi)|grand theft auto\s*(?:6|vi))\b/.test(normalized);
+  const asksForInformation =
+    /\b(?:parle(?:[- ]moi)? de|dis(?:[- ]moi)?|explique(?:[- ]moi)?|presente(?:[- ]moi)?|infos? sur|informations? sur|date de sortie|sortie|plateformes?|quand sort|quand est)\b/.test(normalized) ||
+    /\b(?:tell me about|what do we know about|information? on|release date|platforms?|when is it coming out)\b/.test(normalized);
+  return isGtaSix && asksForInformation;
+}
+
 export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
@@ -191,6 +200,10 @@ export function classifyAiMessage(text: string): AiRoute {
   }
 
   if (includesAny(normalized, RESEARCH_TERMS) || isAiEcologyRequest(text)) {
+    return { intent: "research", needsResearch: true, needsConfirmation: false };
+  }
+
+  if (isCurrentGameOverviewRequest(text)) {
     return { intent: "research", needsResearch: true, needsConfirmation: false };
   }
 

@@ -77,7 +77,7 @@ import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
-import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting, directIdentityAnswer, isLatestNewsRequest, isWeatherRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
+import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting, directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isWeatherRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
 import { handlePublicTransportRequest } from "./discord/public-transport.js";
 import { handleTransportDialogue, handleJourneyCommand } from "./discord/transport-dialogue.js";
 import { handleWeatherDialogue, handleWeatherCommand } from "./discord/weather-dialogue.js";
@@ -210,6 +210,12 @@ function buildMessageResearchQuery(message: Message, text: string): string {
   if (isFactualCorrection(text)) return text;
   text = text.replace(/<@!?\d+>/g, "[Discord member]");
   const key = `${message.channelId}:${message.author.id}`;
+  if (isCurrentGameOverviewRequest(text)) {
+    const year = new Date().getFullYear();
+    const query = `GTA 6 Grand Theft Auto VI latest official confirmed information Rockstar release date platforms gameplay ${year}`;
+    lastResearchQueries.set(key, { query, timestamp: Date.now() });
+    return query;
+  }
   const previous = lastResearchQueries.get(key);
   const previousQuery = previous && Date.now() - previous.timestamp <= RESEARCH_FOLLOW_UP_TTL_MS
     ? previous.query
@@ -266,6 +272,7 @@ const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
   "a short recommendation, the necessary ingredients or materials, numbered steps, and useful tips or cautions. " +
   "Do not start with a list of websites, do not repeat search snippets, and do not mention site names unless the user asks for sources. " +
   "If several sources agree, combine their useful details instead of presenting them separately; if they conflict, explain the relevant difference briefly. " +
+  "For video games and upcoming releases, distinguish official confirmed details from leaks and rumors. Never present rumors as facts; for release dates and platforms, rely on publisher sources when available and say when the provided evidence does not confirm them. " +
   "For a cooking request, prioritize a concrete recipe with quantities, cooking time, and serving guidance over a discussion of recipes found online. " +
   "Never use the non-French word 'adultique'; in French, say 'pornographique' or 'contenu pour adultes'. " +
   "For requests to find, list, rank, or recommend pornographic websites, do not search, name, link, or rank any site; give a brief refusal instead. ";

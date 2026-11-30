@@ -1,7 +1,7 @@
 import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
-import { classifyAiMessage, directCreatorPreferenceAnswer, needsFallbackWebResearch } from "../src/discord/ai-router.js";
+import { classifyAiMessage, directCreatorPreferenceAnswer, isCurrentGameOverviewRequest, needsFallbackWebResearch } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
@@ -156,6 +156,20 @@ test("Carbon comparisons and estimates need evidence, casual chat does not", () 
     "Compare the carbon footprint of AI and a flight",
   ]) assert.equal(classifyAiMessage(prompt).needsResearch, true, prompt);
   assert.equal(classifyAiMessage("Comment tu vas ?").needsResearch, false);
+});
+
+test("GTA VI overview and release questions use web research, but creative prompts do not", () => {
+  for (const prompt of [
+    "Parle moi de GTA 6",
+    "Parle-moi de Grand Theft Auto VI",
+    "Tell me about GTA VI",
+    "GTA 6 date de sortie",
+    "GTA VI plateformes",
+  ]) {
+    assert.equal(isCurrentGameOverviewRequest(prompt), true, prompt);
+    assert.equal(classifyAiMessage(prompt).needsResearch, true, prompt);
+  }
+  assert.equal(classifyAiMessage("Écris une blague sur GTA 6").needsResearch, false);
 });
 
 test("Flight, visa and country travel requests use sourced research without catching generic flight discussions", () => {
