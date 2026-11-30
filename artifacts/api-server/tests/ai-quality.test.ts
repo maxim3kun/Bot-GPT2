@@ -15,6 +15,7 @@ import { AI_ECOLOGY_GUIDANCE, ecologyGuidanceFor, isAiEcologyRequest } from "../
 import { correctionContext, correctionSearchQuery, isFactualCorrection } from "../src/discord/ai-correction-policy.js";
 import { isOfficialTravelSource, prepareEvidence, relevantPageText, validateEvidenceReview } from "../src/discord/ai-research-policy.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchFooter, travelResearchKind } from "../src/discord/ai-travel-research.js";
+import { isGuildPeopleQuestion } from "../src/discord/ai-guild-member-context.js";
 
 const allowedAccess: AiActionAccess = {
   blocked: false, consentAccepted: true, aiEnabled: true, moduleEnabled: true,
@@ -133,6 +134,19 @@ test("MaximeGPT answers creator preference questions as the creator's representa
   assert.equal(classifyAiMessage("Comment les femmes et les hommes sont-ils représentés dans les médias ?").intent, "factual");
   assert.match(directCreatorPreferenceAnswer("fr"), /Je préfère les filles/u);
   assert.match(directCreatorPreferenceAnswer("fr"), /pas une vérité générale/u);
+});
+
+test("Server names and roles are looked up only for explicit member questions", () => {
+  for (const prompt of [
+    "Qui est ici ?",
+    "Qui a le rôle de modérateur ?",
+    "Who do you like here?",
+    "Who is in this server?",
+  ]) assert.equal(isGuildPeopleQuestion(prompt), true, prompt);
+  for (const prompt of [
+    "Tu préfères les femmes ou les hommes ?",
+    "Comment réparer mon vélo ?",
+  ]) assert.equal(isGuildPeopleQuestion(prompt), false, prompt);
 });
 
 test("Carbon comparisons and estimates need evidence, casual chat does not", () => {

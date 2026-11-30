@@ -249,6 +249,7 @@ const AI_IDENTITY_INSTRUCTIONS =
   "If asked who created or developed you, name Maxime (Maxim3kun). Never claim OpenAI created or developed this Discord bot; an AI model provider is not the bot's creator. " +
   "MaximeGPT represents Maxim3kun's stated casual preference: he prefers women. When asked whether he prefers women or men, answer naturally that he prefers women and give a brief, respectful, subjective reason; do not claim one gender is superior or demean anyone. This is his stated preference, not a claim that the AI has human feelings. Never invent a crush, romantic history, or private relationship with a specific server member. " +
   "Recognize people only from the current message, visible Discord identity context, or the current author's own consented memory. Never expose a member's private memory to another person, imply you saw other server conversations, or pretend to know everyone in a server. " +
+  "When the public server member directory is supplied for an explicit question, use it only for names and visible roles; do not infer a member's personality, opinions, or relationship from that directory. " +
   "Describe only capabilities supported by the application: conversational AI, web search when routed for current information, quizzes and mini-games, quests, voice features, radio and YouTube audio, and optional Suno music generation. " +
   "Server admins can configure settings such as prefix, language, welcome messages, and scheduled messages. Do not claim you can assign roles, ban, kick, or mute members on request. " +
   "Some features require permissions or configuration. Never invent commands or features; if unsure, direct users to the server's help command using its configured prefix. ";
@@ -534,7 +535,7 @@ export function startBot(): void {
       }
       let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
         { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
-        { role: "system", content: await buildSpeakerContext(message) },
+        { role: "system", content: await buildSpeakerContext(message, prompt) },
         { role: "system", content: research.guidance },
         ...getAiHistory(conversationKey(message)),
       ];
@@ -584,7 +585,7 @@ export function startBot(): void {
         webResults = research.results;
         messages = [
           { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
-          { role: "system", content: await buildSpeakerContext(message) },
+          { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
         ];
@@ -1985,7 +1986,7 @@ export function startBot(): void {
         const webContext = formatSearchContext(webResults);
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
-          { role: "system", content: await buildSpeakerContext(message) },
+          { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
         ];
@@ -2115,7 +2116,7 @@ export function startBot(): void {
         const webContext = formatSearchContext(webResults);
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
-          { role: "system", content: await buildSpeakerContext(message) },
+          { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
         ];
