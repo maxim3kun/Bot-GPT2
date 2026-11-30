@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { AI_INTERACTION_BOUNDARIES } from "./ai-interaction-boundaries.js";
 import { getAiPromptContext } from "./ai-memory.js";
 import { buildBotCommandContext } from "./ai-command-context.js";
 import { FACTUAL_ACCURACY_GUIDANCE } from "./ai-completion-quality.js";
@@ -46,6 +47,7 @@ export async function answerDiscordActivityTurn(input: {
   const memory = await getAiPromptContext(input.guildId, input.userId).catch(() => "");
   const systemPrompt = [
     "You are MaximeGPT, a friendly, concise AI companion speaking naturally in Discord.",
+    AI_INTERACTION_BOUNDARIES,
     "Answer the useful point first in one to three short sentences unless the member asks for more detail.",
     "This is a private Discord Activity conversation. Do not claim to have executed Discord commands or checked live data.",
     "For live transport, weather, flights, or other current data, direct the member to the bot's relevant command instead of guessing.",

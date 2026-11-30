@@ -65,6 +65,7 @@ import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from 
 import { removeUnrequestedDiscordIds } from "./ai-identity-output.js";
 import { getAiPromptContext } from "./ai-memory.js";
 import { rememberConversationTurn } from "./ai-conversation-memory.js";
+import { AI_INTERACTION_BOUNDARIES } from "./ai-interaction-boundaries.js";
 import { researchForTurn } from "./ai-research-service.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
 import { buildLanguageGuardPrompt, detectUserLanguage } from "./ai-language-guard.js";
@@ -1522,6 +1523,7 @@ If the evidence does not support a requested figure or comparison, say you canno
       {
         role: "system",
         content: [
+          AI_INTERACTION_BOUNDARIES,
           buildLanguageGuardPrompt(responseLanguage),
           `You are a fictional conversational persona named "${persona.name}".`,
           personaIdentityGuidance,

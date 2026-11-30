@@ -35,6 +35,8 @@ import {
   createGuildBullyPersonaRecord,
   isBullyToneStopRequest,
 } from "../src/discord/ai-bully-policy.js";
+import { AI_INTERACTION_BOUNDARIES } from "../src/discord/ai-interaction-boundaries.js";
+import { generateConversationSummary } from "../src/discord/ai-conversation-memory.js";
 
 function completion(content: string | null, silence = false) {
   return {
@@ -93,6 +95,22 @@ test("An invalid model silence choice cannot swallow a genuine question or criti
   assert.notEqual(response.intentionallySilent, true);
   assert.match(response.choices[0]!.message.content!, /corriger/);
   assert.equal(requests.length, 2);
+});
+
+test("Bot interaction boundaries acknowledge the prior mistake and isolate each speaker's memories", () => {
+  assert.match(AI_INTERACTION_BOUNDARIES, /prior bot mistake.*repeatedly asking.*consent/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /respond only.*explicitly addresses.*invokes a command/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /clear refusal.*stop contacting/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /apologize once without excuses/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /current speaker's own opted-in memories/i);
+});
+
+test("Opt-in personal summaries preserve each author's explicit interaction boundaries", async () => {
+  const { client, requests } = provider([completion('{"summary":"Préfère ne pas recevoir de relances."}')]);
+  await generateConversationSummary(client, "", "Ne m'envoie pas de relances si je ne te parle pas.");
+  const messages = requests[0]!.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0]!.content, /Keep this author's explicit preferences and boundaries/);
+  assert.match(messages[0]!.content, /do not retain names or personal details of mentioned people/);
 });
 
 function fakeMessage(canRead = false): Message {

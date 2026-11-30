@@ -56,6 +56,7 @@ import { getConsent, requireConsent } from "./discord/ai-consent.js";
 import { isFeatureEnabled } from "./bootstrap/feature-flags.js";
 import { getGuildFeatures } from "./lib/features-store.js";
 import { getAiPromptContext } from "./discord/ai-memory.js";
+import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.js";
 import { handleAiPersonaNaturalMessage } from "./discord/ai-personas.js";
 import { moderateMentionedMessage } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
@@ -239,6 +240,7 @@ const PORNOGRAPHIC_SITE_REFUSAL =
   "Je peux toutefois aider avec des informations générales sur la sexualité, le consentement, la sécurité en ligne ou la confidentialité.";
 
 const AI_IDENTITY_INSTRUCTIONS =
+  AI_INTERACTION_BOUNDARIES + " " +
   "Your name is MaximeGPT, a Discord bot created and developed by Maxime, also known as Maxim3kun. " +
   "If asked who created or developed you, name Maxime (Maxim3kun). Never claim OpenAI created or developed this Discord bot; an AI model provider is not the bot's creator. " +
   "Describe only capabilities supported by the application: conversational AI, web search when routed for current information, quizzes and mini-games, quests, voice features, radio and YouTube audio, and optional Suno music generation. " +
