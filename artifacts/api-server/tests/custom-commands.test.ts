@@ -5,6 +5,7 @@ import {
   normalizeCustomCommandName,
   normalizeCustomCommandResponse,
   parseAiCustomCommandArgs,
+  parseNaturalCustomCommandRequest,
   parseCustomCommandDefinition,
 } from "../src/discord/custom-command-policy.js";
 import { createCustomCommandStore } from "../src/discord/custom-command-store.js";
@@ -67,6 +68,19 @@ test("the AI command routes only explicit custom-command management requests", (
   assert.deepEqual(parseAiCustomCommandArgs(["commande"]), ["help"]);
   assert.equal(parseAiCustomCommandArgs(["create", "a", "song"]), null);
   assert.equal(parseAiCustomCommandArgs(["battle", "topic"]), null);
+});
+
+test("natural-language command creation requires a clear name and fixed reply", () => {
+  assert.deepEqual(parseNaturalCustomCommandRequest("Crée une commande !salut qui répond « Bonjour ! »"), {
+    name: "salut",
+    response: "Bonjour !",
+  });
+  assert.deepEqual(parseNaturalCustomCommandRequest("Peux-tu créer une nouvelle commande bienvenue qui dit Welcome!"), {
+    name: "bienvenue",
+    response: "Welcome!",
+  });
+  assert.equal(parseNaturalCustomCommandRequest("Crée une commande qui répond Bonjour"), null);
+  assert.equal(parseNaturalCustomCommandRequest("Tu devrais créer une commande salut"), null);
 });
 
 test("custom command replies are encrypted, persistent, and isolated by bot", async () => {

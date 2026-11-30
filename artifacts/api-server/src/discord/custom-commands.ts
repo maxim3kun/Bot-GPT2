@@ -6,6 +6,7 @@ import {
   normalizeCustomCommandName,
   parseAiCustomCommandArgs,
   parseCustomCommandDefinition,
+  parseNaturalCustomCommandRequest,
   type BotCustomCommand,
 } from "./custom-command-policy.js";
 
@@ -93,6 +94,13 @@ export async function handleAiCustomCommand(message: Message, args: string[]): P
   const managementArgs = parseAiCustomCommandArgs(args);
   if (!managementArgs) return false;
   await handleCustomCommandManagement(message, managementArgs);
+  return true;
+}
+
+export async function handleNaturalCustomCommandRequest(message: Message, text: string): Promise<boolean> {
+  const command = parseNaturalCustomCommandRequest(text);
+  if (!command) return false;
+  await handleCustomCommandManagement(message, ["create", `${command.name} | ${command.response}`]);
   return true;
 }
 

@@ -6,6 +6,27 @@ export interface BotCustomCommand {
   response: string;
 }
 
+export function parseNaturalCustomCommandRequest(text: string): BotCustomCommand | null {
+  const normalized = text.trim().replace(/\s+/g, " ");
+  const match = normalized.match(
+    /^(?:(?:s['’]il te pla[iî]t|please)\s+)?(?:peux-tu\s+|pourrais-tu\s+|can you\s+)?(?:cr[eé]e(?:r)?|ajoute(?:r)?|enregistre(?:r)?|create|add)\s+(?:moi\s+)?(?:une?\s+)?(?:nouvelle?\s+)?commande\s+!?([a-z][a-z0-9_-]{0,31})\s+(?:qui\s+(?:r[eé]pond|dit|affiche|envoie)|(?:r[eé]pond|dit|affiche|envoie)|that\s+(?:replies|says|responds))\s+(.+)$/iu,
+  );
+  if (!match?.[1] || !match[2]) return null;
+
+  const name = normalizeCustomCommandName(match[1]);
+  if (["qui", "that", "repond", "répond", "dit", "affiche", "envoie"].includes(match[1].toLowerCase())) return null;
+  let response = match[2].trim();
+  const quotePairs: Array<[string, string]> = [["«", "»"], ["“", "”"], ["\"", "\""], ["'", "'"]];
+  for (const [open, close] of quotePairs) {
+    if (response.startsWith(open) && response.endsWith(close) && response.length >= open.length + close.length) {
+      response = response.slice(open.length, -close.length).trim();
+      break;
+    }
+  }
+  const normalizedResponse = normalizeCustomCommandResponse(response);
+  return name && normalizedResponse ? { name, response: normalizedResponse } : null;
+}
+
 export function parseAiCustomCommandArgs(args: string[]): string[] | null {
   const first = args[0]?.toLowerCase();
   const second = args[1]?.toLowerCase();

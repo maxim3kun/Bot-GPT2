@@ -117,7 +117,7 @@ import {
 } from "./discord/crypto-paper-autopilot.js";
 import { binanceLiveConnection } from "./discord/binance-live-connection.js";
 import { isBotOwner } from "./discord/owner.js";
-import { handleCustomCommandManagement, runCustomCommand } from "./discord/custom-commands.js";
+import { handleCustomCommandManagement, handleNaturalCustomCommandRequest, runCustomCommand } from "./discord/custom-commands.js";
 
 
 // ── Conversation history ──────────────────────────────────────────────────────
@@ -1885,6 +1885,7 @@ export function startBot(): void {
     if (isDm && !content.startsWith(guildPrefix)) {
       const userText = content.trim();
       if (!userText) { await message.reply("Hey! 👋 Send me a message and I'll do my best to help!"); return; }
+      if (await handleNaturalCustomCommandRequest(message, userText)) return;
       if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
