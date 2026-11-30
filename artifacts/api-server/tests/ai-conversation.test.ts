@@ -244,6 +244,13 @@ test("Short bot answers are registered for manual ratings without adding any rea
   assert.deepEqual(reactions, []);
 });
 
+test("A Discord reply with null content does not fail feedback tracking", async () => {
+  const registered: string[][] = [];
+  const track = createFeedbackTracker(async (ids) => { registered.push(ids); });
+  await track([{ id: "empty", content: null, react: async () => undefined } as unknown as Message], "bot", "Quelle heure est-il ?");
+  assert.deepEqual(registered, [["empty"]]);
+});
+
 test("Long bot answers seed only their first chunk while personas are not registered", async () => {
   const registered: string[][] = [];
   const reactions: string[] = [];

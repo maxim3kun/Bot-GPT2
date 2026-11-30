@@ -8,7 +8,7 @@ import {
   shouldOfferAnswerDetails,
 } from "../src/discord/ai-answer-details.js";
 import { normalizeResearchAnswer } from "../src/discord/ai-answer-format.js";
-import { createSearchSourceButton } from "../src/discord/ai-research-sources.js";
+import { createSearchSourceButton, sourcesForDisplay } from "../src/discord/ai-research-sources.js";
 
 test("Details are offered for substantive answers, but not after a request for a detailed reply", () => {
   assert.equal(shouldOfferAnswerDetails("Salut", "Bonjour !", false), false);
@@ -51,6 +51,13 @@ test("Research answers remove ambiguous source numbers and the source button nam
   const sources = [{ title: "Official page", url: "https://example.com/news", snippet: "A source excerpt." }];
   assert.equal(createSearchSourceButton(sources, "author", "fr")?.components[0]?.data.label, "Sources");
   assert.equal(createSearchSourceButton(sources, "author", "en")?.components[0]?.data.label, "Sources");
+});
+
+test("Sources consulted remain visible when none pass answer verification", () => {
+  const consulted = [{ title: "Official page", url: "https://example.com/news", snippet: "Retrieved page text." }];
+  const verified = [{ title: "Verified page", url: "https://example.com/verified", snippet: "Supported claim." }];
+  assert.deepEqual(sourcesForDisplay([], consulted), consulted);
+  assert.deepEqual(sourcesForDisplay(verified, consulted), verified);
 });
 
 test("Only the question author can request details, and generated details are cached", async () => {

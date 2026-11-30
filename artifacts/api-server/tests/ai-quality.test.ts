@@ -162,7 +162,12 @@ test("GTA VI overview and release questions use web research, but creative promp
   for (const prompt of [
     "Parle moi de GTA 6",
     "Parle-moi de Grand Theft Auto VI",
+    "Tu peux me parler de GTA 6 ?",
+    "Parle-moi un peu du jeu GTA VI",
+    "Peux-tu m'expliquer GTA 6 ?",
+    "Qu'est-ce qu'on sait sur GTA 6 ?",
     "Tell me about GTA VI",
+    "Can you tell me about GTA 6?",
     "GTA 6 date de sortie",
     "GTA VI plateformes",
   ]) {

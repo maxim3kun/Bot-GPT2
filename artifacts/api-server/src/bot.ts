@@ -62,7 +62,7 @@ import { moderateMentionedMessage } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
 import { RELEASE_CHRONOLOGY_GUIDANCE } from "./discord/ai-research-policy.js";
 import { attachAnswerDetailsCollector, buildAnswerDetailsRow, generateAnswerDetails, shouldOfferAnswerDetails } from "./discord/ai-answer-details.js";
-import { createSearchSourceButton, getSearchSources } from "./discord/ai-research-sources.js";
+import { createSearchSourceButton, getSearchSources, sourcesForDisplay } from "./discord/ai-research-sources.js";
 import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
 import { buildBotCommandContext } from "./discord/ai-command-context.js";
 import { handleAiActionRequest } from "./discord/ai-actions.js";
@@ -329,7 +329,8 @@ async function replyWithAiAnswer(
     ? `${answer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
     : answer;
   const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
-  const sourcesButton = createSearchSourceButton(webResults, message.author.id, language);
+  const sourceResults = sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
+  const sourcesButton = createSearchSourceButton(sourceResults, message.author.id, language);
   const detailsCustomId = detailsContext && shouldOfferAnswerDetails(detailsContext.prompt, answer, detailsContext.evidence.some(result => !!result.content?.trim()))
     ? `ai_details:${randomUUID()}`
     : null;

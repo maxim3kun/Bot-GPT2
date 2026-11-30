@@ -130,7 +130,7 @@ export function isCurrentGameOverviewRequest(text: string): boolean {
   const normalized = normalize(text);
   const isGtaSix = /\b(?:gta\s*(?:6|vi)|grand theft auto\s*(?:6|vi))\b/.test(normalized);
   const asksForInformation =
-    /\b(?:parle(?:[- ]moi)? de|dis(?:[- ]moi)?|explique(?:[- ]moi)?|presente(?:[- ]moi)?|infos? sur|informations? sur|date de sortie|sortie|plateformes?|quand sort|quand est)\b/.test(normalized) ||
+    /\b(?:parle(?:r|z)?(?:[- ]moi)?(?: un peu)? (?:de|du|des|sur)|dis(?:[- ]moi)?|explique(?:r)?(?:[- ]moi)?|presente(?:r)?(?:[- ]moi)?|resume(?:r)?(?:[- ]moi)?|infos? sur|informations? sur|date de sortie|sortie|plateformes?|quand sort|quand est|qu['’]est[- ]ce qu['’]on sait (?:sur|de)|ce qu['’]on sait (?:sur|de))\b/.test(normalized) ||
     /\b(?:tell me about|what do we know about|information? on|release date|platforms?|when is it coming out)\b/.test(normalized);
   return isGtaSix && asksForInformation;
 }

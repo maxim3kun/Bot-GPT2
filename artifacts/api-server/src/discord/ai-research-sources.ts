@@ -23,6 +23,10 @@ const sources = new Map<string, {
   expiresAt: number;
 }>();
 
+export function sourcesForDisplay(verified: WebSearchResult[], consulted: WebSearchResult[]): WebSearchResult[] {
+  return verified.length > 0 ? verified : consulted;
+}
+
 export function getSearchSources(key: string) {
   const entry = sources.get(key);
   if (entry && entry.expiresAt > Date.now()) return entry;

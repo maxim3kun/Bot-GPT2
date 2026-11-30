@@ -11,7 +11,11 @@ const queueEvent = createOrderedEventQueue();
 export function createFeedbackTracker(register = registerResponseIds) {
   return async (messages: Message[], kind: ResponseMetadata["kind"], question = ""): Promise<void> => {
   if (!messages.length) return;
-  const plan = replyFeedbackPlan(kind, messages.reduce((sum, message) => sum + message.content.length, 0), question);
+  const answerLength = messages.reduce(
+    (sum, message) => sum + (typeof message.content === "string" ? message.content.length : 0),
+    0,
+  );
+  const plan = replyFeedbackPlan(kind, answerLength, question);
   if (!plan.register) return;
   try { await register(messages.map((message) => message.id), kind); }
   catch (error) {
