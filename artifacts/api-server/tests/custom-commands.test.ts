@@ -4,6 +4,7 @@ import type { Collection } from "mongodb";
 import {
   normalizeCustomCommandName,
   normalizeCustomCommandResponse,
+  parseAiCustomCommandArgs,
   parseCustomCommandDefinition,
 } from "../src/discord/custom-command-policy.js";
 import { createCustomCommandStore } from "../src/discord/custom-command-store.js";
@@ -54,6 +55,18 @@ test("custom command names and response lengths are bounded", () => {
     response: "Hello | welcome!",
   });
   assert.equal(parseCustomCommandDefinition("welcome"), null);
+});
+
+test("the AI command routes only explicit custom-command management requests", () => {
+  assert.deepEqual(parseAiCustomCommandArgs(["command", "create", "welcome", "|", "Hi!"]), [
+    "create", "welcome", "|", "Hi!",
+  ]);
+  assert.deepEqual(parseAiCustomCommandArgs(["create", "command", "welcome", "|", "Hi!"]), [
+    "create", "welcome", "|", "Hi!",
+  ]);
+  assert.deepEqual(parseAiCustomCommandArgs(["commande"]), ["help"]);
+  assert.equal(parseAiCustomCommandArgs(["create", "a", "song"]), null);
+  assert.equal(parseAiCustomCommandArgs(["battle", "topic"]), null);
 });
 
 test("custom command replies are encrypted, persistent, and isolated by bot", async () => {

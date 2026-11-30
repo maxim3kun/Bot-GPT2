@@ -6,6 +6,20 @@ export interface BotCustomCommand {
   response: string;
 }
 
+export function parseAiCustomCommandArgs(args: string[]): string[] | null {
+  const first = args[0]?.toLowerCase();
+  const second = args[1]?.toLowerCase();
+  const commandAliases = new Set(["command", "commands", "commande", "commandes"]);
+
+  if (first && commandAliases.has(first)) {
+    return args.slice(1).length ? args.slice(1) : ["help"];
+  }
+  if (["create", "add", "ajouter", "cree", "crée"].includes(first ?? "") && commandAliases.has(second ?? "")) {
+    return [first === "add" || first === "ajouter" ? "create" : first === "cree" || first === "crée" ? "create" : first!, ...args.slice(2)];
+  }
+  return null;
+}
+
 export function normalizeCustomCommandName(value: string): string | null {
   const name = value.trim().toLowerCase();
   return /^[a-z][a-z0-9_-]{0,31}$/.test(name) ? name : null;

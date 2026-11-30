@@ -6,6 +6,7 @@ import { requireConsent, resetConsent } from "./ai-consent.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { handleAiPersonaCommand } from "./ai-personas.js";
 import { handleOneTimeApologyCommand } from "./one-time-apology.js";
+import { handleAiCustomCommand } from "./custom-commands.js";
 import { isSendable } from "./message-utils.js";
 import { USER_LANG_NAMES } from "./user-lang-store.js";
 import type { Language } from "./responses.js";
@@ -82,6 +83,7 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
     case "ai": {
       const memoryHandled = await handleAiMemoryCommand(message, args);
       if (memoryHandled) return true;
+      if (await handleAiCustomCommand(message, args)) return true;
       const subcommand = args.shift()?.toLowerCase();
 
       if (subcommand === "apologize" || subcommand === "excuse") {

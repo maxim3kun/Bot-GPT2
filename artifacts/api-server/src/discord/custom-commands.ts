@@ -4,6 +4,7 @@ import { COMMANDS } from "./command-suggest.js";
 import { customCommandStore } from "./custom-command-store.js";
 import {
   normalizeCustomCommandName,
+  parseAiCustomCommandArgs,
   parseCustomCommandDefinition,
   type BotCustomCommand,
 } from "./custom-command-policy.js";
@@ -29,6 +30,7 @@ export async function handleCustomCommandManagement(message: Message, args: stri
     await message.reply(
       "🛠️ **Commandes personnalisées**\n" +
       "`!custom create nom | réponse` — créer ou modifier une réponse texte\n" +
+      "`!ai command create nom | réponse` — même création via la commande IA\n" +
       "`!custom list` — voir tes commandes\n" +
       "`!custom delete nom` — en supprimer une\n" +
       "Une commande se lance ensuite avec `!nom` dans un serveur ou en MP. Les commandes personnalisées envoient seulement du texte fixe; elles n’exécutent pas de code ni d’actions.",
@@ -85,6 +87,13 @@ export async function handleCustomCommandManagement(message: Message, args: stri
   } catch {
     await message.reply("⚠️ Le stockage est indisponible. Je n’ai pas pu confirmer la modification.");
   }
+}
+
+export async function handleAiCustomCommand(message: Message, args: string[]): Promise<boolean> {
+  const managementArgs = parseAiCustomCommandArgs(args);
+  if (!managementArgs) return false;
+  await handleCustomCommandManagement(message, managementArgs);
+  return true;
 }
 
 export async function runCustomCommand(message: Message, name: string, botId: string): Promise<boolean> {
