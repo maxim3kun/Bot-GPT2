@@ -55,7 +55,7 @@ import { handleConsentButton, handleMemoryConsentButton } from "./discord/ai-con
 import { getConsent, requireConsent } from "./discord/ai-consent.js";
 import { isFeatureEnabled } from "./bootstrap/feature-flags.js";
 import { getGuildFeatures } from "./lib/features-store.js";
-import { getAiPromptContext } from "./discord/ai-memory.js";
+import { getAiPromptContext, handleExplicitMemoryRequest } from "./discord/ai-memory.js";
 import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.js";
 import { handleAiPersonaNaturalMessage } from "./discord/ai-personas.js";
 import { moderateMentionedMessage } from "./discord/ai-moderation.js";
@@ -2003,6 +2003,7 @@ export function startBot(): void {
     if (!isDm && botId && isBotMentioned(message, botId)) {
       const userText = stripMentions(content);
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
+      if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {

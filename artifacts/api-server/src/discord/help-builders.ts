@@ -872,7 +872,7 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
       .setDescription({ en: "Optional, encrypted personal memory. A refusal is respected.", fr: "Mémoire personnelle chiffrée et facultative. Un refus est respecté.", es: "Memoria personal cifrada y opcional. Se respeta el rechazo.", de: "Optionale, verschlüsselte persönliche Erinnerung. Eine Ablehnung wird respektiert.", pt: "Memória pessoal criptografada e opcional. A recusa é respeitada.", it: "Memoria personale crittografata e facoltativa. Il rifiuto viene rispettato." }[tl] ?? "")
       .addFields(
         { name: { en: "Manage", fr: "Gérer", es: "Gestionar", de: "Verwalten", pt: "Gerir", it: "Gestire" }[tl] ?? "Manage",
-          value: `\`${p}ai remember <${args.information}>\` · \`${p}ai memory\` · \`${p}ai forget <${args.number}|all>\`` },
+          value: `\`${p}ai remember <${args.information}>\` · @bot “mémorise que …” · \`${p}ai memory\` · \`${p}ai forget <${args.number}|all>\`` },
         { name: { en: "Automatic summaries", fr: "Résumés automatiques", es: "Resúmenes automáticos", de: "Automatische Zusammenfassungen", pt: "Resumos automáticos", it: "Riepiloghi automatici" }[tl] ?? "Automatic summaries",
           value: `\`${p}ai memory auto on\` · \`${p}ai memory auto off\`` },
       );
@@ -1516,7 +1516,7 @@ export async function sendAdminGuide(message: Message, prefix = "!", language: H
       value: `\`${p}voice status\` · \`${p}voice gilles\`\n${language === "fr" ? "Gilles, voix masculine, pour MaximeGPT. SIWIS reste disponible pour les personas." : "Gilles, male voice, for MaximeGPT. SIWIS remains available for personas."}`,
     }, {
       name: language === "fr" ? "Mémoire commune du serveur" : "Shared server memory",
-      value: `\`${p}ai server remember <information>\` · \`${p}ai server forget\``,
+      value: `\`${p}ai server remember <information>\` · @bot “mémorise pour le serveur que …” · \`${p}ai server forget\``,
     }, {
       name: "Slash",
       value: SLASH_COMMANDS.filter(command => ADMIN_SLASH_COMMANDS.has(command.name)).map(command => `\`/${command.name}\``).join(" · ") || "—",

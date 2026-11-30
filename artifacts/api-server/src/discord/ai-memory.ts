@@ -5,6 +5,7 @@ import { getMemoryConsent, requireMemoryConsent, setMemoryConsent } from "./ai-c
 import { clearAllConversationMemory, clearConversationMemory, conversationMemoryRepository, setConversationMemory } from "./ai-conversation-store.js";
 import { recordDiagnosticMetadata } from "./ai-observability-store.js";
 import { getPrefix } from "./prefix-store.js";
+import { parseExplicitMemoryRequest } from "./ai-memory-request-policy.js";
 
 const SERVER_SCOPE = "server";
 const MAX_MEMORY_TEXT = 500;
@@ -191,6 +192,51 @@ export async function handleAiMemoryCommand(message: Message, args: string[]): P
     return true;
   }
   return false;
+}
+
+/**
+ * Handles an explicit natural-language memory request addressed to the bot.
+ * Member memories are private to the author in this guild; only administrators
+ * may add context shared with every member of the guild.
+ */
+export async function handleExplicitMemoryRequest(message: Message, text: string, botId: string): Promise<boolean> {
+  const request = parseExplicitMemoryRequest(text);
+  if (!request) return false;
+
+  const otherMemberMentioned = [...message.mentions.users.keys()].some((id) => id !== botId);
+  if (otherMemberMentioned) {
+    await message.reply("🔒 Je ne peux pas enregistrer un souvenir privé à propos d’un autre membre. La personne doit me le demander elle-même.");
+    return true;
+  }
+
+  if (request.scope === "server") {
+    if (!message.guildId) {
+      await message.reply("❌ La mémoire commune n’est disponible que dans un serveur Discord.");
+      return true;
+    }
+    if (!message.member?.permissions.has(PermissionFlagsBits.ManageGuild)) {
+      await message.reply("❌ Seuls les admins peuvent ajouter un souvenir commun visible par le serveur. Pour ta mémoire privée, dis « mémorise que … ».");
+      return true;
+    }
+    if (!await requireMemoryConsent(message)) return true;
+    const entries = await getAiMemory(message.guildId, SERVER_SCOPE);
+    entries.push({ id: randomUUID(), text: request.text.slice(0, MAX_MEMORY_TEXT), createdAt: new Date().toISOString() });
+    const saved = await saveAiMemory(message.guildId, SERVER_SCOPE, entries);
+    await message.reply(saved
+      ? "✅ Souvenir commun enregistré pour ce serveur. Il pourra servir de contexte à tous ses membres."
+      : "⚠️ MongoDB et `ENCRYPTION_KEY` sont nécessaires. Rien n’a été enregistré.");
+    return true;
+  }
+
+  if (!await requireMemoryConsent(message)) return true;
+  const scope = scopeFor(message);
+  const entries = await getAiMemory(scope, message.author.id);
+  entries.push({ id: randomUUID(), text: request.text.slice(0, MAX_MEMORY_TEXT), createdAt: new Date().toISOString() });
+  const saved = await saveAiMemory(scope, message.author.id, entries);
+  await message.reply(saved
+    ? "✅ Souvenir enregistré dans ta mémoire privée pour ce serveur. Utilise `!ai memory` pour la consulter ou `!ai forget` pour l’effacer."
+    : "⚠️ MongoDB et `ENCRYPTION_KEY` sont nécessaires. Rien n’a été enregistré.");
+  return true;
 }
 
 export async function getAiPromptContext(guildId: string | null, userId: string): Promise<string> {
