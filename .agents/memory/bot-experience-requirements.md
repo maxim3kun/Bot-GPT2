@@ -89,6 +89,6 @@ Do not add a Persona reaction beneath every bot response. Show the available Per
 
 Never initiate persona contact with a server member who has not addressed the bot. Do not send unsolicited consent prompts or repeat them; if the user raises the prior incident where repeated prompts upset a member, acknowledge that the bot caused the problem and do not defend or minimize it.
 
-**Why:** The user reported that repeated consent messages upset a server member who did not want to talk with the persona, and explicitly asked the bot not to repeat that behavior.
+**Why:** The user reported that repeated consent messages upset a server member who did not want to talk with the persona and later explicitly told the bot to leave; the user asked that this incident not be repeated.
 
 **How to apply:** Only respond to explicit messages or replies that address the bot/persona. Ask for consent only when a member has requested the relevant interaction and has not already given the required consent; never pursue a member after they decline or do not engage.
