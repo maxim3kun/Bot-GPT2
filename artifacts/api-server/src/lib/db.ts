@@ -205,6 +205,11 @@ interface AiMemoryDoc {
   updatedAt: Date;
 }
 
+interface OneTimeDiscordActionDoc {
+  _id: string;
+  claimedAt: Date;
+}
+
 interface AiPersonaDoc {
   _id: string;
   ownerKey: string;
@@ -413,6 +418,7 @@ export let aiTimezoneCol: Collection<AiTimezoneDoc> | null = null;
 let privateAgendaCol: Collection<PrivateAgendaDoc> | null = null;
 let transportPreferencesCol: Collection<TransportPreferencesDoc> | null = null;
 let commandFavoritesCol: Collection<CommandFavoritesDoc> | null = null;
+let oneTimeDiscordActionsCol: Collection<OneTimeDiscordActionDoc> | null = null;
 let legifranceOAuthTokensCol: Collection<LegifranceOAuthTokenDoc> | null = null;
 let discordActivitySessionsCol: Collection<DiscordActivitySessionDoc> | null = null;
 let discordActivityStoriesCol: Collection<DiscordActivityStoryDoc> | null = null;
@@ -504,6 +510,7 @@ export async function connectDb(): Promise<void> {
     privateAgendaCol = db.collection<PrivateAgendaDoc>("private_agendas");
     transportPreferencesCol = db.collection<TransportPreferencesDoc>("transport_preferences");
     commandFavoritesCol = db.collection<CommandFavoritesDoc>("command_favorites");
+    oneTimeDiscordActionsCol = db.collection<OneTimeDiscordActionDoc>("one_time_discord_actions");
     legifranceOAuthTokensCol = db.collection<LegifranceOAuthTokenDoc>("civic_oauth_tokens");
     discordActivitySessionsCol = db.collection<DiscordActivitySessionDoc>("discord_activity_sessions");
     discordActivityStoriesCol = db.collection<DiscordActivityStoryDoc>("discord_activity_stories");
@@ -676,6 +683,21 @@ export async function clearAiMemory(guildId: string, userId: string): Promise<bo
   } catch (err) {
     logger.error({ err }, "clearAiMemory failed");
     return false;
+  }
+}
+
+/** Claim a fixed one-time Discord action atomically; never falls back to memory-only state. */
+export async function claimOneTimeDiscordAction(
+  actionId: string,
+): Promise<"claimed" | "already_claimed" | "unavailable"> {
+  if (!oneTimeDiscordActionsCol || !/^[a-z0-9:_-]{1,120}$/i.test(actionId)) return "unavailable";
+  try {
+    await oneTimeDiscordActionsCol.insertOne({ _id: actionId, claimedAt: new Date() });
+    return "claimed";
+  } catch (error) {
+    if ((error as { code?: number }).code === 11000) return "already_claimed";
+    logger.error({ error }, "claimOneTimeDiscordAction failed");
+    return "unavailable";
   }
 }
 

@@ -40,6 +40,7 @@
     "test:hangman": "node tests/run-hangman.mjs",
     "test:data-export": "esbuild tests/data-export.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/data-export.test.mjs && node node_modules/.cache/data-export.test.mjs",
     "test:ai-consent": "esbuild tests/ai-consent-and-owner.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/ai-consent-and-owner.test.mjs && node node_modules/.cache/ai-consent-and-owner.test.mjs",
+    "test:one-time-apology": "esbuild tests/one-time-apology.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/one-time-apology.test.mjs && node node_modules/.cache/one-time-apology.test.mjs",
     "test:ai-travel-research": "esbuild tests/ai-travel-research.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/ai-travel-research.test.mjs && node node_modules/.cache/ai-travel-research.test.mjs",
     "test:crypto": "esbuild tests/crypto-simulator.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/crypto-simulator.test.mjs && node node_modules/.cache/crypto-simulator.test.mjs",
     "test:crypto-strategy": "esbuild tests/crypto-strategy.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/crypto-strategy.test.mjs && node node_modules/.cache/crypto-strategy.test.mjs",

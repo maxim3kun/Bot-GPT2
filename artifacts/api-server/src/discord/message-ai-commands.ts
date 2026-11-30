@@ -5,6 +5,7 @@ import { activeBattles, runAiBattle, stoppedBattles } from "./ai-battle.js";
 import { requireConsent, resetConsent } from "./ai-consent.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { handleAiPersonaCommand } from "./ai-personas.js";
+import { handleOneTimeApologyCommand } from "./one-time-apology.js";
 import { isSendable } from "./message-utils.js";
 import { USER_LANG_NAMES } from "./user-lang-store.js";
 import type { Language } from "./responses.js";
@@ -82,6 +83,11 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
       const memoryHandled = await handleAiMemoryCommand(message, args);
       if (memoryHandled) return true;
       const subcommand = args.shift()?.toLowerCase();
+
+      if (subcommand === "apologize" || subcommand === "excuse") {
+        await handleOneTimeApologyCommand(message);
+        return true;
+      }
 
       if (subcommand === "stop") {
         if (!activeBattles.has(message.channelId)) {
