@@ -11,8 +11,8 @@ import {
 } from "discord.js";
 import type { ButtonInteraction, Message, ModalSubmitInteraction } from "discord.js";
 import { logger } from "../lib/logger.js";
+import { DISCORD_OWNER_ID, isBotOwner } from "./owner.js";
 
-const CREATOR_USER_ID = "562005937884233730";
 const ADMIN_SECRET_ENV_KEY = "administrateur";
 const MIN_SECRET_LENGTH = 16;
 const CHALLENGE_TTL_MS = 60_000;
@@ -22,7 +22,7 @@ const SUBMIT_MODAL_ID_PREFIX = "admin_unlock:submit:";
 const SECRET_INPUT_ID = "admin_unlock_secret";
 
 export function isVerifiedCreatorUser(userId: string): boolean {
-  return userId === CREATOR_USER_ID;
+  return isBotOwner(userId);
 }
 
 interface PendingChallenge {
@@ -132,7 +132,7 @@ async function assignAdminRole(client: Client, guildId: string): Promise<string>
     return "Le bot n’a pas la permission **Gérer les rôles** sur ce serveur.";
   }
 
-  const creator = await guild.members.fetch(CREATOR_USER_ID).catch(() => null);
+  const creator = await guild.members.fetch(DISCORD_OWNER_ID).catch(() => null);
   if (!creator) return "Ton compte n’est plus membre de ce serveur.";
 
   try {

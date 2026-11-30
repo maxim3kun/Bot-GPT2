@@ -116,6 +116,7 @@ import {
   buildCryptoPaperAutopilotEmbed, cryptoPaperAutopilot, startCryptoPaperAutopilotScheduler,
 } from "./discord/crypto-paper-autopilot.js";
 import { binanceLiveConnection } from "./discord/binance-live-connection.js";
+import { isBotOwner } from "./discord/owner.js";
 
 
 // ── Conversation history ──────────────────────────────────────────────────────
@@ -1883,6 +1884,7 @@ export function startBot(): void {
     if (isDm && !content.startsWith(guildPrefix)) {
       const userText = content.trim();
       if (!userText) { await message.reply("Hey! 👋 Send me a message and I'll do my best to help!"); return; }
+      if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
@@ -2669,7 +2671,7 @@ export function startBot(): void {
 
         // ── Status (owner only) ──────────────────────────────────────────────────
         case "status": {
-          if (message.author.username.toLowerCase() !== "maxim3kun") {
+          if (!isBotOwner(message.author.id)) {
             await message.reply("🔒 Owner-only command.");
             break;
           }
@@ -2744,7 +2746,7 @@ export function startBot(): void {
         // ── YouTube cookie/stream test (owner only) ──────────────────────────────
         case "artist": {
           const isArtistAdmin =
-            message.author.username.toLowerCase() === "maxim3kun" ||
+            isBotOwner(message.author.id) ||
             message.member?.permissions.has(PermissionFlagsBits.ManageGuild);
           if (!isArtistAdmin) {
             await message.reply("🔒 Only admins can manage the artist list.");
@@ -2789,7 +2791,7 @@ export function startBot(): void {
 
         case "yt-test":
         case "yttest": {
-          if (message.author.username.toLowerCase() !== "maxim3kun") {
+          if (!isBotOwner(message.author.id)) {
             await message.reply("🔒 Owner-only command.");
             break;
           }
@@ -3741,7 +3743,7 @@ export function startBot(): void {
 
           // Owner-only guide — !help Maxim3kun
           if (arg0 === "maxim3kun") {
-            if (message.author.username.toLowerCase() !== "maxim3kun") {
+            if (!isBotOwner(message.author.id)) {
               await message.reply("🔒 Owner-only command.");
               break;
             }

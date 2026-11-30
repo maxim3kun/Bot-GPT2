@@ -3,6 +3,7 @@ import test from "node:test";
 import type { Client, Message } from "discord.js";
 import { applyConsentRequirement, buildConsentPrompt } from "../src/discord/ai-consent.js";
 import { handleAdminUnlockTrigger, isVerifiedCreatorUser } from "../src/discord/admin-unlock.js";
+import { isBotOwner } from "../src/discord/owner.js";
 
 function fakeMessage(authorId = "user-id") {
   const replies: unknown[] = [];
@@ -48,6 +49,8 @@ test("AI consent clearly discloses opt-in voice capture and external transcripti
 test("Only the configured creator identity is accepted for bot-wide admin unlock", async () => {
   assert.equal(isVerifiedCreatorUser("562005937884233730"), true);
   assert.equal(isVerifiedCreatorUser("111111111111111111"), false);
+  assert.equal(isBotOwner("562005937884233730"), true);
+  assert.equal(isBotOwner("111111111111111111"), false);
 
   const { message, replies } = fakeMessage("111111111111111111");
   const client = { user: { id: "bot-id" } } as unknown as Client;
