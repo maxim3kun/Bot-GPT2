@@ -193,7 +193,7 @@ export async function handleMemberJoin(member: GuildMember, client: Client): Pro
         .replace(/\{user\}/g, `<@${member.id}>`)
         .replace(/\{server\}/g, guildName)
         .replace(/\{count\}/g, String(memberCount));
-      await channel.send(text);
+      await channel.send({ content: text, allowedMentions: { users: [member.id] } });
       return;
     }
 

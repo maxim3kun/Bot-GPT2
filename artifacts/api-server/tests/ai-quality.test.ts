@@ -1,7 +1,7 @@
 import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
-import { classifyAiMessage, needsFallbackWebResearch } from "../src/discord/ai-router.js";
+import { classifyAiMessage, directCreatorPreferenceAnswer, needsFallbackWebResearch } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
@@ -119,6 +119,20 @@ test("Actual creator questions still work", () => {
     assert.equal(classifyAiMessage(prompt).intent, "creator", prompt);
   }
   assert.notEqual(classifyAiMessage("Qui est Einstein ?").intent, "creator");
+});
+
+test("MaximeGPT answers creator preference questions as the creator's representative", () => {
+  for (const prompt of [
+    "Tu préfères les femmes ou les hommes ?",
+    "Tu aimes mieux les filles ou les garçons ?",
+    "Do you prefer women or men?",
+    "Are you more into girls or boys?",
+  ]) {
+    assert.equal(classifyAiMessage(prompt).intent, "creator_preference", prompt);
+  }
+  assert.equal(classifyAiMessage("Comment les femmes et les hommes sont-ils représentés dans les médias ?").intent, "factual");
+  assert.match(directCreatorPreferenceAnswer("fr"), /Je préfère les filles/u);
+  assert.match(directCreatorPreferenceAnswer("fr"), /pas une vérité générale/u);
 });
 
 test("Carbon comparisons and estimates need evidence, casual chat does not", () => {

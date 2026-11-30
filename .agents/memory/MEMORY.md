@@ -2,7 +2,7 @@
 - [Dashboard auth & per-guild features](dashboard-auth.md) — JWT + Discord OAuth + per-guild feature toggles; dashboard served at /dashboard (not GitHub Pages)
 - [Groq model lifecycle](groq-model-lifecycle.md) — Check official production/deprecation docs; one stale model ID can hide behind a generic AI error.
 - [Discord language precedence](language-precedence.md) — Server language is the default; an explicit personal language overrides it.
-- [Bot identity](bot-identity.md) — Maxime (Maxim3kun) created the bot; distinguish its creator from its AI provider.
+- [Bot identity](bot-identity.md) — MaximeGPT should reflect only Maxime’s explicitly supplied public preferences, without inventing relationships.
 - [Research answer style](research-answer-style.md) — Keep answers fitted to the question; no fixed word cap or generic publisher presented as news.
 - [Bot answer detail style](bot-answer-detail-style.md) — Put the useful answer first, with optional details on demand and no fixed word limit.
 - [API workflow startup order](api-workflow-startup.md) — Start the API artifact before the wrapper; simultaneous startup can race for port 8080.

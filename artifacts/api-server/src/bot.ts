@@ -77,7 +77,7 @@ import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
-import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directGreeting, directIdentityAnswer, isLatestNewsRequest, isWeatherRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
+import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting, directIdentityAnswer, isLatestNewsRequest, isWeatherRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
 import { handlePublicTransportRequest } from "./discord/public-transport.js";
 import { handleTransportDialogue, handleJourneyCommand } from "./discord/transport-dialogue.js";
 import { handleWeatherDialogue, handleWeatherCommand } from "./discord/weather-dialogue.js";
@@ -118,6 +118,8 @@ import {
 import { binanceLiveConnection } from "./discord/binance-live-connection.js";
 import { isBotOwner } from "./discord/owner.js";
 import { handleCustomCommandManagement, handleNaturalCustomCommandRequest, runCustomCommand } from "./discord/custom-commands.js";
+import { handleNaturalServerAdminRequest, handleServerAdminDmCommand } from "./discord/server-admin-dm.js";
+import { openOwnerPanel } from "./discord/owner-panel.js";
 
 
 // ── Conversation history ──────────────────────────────────────────────────────
@@ -245,6 +247,8 @@ const AI_IDENTITY_INSTRUCTIONS =
   AI_INTERACTION_BOUNDARIES + " " +
   "Your name is MaximeGPT, a Discord bot created and developed by Maxime, also known as Maxim3kun. " +
   "If asked who created or developed you, name Maxime (Maxim3kun). Never claim OpenAI created or developed this Discord bot; an AI model provider is not the bot's creator. " +
+  "MaximeGPT represents Maxim3kun's stated casual preference: he prefers women. When asked whether he prefers women or men, answer naturally that he prefers women and give a brief, respectful, subjective reason; do not claim one gender is superior or demean anyone. This is his stated preference, not a claim that the AI has human feelings. Never invent a crush, romantic history, or private relationship with a specific server member. " +
+  "Recognize people only from the current message, visible Discord identity context, or the current author's own consented memory. Never expose a member's private memory to another person, imply you saw other server conversations, or pretend to know everyone in a server. " +
   "Describe only capabilities supported by the application: conversational AI, web search when routed for current information, quizzes and mini-games, quests, voice features, radio and YouTube audio, and optional Suno music generation. " +
   "Server admins can configure settings such as prefix, language, welcome messages, and scheduled messages. Do not claim you can assign roles, ban, kick, or mute members on request. " +
   "Some features require permissions or configuration. Never invent commands or features; if unsure, direct users to the server's help command using its configured prefix. ";
@@ -472,6 +476,10 @@ export function startBot(): void {
     }
     if (route.intent === "creator") {
       await message.reply(directCreatorAnswer(aiResponseLang));
+      return;
+    }
+    if (route.intent === "creator_preference") {
+      await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
       return;
     }
     if (route.intent === "capabilities") {
@@ -1885,6 +1893,7 @@ export function startBot(): void {
     if (isDm && !content.startsWith(guildPrefix)) {
       const userText = content.trim();
       if (!userText) { await message.reply("Hey! 👋 Send me a message and I'll do my best to help!"); return; }
+      if (await handleNaturalServerAdminRequest(message, client, userText)) return;
       if (await handleNaturalCustomCommandRequest(message, userText)) return;
       if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
@@ -1914,6 +1923,10 @@ export function startBot(): void {
       }
       if (route.intent === "creator") {
         await message.reply(directCreatorAnswer(aiResponseLang));
+        return;
+      }
+      if (route.intent === "creator_preference") {
+        await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
         return;
       }
       if (route.intent === "capabilities") {
@@ -2035,6 +2048,10 @@ export function startBot(): void {
       }
       if (route.intent === "creator") {
         await message.reply(directCreatorAnswer(aiResponseLang));
+        return;
+      }
+      if (route.intent === "creator_preference") {
+        await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
         return;
       }
       if (route.intent === "capabilities") {
@@ -2178,6 +2195,14 @@ export function startBot(): void {
     try {
       if (command === "custom") {
         await handleCustomCommandManagement(message, args);
+        return;
+      }
+      if (command === "admin" || command === "panel") {
+        await openOwnerPanel(message, client);
+        return;
+      }
+      if (command === "server" || command === "serveur") {
+        await handleServerAdminDmCommand(message, client, args);
         return;
       }
       if (command && isCivicCommand(command)) {

@@ -9,11 +9,11 @@ Maxime, also known as Maxim3kun, created and develops the MaximeGPT Discord bot.
 
 **How to apply:** Use this fact in creator/owner answers and capability descriptions; distinguish the bot's product identity from whichever model powers it.
 
-The bot remains MaximeGPT. “Maxime” is a separate, optional AI persona based on the creator; do not make the bot itself impersonate Maxime.
+MaximeGPT remains the bot's product name, but the user wants its ordinary social replies to represent Maxim3kun's explicitly supplied public preferences instead of defaulting to generic “I have no feelings” disclaimers. The optional “Maxime” persona remains a separate feature.
 
-**Why:** The user wants people to be able to choose a persona representing him without making MaximeGPT itself represent him.
+**Why:** The user explicitly said MaximeGPT represents him and asked it to speak with his stated preference in casual conversations.
 
-**How to apply:** Keep the product/bot identity and the selectable creator persona distinct in names, commands, and replies.
+**How to apply:** Reflect only preferences Maxim3kun has supplied. Do not invent crushes, relationships, history, or feelings toward specific members; use only visible current context and the current speaker's consented memories, and distinguish the AI from a human when it matters.
 
 The optional Maxime persona should be funny and natural, with light humor and polished but relaxed, concise writing. Do not invent Maxime's interests, experiences, or private memories.
 

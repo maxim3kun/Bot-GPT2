@@ -1,0 +1,550 @@
+import { randomUUID } from "node:crypto";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  ModalBuilder,
+  PermissionFlagsBits,
+  StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  TextChannel,
+  type Client,
+  type Guild,
+  type Message,
+  type MessageComponentInteraction,
+} from "discord.js";
+import { getAiMemory, saveAiMemory } from "../lib/db.js";
+import { isBotOwner } from "./owner.js";
+import { handleAiMemoryCommand } from "./ai-memory.js";
+import { customCommandStore } from "./custom-command-store.js";
+import { handleCustomCommandManagement } from "./custom-commands.js";
+import { getManageableGuilds, handleServerAdminDmCommand } from "./server-admin-dm.js";
+
+type PanelOption = { label: string; value: string; description?: string };
+type ScheduleRepeat = "set" | "daily";
+
+function selectRow(customId: string, placeholder: string, options: PanelOption[]) {
+  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(placeholder.slice(0, 150))
+      .setMinValues(1)
+      .setMaxValues(1)
+      .addOptions(options.slice(0, 25).map((option) => ({
+        label: option.label.slice(0, 100),
+        value: option.value.slice(0, 100),
+        ...(option.description ? { description: option.description.slice(0, 100) } : {}),
+      }))),
+  );
+}
+
+function buttonRow(buttons: Array<{ id: string; label: string; style: ButtonStyle }>) {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    buttons.map(({ id, label, style }) =>
+      new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style),
+    ),
+  );
+}
+
+function menuPayload(content: string, row?: ReturnType<typeof selectRow> | ReturnType<typeof buttonRow>) {
+  return {
+    content,
+    components: row ? [row] : [],
+    allowedMentions: { parse: [] },
+  };
+}
+
+export function canOpenOwnerPanel(userId: string, isDm: boolean): boolean {
+  return isDm && isBotOwner(userId);
+}
+
+export async function openOwnerPanel(message: Message, client: Client): Promise<boolean> {
+  if (message.channel.type !== ChannelType.DM) {
+    await message.reply("🔒 Ouvre un message privé avec le bot pour utiliser le panneau propriétaire.");
+    return true;
+  }
+  if (!canOpenOwnerPanel(message.author.id, true)) {
+    await message.reply("🔒 Ce panneau privé est réservé au propriétaire du bot.");
+    return true;
+  }
+
+  const panelId = randomUUID();
+  const selectId = `${panelId}:select`;
+  const panel = await message.reply(menuPayload(
+    "🛠️ **Panneau privé de Maxim3kun**\nChoisis une catégorie. Les commandes personnelles et réglages serveur restent protégés par leurs contrôles habituels.",
+    selectRow(selectId, "Choisir une catégorie", [
+      { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
+      { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
+      { label: "Réglages serveur", value: "category:servers", description: "Accueil et messages planifiés" },
+    ]),
+  ));
+  const collector = panel.createMessageComponentCollector({ time: 10 * 60_000 });
+  let selectedGuildId: string | null = null;
+  let pendingSchedule: ScheduleRepeat | null = null;
+  let pendingConfirmation: "memory:forget-all" | "welcome:clear" | null = null;
+
+  const update = async (content: string, row?: ReturnType<typeof selectRow> | ReturnType<typeof buttonRow>) => {
+    await panel.edit(menuPayload(content, row)).catch(() => undefined);
+  };
+  const showHome = async (interaction: MessageComponentInteraction) => {
+    selectedGuildId = null;
+    pendingSchedule = null;
+    pendingConfirmation = null;
+    await interaction.update(menuPayload(
+      "🛠️ **Panneau privé de Maxim3kun**\nChoisis une catégorie.",
+      selectRow(selectId, "Choisir une catégorie", [
+        { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
+        { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
+        { label: "Réglages serveur", value: "category:servers", description: "Accueil et messages planifiés" },
+      ]),
+    ));
+  };
+  const showMemory = async (interaction: MessageComponentInteraction) => {
+    await interaction.update(menuPayload(
+      "🧠 **Ma mémoire personnelle**\nLes notes restent privées et les mêmes règles de consentement s’appliquent.",
+      selectRow(selectId, "Choisir une action mémoire", [
+        { label: "Consulter ma mémoire", value: "memory:view" },
+        { label: "Ajouter un souvenir", value: "memory:add" },
+        { label: "Supprimer une note", value: "memory:delete-one" },
+        { label: "Activer les résumés automatiques", value: "memory:auto-on" },
+        { label: "Désactiver les résumés automatiques", value: "memory:auto-off" },
+        { label: "Tout supprimer", value: "memory:forget-all" },
+        { label: "Retour", value: "back" },
+      ]),
+    ));
+  };
+  const showCommands = async (interaction: MessageComponentInteraction) => {
+    await interaction.update(menuPayload(
+      "⌨️ **Commandes personnalisées**\nElles répondent avec du texte fixe; elles ne lancent ni code ni actions.",
+      selectRow(selectId, "Choisir une action de commande", [
+        { label: "Créer une commande", value: "commands:create" },
+        { label: "Afficher mes commandes", value: "commands:list" },
+        { label: "Supprimer une commande", value: "commands:delete" },
+        { label: "Retour", value: "back" },
+      ]),
+    ));
+  };
+  const showServers = async (interaction: MessageComponentInteraction) => {
+    await interaction.deferUpdate();
+    const guilds = await getManageableGuilds(client);
+    if (!guilds.length) {
+      await update(
+        "🏠 Je n’ai trouvé aucun serveur où tu as les droits d’administration et où le bot est présent.",
+        buttonRow([{ id: `${panelId}:back`, label: "Retour", style: ButtonStyle.Secondary }]),
+      );
+      return;
+    }
+    const options: PanelOption[] = guilds.slice(0, guilds.length > 23 ? 23 : 24).map((guild) => ({
+      label: guild.name,
+      value: `guild:${guild.id}`,
+      description: `ID ${guild.id}`,
+    }));
+    if (guilds.length > 23) {
+      options.push({ label: "Liste complète par commande", value: "guild:overflow", description: "Utilise !server list pour tous les serveurs" });
+    }
+    options.push({ label: "Retour", value: "back" });
+    await update(
+      `🏠 **Choisis un serveur**\nLes droits d’administration seront vérifiés à nouveau avant chaque modification.${guilds.length > 23 ? "\nLa liste interactive est limitée; \`!server list\` affiche tous les serveurs." : ""}`,
+      selectRow(selectId, "Choisir un serveur", options),
+    );
+  };
+  const showServerActions = async (interaction: MessageComponentInteraction, guild: Guild) => {
+    await interaction.update(menuPayload(
+      `🏠 **${guild.name}**\nChoisis le réglage à modifier. Tu dois garder les droits d’administration sur ce serveur.`,
+      selectRow(selectId, "Choisir un réglage serveur", [
+        { label: "Voir la configuration de bienvenue", value: "server:welcome-status" },
+        { label: "Choisir le salon de bienvenue", value: "server:welcome-channel" },
+        { label: "Modifier le message de bienvenue", value: "server:welcome-message" },
+        { label: "Réinitialiser le message de bienvenue", value: "server:welcome-clear" },
+        { label: "Voir les messages planifiés", value: "server:schedule-list" },
+        { label: "Planifier un message une fois", value: "server:schedule-once" },
+        { label: "Planifier un message quotidien", value: "server:schedule-daily" },
+        { label: "Annuler un message planifié", value: "server:schedule-cancel" },
+        { label: "Choisir un autre serveur", value: "servers:choose" },
+        { label: "Retour au menu", value: "back" },
+      ]),
+    ));
+  };
+  const showChannelOptions = async (interaction: MessageComponentInteraction, guild: Guild, purpose: "welcome" | "schedule") => {
+    await interaction.deferUpdate();
+    const botMember = await guild.members.fetchMe().catch(() => null);
+    const channels = await guild.channels.fetch().catch(() => null);
+    if (!botMember || !channels) {
+      await update("⚠️ Je n’arrive pas à vérifier les salons ou mes permissions.");
+      return;
+    }
+    const options = channels
+      .filter((channel): channel is TextChannel => channel instanceof TextChannel)
+      .filter((channel) => channel.permissionsFor(botMember)?.has(PermissionFlagsBits.SendMessages))
+      .map((channel) => ({
+        label: `#${channel.name}`,
+        value: channel.id,
+        description: `Salon textuel · ${channel.id}`,
+      }));
+    if (!options.length) {
+      await update("Je ne trouve aucun salon textuel où le bot peut écrire.", buttonRow([
+        { id: `${panelId}:back-server`, label: "Retour", style: ButtonStyle.Secondary },
+      ]));
+      return;
+    }
+    pendingSchedule = purpose === "schedule" ? (pendingSchedule ?? "set") : null;
+    await update(
+      purpose === "welcome"
+        ? "Choisis le salon de bienvenue. Le bot vérifie aussi qu’il peut publier l’embed de bienvenue."
+        : "Choisis d’abord le salon. Je te demanderai ensuite l’heure et le texte du message.",
+      selectRow(selectId, "Choisir un salon textuel", [
+        ...options.slice(0, 24).map((option) => ({ ...option, value: `${purpose === "welcome" ? "channel:welcome:" : "channel:schedule:"}${option.value}` })),
+        { label: "Retour", value: "back" },
+      ]),
+    );
+  };
+
+  const showConfirm = async (
+    interaction: MessageComponentInteraction,
+    action: "memory:forget-all" | "welcome:clear",
+    prompt: string,
+  ) => {
+    pendingConfirmation = action;
+    await interaction.update(menuPayload(
+      `⚠️ ${prompt}\nCette action supprimera le réglage ou les données indiqués.`,
+      buttonRow([
+        { id: `${panelId}:confirm`, label: "Confirmer", style: ButtonStyle.Danger },
+        { id: `${panelId}:cancel`, label: "Annuler", style: ButtonStyle.Secondary },
+      ]),
+    ));
+  };
+
+  const showModal = async (
+    interaction: MessageComponentInteraction,
+    kind: "memory:add" | "commands:create" | "welcome:message" | "schedule:once" | "schedule:daily" | "schedule:cancel",
+    guildId?: string,
+    channelId?: string,
+  ) => {
+    const customId = `${panelId}:modal:${kind}`;
+    const modal = new ModalBuilder().setCustomId(customId);
+    if (kind === "memory:add") {
+      modal.setTitle("Ajouter un souvenir");
+      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(
+        new TextInputBuilder().setCustomId("text").setLabel("Information à mémoriser")
+          .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(500),
+      ));
+    } else if (kind === "commands:create") {
+      modal.setTitle("Créer une commande texte");
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("name").setLabel("Nom sans le préfixe !")
+            .setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(32),
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("response").setLabel("Réponse fixe")
+            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1500),
+        ),
+      );
+    } else if (kind === "welcome:message") {
+      modal.setTitle("Modifier le message de bienvenue");
+      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(
+        new TextInputBuilder().setCustomId("text").setLabel("Texte; variables {user}, {server}, {count}")
+          .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1900),
+      ));
+    } else if (kind === "schedule:once" || kind === "schedule:daily") {
+      modal.setTitle(kind === "schedule:daily" ? "Message quotidien" : "Message ponctuel");
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("time").setLabel("Heure UTC au format HH:MM")
+            .setStyle(TextInputStyle.Short).setRequired(true).setMinLength(5).setMaxLength(5),
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("text").setLabel("Texte à envoyer")
+            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1900),
+        ),
+      );
+    } else {
+      modal.setTitle("Annuler un message planifié");
+      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(
+        new TextInputBuilder().setCustomId("id").setLabel("ID depuis la liste des messages planifiés")
+          .setStyle(TextInputStyle.Short).setRequired(true).setMinLength(3).setMaxLength(12),
+      ));
+    }
+
+    await interaction.showModal(modal);
+    const submitted = await interaction.awaitModalSubmit({
+      time: 2 * 60_000,
+      filter: (candidate) => candidate.customId === customId && candidate.user.id === message.author.id,
+    }).catch(() => null);
+    if (!submitted) return;
+    await submitted.deferUpdate().catch(() => undefined);
+    if (kind === "memory:add") {
+      await handleAiMemoryCommand(message, ["remember", submitted.fields.getTextInputValue("text")]);
+      await update("Souvenir traité par les contrôles habituels de consentement.", await rowForMemory());
+    } else if (kind === "commands:create") {
+      const name = submitted.fields.getTextInputValue("name").trim();
+      const response = submitted.fields.getTextInputValue("response");
+      await handleCustomCommandManagement(message, ["create", `${name} | ${response}`]);
+      await update("Demande de création traitée. Les commandes restent des réponses texte fixes.", await rowForCommands());
+    } else if (kind === "welcome:message" && guildId) {
+      await handleServerAdminDmCommand(message, client, [guildId, "welcome", "msg", submitted.fields.getTextInputValue("text")]);
+      await update("Message de bienvenue traité; les droits ont été vérifiés.", await rowForServer(guildId));
+    } else if ((kind === "schedule:once" || kind === "schedule:daily") && guildId && channelId) {
+      const repeat = kind === "schedule:daily" ? "daily" : "set";
+      const time = submitted.fields.getTextInputValue("time").trim();
+      const text = submitted.fields.getTextInputValue("text");
+      await handleServerAdminDmCommand(message, client, [guildId, "schedule", repeat, time, `<#${channelId}>`, text]);
+      await update("Message planifié traité; l’heure est en UTC et les mentions automatiques sont bloquées.", await rowForServer(guildId));
+    } else if (kind === "schedule:cancel" && guildId) {
+      await handleServerAdminDmCommand(message, client, [guildId, "schedule", "cancel", submitted.fields.getTextInputValue("id")]);
+      await update("Demande d’annulation traitée après vérification des droits.", await rowForServer(guildId));
+    }
+  };
+
+  const rowForMemory = async () => selectRow(selectId, "Choisir une action mémoire", [
+    { label: "Consulter ma mémoire", value: "memory:view" },
+    { label: "Ajouter un souvenir", value: "memory:add" },
+    { label: "Supprimer une note", value: "memory:delete-one" },
+    { label: "Activer les résumés automatiques", value: "memory:auto-on" },
+    { label: "Désactiver les résumés automatiques", value: "memory:auto-off" },
+    { label: "Tout supprimer", value: "memory:forget-all" },
+    { label: "Retour", value: "back" },
+  ]);
+  const rowForCommands = async () => selectRow(selectId, "Choisir une action de commande", [
+    { label: "Créer une commande", value: "commands:create" },
+    { label: "Afficher mes commandes", value: "commands:list" },
+    { label: "Supprimer une commande", value: "commands:delete" },
+    { label: "Retour", value: "back" },
+  ]);
+  const rowForServer = async (guildId: string) => {
+    return selectRow(selectId, "Choisir un réglage serveur", [
+      { label: "Voir la configuration de bienvenue", value: "server:welcome-status" },
+      { label: "Choisir le salon de bienvenue", value: "server:welcome-channel" },
+      { label: "Modifier le message de bienvenue", value: "server:welcome-message" },
+      { label: "Réinitialiser le message de bienvenue", value: "server:welcome-clear" },
+      { label: "Voir les messages planifiés", value: "server:schedule-list" },
+      { label: "Planifier un message une fois", value: "server:schedule-once" },
+      { label: "Planifier un message quotidien", value: "server:schedule-daily" },
+      { label: "Annuler un message planifié", value: "server:schedule-cancel" },
+      { label: "Choisir un autre serveur", value: "servers:choose" },
+      { label: "Retour au menu", value: "back" },
+    ]);
+  };
+
+  collector.on("collect", async (interaction) => {
+    if (interaction.user.id !== message.author.id || !isBotOwner(interaction.user.id)) {
+      await interaction.reply({ content: "🔒 Ce panneau appartient au propriétaire du bot.", ephemeral: true }).catch(() => undefined);
+      return;
+    }
+    try {
+      if (interaction.isButton()) {
+        if (interaction.customId === `${panelId}:back`) {
+          await showHome(interaction);
+          return;
+        }
+        if (interaction.customId === `${panelId}:back-server` && selectedGuildId) {
+          const guild = client.guilds.cache.get(selectedGuildId);
+          if (guild) await showServerActions(interaction, guild);
+          else await showHome(interaction);
+          return;
+        }
+        if (interaction.customId === `${panelId}:cancel`) {
+          pendingConfirmation = null;
+          if (selectedGuildId) {
+            const guild = client.guilds.cache.get(selectedGuildId);
+            if (guild) await showServerActions(interaction, guild);
+            else await showHome(interaction);
+          } else await showMemory(interaction);
+          return;
+        }
+        if (interaction.customId === `${panelId}:confirm` && pendingConfirmation) {
+          const action = pendingConfirmation;
+          pendingConfirmation = null;
+          await interaction.deferUpdate();
+          if (action === "memory:forget-all") {
+            await handleAiMemoryCommand(message, ["forget", "all"]);
+            await update("Ta mémoire personnelle en DM a été supprimée selon les contrôles du stockage.", await rowForMemory());
+          } else if (action === "welcome:clear" && selectedGuildId) {
+            await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "clear"]);
+            await update("Le texte personnalisé de bienvenue a été réinitialisé.", await rowForServer(selectedGuildId));
+          }
+          return;
+        }
+      }
+
+      if (!interaction.isStringSelectMenu() || interaction.customId !== selectId) return;
+      const value = interaction.values[0] ?? "";
+      if (value === "back") { await showHome(interaction); return; }
+      if (value.startsWith("category:")) {
+        const category = value.slice("category:".length);
+        if (category === "memory") await showMemory(interaction);
+        else if (category === "commands") await showCommands(interaction);
+        else if (category === "servers") await showServers(interaction);
+        return;
+      }
+      if (value === "servers:choose") { await showServers(interaction); return; }
+      if (value === "guild:overflow") {
+        await interaction.deferUpdate();
+        await update("La liste interactive est limitée à 24 serveurs. Utilise `!server list` en DM pour afficher tous les serveurs et leurs identifiants.");
+        return;
+      }
+      if (value.startsWith("guild:")) {
+        selectedGuildId = value.slice("guild:".length);
+        await interaction.deferUpdate();
+        const authorization = await getManageableGuilds(client);
+        const guild = authorization.find((candidate) => candidate.id === selectedGuildId);
+        if (!guild) {
+          selectedGuildId = null;
+          await update("🔒 Tes droits de gestion ont changé ou ce serveur n’est plus accessible. Relance le panneau.");
+          return;
+        }
+        await update(
+          `🏠 **${guild.name}**\nChoisis le réglage à modifier. Tu dois garder les droits d’administration sur ce serveur.`,
+          await rowForServer(guild.id),
+        );
+        return;
+      }
+      if (value.startsWith("channel:welcome:")) {
+        const channelId = value.slice("channel:welcome:".length);
+        if (selectedGuildId) {
+          await interaction.deferUpdate();
+          await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "set", `<#${channelId}>`]);
+          await update("Salon de bienvenue traité; les droits ont été vérifiés.", await rowForServer(selectedGuildId));
+        }
+        return;
+      }
+      if (value.startsWith("channel:schedule:")) {
+        const channelId = value.slice("channel:schedule:".length);
+        if (selectedGuildId && pendingSchedule) {
+          const kind = pendingSchedule === "daily" ? "schedule:daily" : "schedule:once";
+          pendingSchedule = null;
+          await showModal(interaction, kind, selectedGuildId, channelId);
+        }
+        return;
+      }
+      if (value.startsWith("memory:")) {
+        const action = value.slice("memory:".length);
+        if (action === "view") {
+          await interaction.deferUpdate();
+          await handleAiMemoryCommand(message, ["memory"]);
+          await update("Je t’ai envoyé ta mémoire personnelle dans ce DM.", await rowForMemory());
+        } else if (action === "add") {
+          await showModal(interaction, "memory:add");
+        } else if (action === "delete-one") {
+          await interaction.deferUpdate();
+          const entries = await getAiMemory("direct-message", message.author.id);
+          if (!entries.length) {
+            await update("Ta mémoire en DM ne contient aucune note à supprimer.", await rowForMemory());
+            return;
+          }
+          await update(
+            "Choisis la note à supprimer. Le numéro affiché correspond à celui de `!ai memory`.",
+            selectRow(selectId, "Choisir une note", [
+              ...entries.slice(0, 24).map((entry, index) => ({
+                label: `${index + 1}. ${entry.text}`,
+                value: `memory:delete:${entry.id}`,
+              })),
+              { label: "Retour", value: "back" },
+            ]),
+          );
+        } else if (action.startsWith("delete:")) {
+          await interaction.deferUpdate();
+          const entries = await getAiMemory("direct-message", message.author.id);
+          const index = entries.findIndex((entry) => entry.id === action.slice("delete:".length));
+          if (index < 0) {
+            await update("Cette note n’existe plus. Rouvre la liste pour choisir une note actuelle.", await rowForMemory());
+            return;
+          }
+          entries.splice(index, 1);
+          const saved = await saveAiMemory("direct-message", message.author.id, entries);
+          await message.reply(saved
+            ? "✅ Cette note de mémoire en DM a été supprimée."
+            : "⚠️ La suppression n’a pas pu être confirmée.");
+          await update(saved ? "Note supprimée." : "La note n’a pas été supprimée.", await rowForMemory());
+        } else if (action === "auto-on" || action === "auto-off") {
+          await interaction.deferUpdate();
+          await handleAiMemoryCommand(message, ["memory", "auto", action === "auto-on" ? "on" : "off"]);
+          await update("Réglage de mémoire automatique traité selon les protections habituelles.", await rowForMemory());
+        } else if (action === "forget-all") {
+          await showConfirm(interaction, "memory:forget-all", "Supprimer toutes tes notes et le résumé automatique de tes DM ?");
+        }
+        return;
+      }
+      if (value.startsWith("commands:")) {
+        const action = value.slice("commands:".length);
+        if (action === "create") {
+          await showModal(interaction, "commands:create");
+        } else if (action === "list") {
+          await interaction.deferUpdate();
+          try {
+            const commands = await customCommandStore.list(client.user?.id ?? "");
+            const summary = commands.length
+              ? `📋 **Commandes personnalisées (${commands.length}/50)**\n${commands.map((command) => `• \`!${command.name}\``).join("\n")}`
+              : "📋 Aucune commande personnalisée enregistrée.";
+            await message.author.send({ content: summary, allowedMentions: { parse: [] } });
+            await update("Je t’ai envoyé la liste de tes commandes dans ce DM.", await rowForCommands());
+          } catch {
+            await update("⚠️ Le stockage est indisponible; je n’ai pas pu confirmer la liste.", await rowForCommands());
+          }
+        } else if (action === "delete") {
+          await interaction.deferUpdate();
+          try {
+            const commands = await customCommandStore.list(client.user?.id ?? "");
+            if (!commands.length) {
+              await update("Aucune commande à supprimer.", await rowForCommands());
+              return;
+            }
+            await update(
+              "Choisis la commande texte à supprimer.",
+              selectRow(selectId, "Choisir une commande", [
+                ...commands.slice(0, 24).map((command) => ({ label: `!${command.name}`, value: `commands:delete:${command.name}` })),
+                { label: "Retour", value: "back" },
+              ]),
+            );
+          } catch {
+            await update("⚠️ Le stockage est indisponible.", await rowForCommands());
+          }
+        } else if (action.startsWith("delete:")) {
+          await interaction.deferUpdate();
+          await handleCustomCommandManagement(message, ["delete", action.slice("delete:".length)]);
+          await update("Demande de suppression traitée.", await rowForCommands());
+        }
+        return;
+      }
+      if (value.startsWith("server:") && selectedGuildId) {
+        const action = value.slice("server:".length);
+        const guild = client.guilds.cache.get(selectedGuildId);
+        if (!guild) {
+          await interaction.update(menuPayload("Le serveur n’est plus accessible. Relance le panneau."));
+          return;
+        }
+        if (action === "welcome-status") {
+          await interaction.deferUpdate();
+          await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "status"]);
+          await update(`Configuration consultée pour ${guild.name}.`, await rowForServer(selectedGuildId));
+        } else if (action === "welcome-channel") {
+          await showChannelOptions(interaction, guild, "welcome");
+        } else if (action === "welcome-message") {
+          await showModal(interaction, "welcome:message", selectedGuildId);
+        } else if (action === "welcome-clear") {
+          await showConfirm(interaction, "welcome:clear", "Réinitialiser le texte personnalisé de bienvenue ?");
+        } else if (action === "schedule-list") {
+          await interaction.deferUpdate();
+          await handleServerAdminDmCommand(message, client, [selectedGuildId, "schedule", "list"]);
+          await update(`Liste des messages planifiés demandée pour ${guild.name}.`, await rowForServer(selectedGuildId));
+        } else if (action === "schedule-once" || action === "schedule-daily") {
+          pendingSchedule = action === "schedule-daily" ? "daily" : "set";
+          await showChannelOptions(interaction, guild, "schedule");
+        } else if (action === "schedule-cancel") {
+          await showModal(interaction, "schedule:cancel", selectedGuildId);
+        }
+        return;
+      }
+    } catch (error) {
+      await update("⚠️ L’action n’a pas pu être terminée. Aucune réussite n’est annoncée.");
+    }
+  });
+
+  collector.on("end", () => {
+    void panel.edit(menuPayload("⌛ Ce panneau a expiré. Relance `!admin` en DM pour en ouvrir un nouveau."))
+      .catch(() => undefined);
+  });
+  return true;
+}

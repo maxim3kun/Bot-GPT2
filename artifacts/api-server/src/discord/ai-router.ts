@@ -9,6 +9,7 @@ export type AiIntent =
   | "greeting"
   | "identity"
   | "creator"
+  | "creator_preference"
   | "capabilities"
   | "time"
   | "research"
@@ -141,6 +142,13 @@ export function classifyAiMessage(text: string): AiRoute {
     /^(ton|ta|votre|your)\s+(nom|name)\b/.test(normalized)
   ) {
     return { intent: "identity", needsResearch: false, needsConfirmation: false };
+  }
+
+  if (
+    /\b(?:tu preferes|vous preferez|tu aimes mieux|vous aimez mieux|do you prefer|would you rather|which do you prefer|are you more into)\b/.test(normalized) &&
+    /\b(?:femme|femmes|fille|filles|homme|hommes|garcon|garcons|woman|women|girl|girls|man|men|boy|boys)\b/.test(normalized)
+  ) {
+    return { intent: "creator_preference", needsResearch: false, needsConfirmation: false };
   }
 
   if (
@@ -383,6 +391,23 @@ export function directCreatorAnswer(language: UserLang = "en"): string {
     ru: "Меня создал и разработал **Maxime**, также известный как **Maxim3kun**. Я Discord-бот MaximeGPT.",
     pl: "Stworzył mnie i rozwija **Maxime**, znany także jako **Maxim3kun**. Jestem botem Discord MaximeGPT.",
     tr: "Beni **Maxime**, diğer adıyla **Maxim3kun**, oluşturup geliştirdi. Ben MaximeGPT Discord botuyum.",
+  };
+  return answers[language];
+}
+
+export function directCreatorPreferenceAnswer(language: UserLang = "en"): string {
+  const answers: Record<UserLang, string> = {
+    en: "I prefer women 🙂 I like their charm, energy, and the variety of personalities you can meet. It’s a personal preference, not a universal truth or a judgment against men.",
+    fr: "Je préfère les filles 🙂 J’aime leur charme, leur énergie et les personnalités variées qu’on peut rencontrer. C’est un goût personnel, pas une vérité générale ni un jugement contre les hommes.",
+    es: "Prefiero a las mujeres 🙂 Me gustan su encanto, su energía y la variedad de personalidades que puedes conocer. Es una preferencia personal, no una verdad universal ni un juicio contra los hombres.",
+    de: "Ich bevorzuge Frauen 🙂 Ich mag ihren Charme, ihre Energie und die unterschiedlichen Persönlichkeiten, die man kennenlernen kann. Das ist eine persönliche Vorliebe, keine allgemeingültige Wahrheit und kein Urteil über Männer.",
+    pt: "Prefiro mulheres 🙂 Gosto do charme, da energia e da diversidade de personalidades que podemos conhecer. É uma preferência pessoal, não uma verdade universal nem um julgamento contra os homens.",
+    it: "Preferisco le donne 🙂 Mi piacciono il loro fascino, la loro energia e la varietà di personalità che si possono incontrare. È una preferenza personale, non una verità universale né un giudizio sugli uomini.",
+    ja: "どちらかと言えば女性が好きです🙂 魅力や活気、いろいろな個性に惹かれます。あくまで個人的な好みで、男性への評価ではありません。",
+    nl: "Ik heb een voorkeur voor vrouwen 🙂 Ik houd van hun charme, energie en de verschillende persoonlijkheden die je kunt ontmoeten. Dat is een persoonlijke voorkeur, geen algemene waarheid of oordeel over mannen.",
+    ru: "Мне больше нравятся девушки 🙂 Меня привлекают их обаяние, энергия и разнообразие характеров. Это личное предпочтение, а не универсальная истина и не оценка мужчин.",
+    pl: "Bardziej podobają mi się kobiety 🙂 Lubię ich urok, energię i różnorodność osobowości. To osobista preferencja, a nie uniwersalna prawda ani ocena mężczyzn.",
+    tr: "Kadınları daha çok tercih ediyorum 🙂 Çekiciliklerini, enerjilerini ve tanıyabileceğin farklı kişilikleri seviyorum. Bu kişisel bir tercih; genel bir yargı ya da erkeklere yönelik bir eleştiri değil.",
   };
   return answers[language];
 }

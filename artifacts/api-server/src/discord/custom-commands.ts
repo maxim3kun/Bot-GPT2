@@ -48,7 +48,7 @@ export async function handleCustomCommandManagement(message: Message, args: stri
       }
       const builtInNames = new Set(COMMANDS.flatMap((entry) => [entry.cmd, ...(entry.aliases ?? [])]));
       const additionalBuiltIns = new Set([
-        "custom", "new", "meteo", "weather", "transport", "transports", "bus", "metro", "tram", "train",
+        "custom", "new", "admin", "panel", "server", "serveur", "meteo", "weather", "transport", "transports", "bus", "metro", "tram", "train",
         "trajet", "itineraire", "favoris", "favorites", "persona", "crypto", "status", "artist", "yttest",
         "welcome", "schedule", "sched", "define", "dict", "qr", "echo", "pokemon", "pokedex", "dex",
       ]);

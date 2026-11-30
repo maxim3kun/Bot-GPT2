@@ -273,7 +273,7 @@ export function startScheduler(client: Client): void {
       try {
         const channel = await client.channels.fetch(entry.channelId).catch(() => null);
         if (channel instanceof TextChannel) {
-          await channel.send(entry.message);
+          await channel.send({ content: entry.message, allowedMentions: { parse: [] } });
           logger.info({ id: entry.id, channelId: entry.channelId }, "Scheduled message sent");
         }
         if (entry.repeat === "once") {

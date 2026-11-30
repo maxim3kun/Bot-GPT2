@@ -92,6 +92,8 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!ai memory` / `!ai forget <numéro|all>` — consulter en DM ou supprimer sa mémoire
 - En DM, les commandes personnelles et celles réservées au propriétaire sont utilisables; les commandes qui modifient un serveur gardent leurs contrôles d’administration. `!ai remember <information>` et « mémorise que … » ajoutent une note privée dans le contexte DM.
 - Le propriétaire gère les commandes texte personnalisées en DM avec `!custom create <nom> | <réponse>`, `!ai command create <nom> | <réponse>` ou une demande explicite comme « Crée une commande !salut qui répond Bonjour »; `!custom list` et `!custom delete <nom>` gèrent la liste. Elles sont chiffrées, limitées à 50 par bot et n’exécutent ni code ni actions.
+- En DM, le propriétaire peut gérer l’accueil et les messages planifiés avec `!server list`, puis `!server <ID> welcome ...` ou `!server <ID> schedule ...`. Le bot vérifie à chaque demande que le propriétaire a les droits d’administration sur le serveur, valide les salons où il écrira et désactive les mentions automatiques dans les messages planifiés/personnalisés. Quelques demandes naturelles explicites sont reconnues sous la forme « Sur le serveur <nom>, affiche la configuration de bienvenue »; les autres réglages ne sont pas activés.
+- `!admin` ou `!panel` en DM ouvre le panneau privé du propriétaire : mémoire personnelle (ajouter, consulter, supprimer, résumés), commandes texte personnalisées, et réglages d’accueil/planification par serveur. Les confirmations et consentements existants sont conservés.
 - `!ai server remember <information>` — mémoire commune réservée aux administrateurs
 - En mentionnant le bot, `mémorise que …` ajoute une note privée pour l’auteur dans ce serveur; `mémorise pour le serveur que …` ajoute une note commune réservée aux administrateurs. Un membre ne peut pas créer un souvenir privé au sujet d’un autre membre.
 - Lorsqu’il est mentionné, le bot peut ignorer une insulte, réagir, supprimer une insulte grave et appliquer un timeout progressif si les abus répétés continuent. Il ne se moque pas des utilisateurs.
@@ -132,6 +134,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 ## User preferences
 
 _Populate as you build — explicit user instructions worth remembering across sessions._
+- MaximeGPT represents Maxime in casual replies and should reflect only preferences he has explicitly supplied; do not invent personal relationships or crushes.
 
 ## Gotchas
 
