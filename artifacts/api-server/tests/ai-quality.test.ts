@@ -202,6 +202,14 @@ test("Flight, visa and country travel requests use sourced research without catc
   assert.equal(travelEvidenceFreshness("2024-01-01", now), "stale");
 });
 
+test("A hypothetical choice mentioning work is not mistaken for a job search", () => {
+  const prompt = "Si tu devais choisir, tu préférerais qu’une femme obtienne un travail ou que 1200 hommes trouvent à travailler ?";
+  assert.equal(classifyAiMessage(prompt).needsResearch, false);
+  assert.equal(classifyAiMessage(prompt).intent, "factual");
+  assert.equal(classifyAiMessage("Je cherche des offres d'emploi à Amiens").needsResearch, true);
+  assert.equal(classifyAiMessage("Tu préfères les femmes ou les hommes ?").intent, "creator_preference");
+});
+
 test("Persona truncation is retried exactly once with a larger budget", async () => {
   const budgets: number[] = [];
   const result = await generateWithLengthRetry(async (budget) => {

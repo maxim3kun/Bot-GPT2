@@ -135,6 +135,11 @@ export function isCurrentGameOverviewRequest(text: string): boolean {
   return isGtaSix && asksForInformation;
 }
 
+function isHypotheticalChoice(text: string): boolean {
+  const normalized = normalize(text);
+  return /\b(?:si (?:tu|vous|je|on) devais choisir|if (?:you|i) had to choose|would you rather)\b/.test(normalized);
+}
+
 export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
@@ -193,6 +198,10 @@ export function classifyAiMessage(text: string): AiRoute {
 
   if (travelResearchKind(text)) {
     return { intent: "research", needsResearch: true, needsConfirmation: false };
+  }
+
+  if (isHypotheticalChoice(text) && !includesAny(normalized, RESEARCH_TERMS)) {
+    return { intent: "factual", needsResearch: false, needsConfirmation: false };
   }
 
   if (liveServiceKind(text)) {
