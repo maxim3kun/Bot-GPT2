@@ -315,6 +315,14 @@ test("Québec TV requests use the dated public ICI Télé schedule without inven
   assert.match(invalidPage.immediateReply!, /grille TV n’a pas pu être chargée/);
 });
 
+test("a hypothetical work comparison does not enter job search when research was not requested", async () => {
+  const prompt = "Si tu devais choisir, tu préférerais qu’une femme obtienne un travail ou que 1200 hommes trouvent à travailler ?";
+  const result = await researchForTurn(message, prompt, [], false, prompt, "fr");
+  assert.equal(result.immediateReply, undefined);
+  assert.equal(result.results.length, 0);
+  assert.match(result.guidance, /No web search was performed/);
+});
+
 test("job search asks for missing details and keeps the requested location and role", async () => {
   const clarify = await researchForTurn(message, "Je cherche des offres d'emploi à Amiens", [], true,
     "Je cherche des offres d'emploi à Amiens", "fr");

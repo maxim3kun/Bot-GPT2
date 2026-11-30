@@ -65,7 +65,10 @@ export async function researchForTurn(
   const travelKind = travelResearchKind(correction?.question ?? text);
   const clarification = travelResearchClarification(correction?.question ?? text, language);
   if (clarification) return { results: [], correction, guidance: "", immediateReply: clarification };
-  const liveKind = liveServiceKind(correction?.question ?? text);
+  // Specialized live lookups (jobs, football, TV, currency) must only run
+  // after the router has explicitly requested research. Otherwise ordinary
+  // hypotheticals mentioning "work" can trigger a job-search clarification.
+  const liveKind = requested ? liveServiceKind(correction?.question ?? text) : null;
   const liveQuery = correction?.question ?? text;
   const now = clock();
   const checkedOn = new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
