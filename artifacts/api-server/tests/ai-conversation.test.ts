@@ -166,6 +166,45 @@ test("Identical nicknames never merge author, mention and quoted speaker identit
   assert.equal(reads, 1);
 });
 
+test("Addressed replies receive only a few preceding messages from the same readable channel", async () => {
+  const message = fakeMessage(true);
+  (message as { id: string }).id = "current";
+  const priorMessages = new Map([
+    ["older", {
+      ...fakeMessage(), id: "older", channelId: "channel", createdTimestamp: 1,
+      author: { id: "friend", username: "friend", displayName: "Ami", bot: false },
+      content: "On choisit entre une soirée entre amis et un rendez-vous.",
+    }],
+    ["newer", {
+      ...fakeMessage(), id: "newer", channelId: "channel", createdTimestamp: 2,
+      author: { id: "bot-id", username: "MaximeGPT", displayName: "MaximeGPT", bot: true },
+      content: "Je choisirais un rendez-vous.",
+    }],
+  ]) as unknown as Map<string, Message>;
+  let fetchOptions: unknown;
+  (message.channel as unknown as { messages: { fetch: (options: unknown) => Promise<unknown> } }).messages = {
+    fetch: async (options) => { fetchOptions = options; return priorMessages; },
+  };
+
+  const context = await buildSpeakerContext(message, "Homophobe");
+  assert.deepEqual(fetchOptions, { limit: 5, before: "current" });
+  assert.ok(context.indexOf("On choisit entre") < context.indexOf("Je choisirais"));
+  assert.match(context, /"recentMessages":\[\{"author":\{"id":"friend"/);
+  assert.match(context, /Recent messages are temporary context/);
+});
+
+test("Channel history is not fetched without read-history access", async () => {
+  const message = fakeMessage(false);
+  (message as { id: string }).id = "current";
+  let fetches = 0;
+  (message.channel as unknown as { messages: { fetch: () => Promise<unknown> } }).messages = {
+    fetch: async () => { fetches++; throw new Error("Must not fetch"); },
+  };
+  const context = await buildSpeakerContext(message, "Homophobe");
+  assert.equal(fetches, 0);
+  assert.match(context, /"recentMessages":\[\]/);
+});
+
 test("Inaccessible quoted messages are never fetched or invented", async () => {
   const message = fakeMessage(false);
   message.fetchReference = async () => { throw new Error("Must not fetch"); };

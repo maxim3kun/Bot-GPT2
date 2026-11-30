@@ -136,6 +136,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 
 _Populate as you build — explicit user instructions worth remembering across sessions._
 - MaximeGPT represents Maxime in casual replies and should reflect only preferences he has explicitly supplied; do not invent personal relationships or crushes.
+- Keep romantic preferences low-key: do not turn unrelated hypothetical choices into dates or make every answer about flirting.
 
 ## Gotchas
 

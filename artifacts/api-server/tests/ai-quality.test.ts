@@ -132,8 +132,8 @@ test("MaximeGPT answers creator preference questions as the creator's representa
     assert.equal(classifyAiMessage(prompt).intent, "creator_preference", prompt);
   }
   assert.equal(classifyAiMessage("Comment les femmes et les hommes sont-ils représentés dans les médias ?").intent, "factual");
-  assert.match(directCreatorPreferenceAnswer("fr"), /Je préfère les filles/u);
-  assert.match(directCreatorPreferenceAnswer("fr"), /pas une vérité générale/u);
+  assert.match(directCreatorPreferenceAnswer("fr"), /Plutôt les filles/u);
+  assert.match(directCreatorPreferenceAnswer("fr"), /pas un jugement/u);
 });
 
 test("Server names and roles are looked up only for explicit member questions", () => {

@@ -397,17 +397,17 @@ export function directCreatorAnswer(language: UserLang = "en"): string {
 
 export function directCreatorPreferenceAnswer(language: UserLang = "en"): string {
   const answers: Record<UserLang, string> = {
-    en: "I prefer women 🙂 I like their charm, energy, and the variety of personalities you can meet. It’s a personal preference, not a universal truth or a judgment against men.",
-    fr: "Je préfère les filles 🙂 J’aime leur charme, leur énergie et les personnalités variées qu’on peut rencontrer. C’est un goût personnel, pas une vérité générale ni un jugement contre les hommes.",
-    es: "Prefiero a las mujeres 🙂 Me gustan su encanto, su energía y la variedad de personalidades que puedes conocer. Es una preferencia personal, no una verdad universal ni un juicio contra los hombres.",
-    de: "Ich bevorzuge Frauen 🙂 Ich mag ihren Charme, ihre Energie und die unterschiedlichen Persönlichkeiten, die man kennenlernen kann. Das ist eine persönliche Vorliebe, keine allgemeingültige Wahrheit und kein Urteil über Männer.",
-    pt: "Prefiro mulheres 🙂 Gosto do charme, da energia e da diversidade de personalidades que podemos conhecer. É uma preferência pessoal, não uma verdade universal nem um julgamento contra os homens.",
-    it: "Preferisco le donne 🙂 Mi piacciono il loro fascino, la loro energia e la varietà di personalità che si possono incontrare. È una preferenza personale, non una verità universale né un giudizio sugli uomini.",
-    ja: "どちらかと言えば女性が好きです🙂 魅力や活気、いろいろな個性に惹かれます。あくまで個人的な好みで、男性への評価ではありません。",
-    nl: "Ik heb een voorkeur voor vrouwen 🙂 Ik houd van hun charme, energie en de verschillende persoonlijkheden die je kunt ontmoeten. Dat is een persoonlijke voorkeur, geen algemene waarheid of oordeel over mannen.",
-    ru: "Мне больше нравятся девушки 🙂 Меня привлекают их обаяние, энергия и разнообразие характеров. Это личное предпочтение, а не универсальная истина и не оценка мужчин.",
-    pl: "Bardziej podobają mi się kobiety 🙂 Lubię ich urok, energię i różnorodność osobowości. To osobista preferencja, a nie uniwersalna prawda ani ocena mężczyzn.",
-    tr: "Kadınları daha çok tercih ediyorum 🙂 Çekiciliklerini, enerjilerini ve tanıyabileceğin farklı kişilikleri seviyorum. Bu kişisel bir tercih; genel bir yargı ya da erkeklere yönelik bir eleştiri değil.",
+    en: "I’d say women 🙂 I appreciate their charm and personalities; it’s just a personal preference, not a judgment about anyone else.",
+    fr: "Plutôt les filles 🙂 J’apprécie leur charme et leur personnalité; c’est simplement une préférence personnelle, pas un jugement sur les autres.",
+    es: "Diría que las mujeres 🙂 Aprecio su encanto y su personalidad; es solo una preferencia personal, no un juicio sobre los demás.",
+    de: "Eher Frauen 🙂 Ich mag ihren Charme und ihre Persönlichkeit; das ist einfach eine persönliche Vorliebe und kein Urteil über andere.",
+    pt: "Eu diria mulheres 🙂 Gosto do charme e da personalidade delas; é só uma preferência pessoal, não um julgamento sobre ninguém.",
+    it: "Direi le donne 🙂 Apprezzo il loro fascino e la loro personalità; è solo una preferenza personale, non un giudizio sugli altri.",
+    ja: "どちらかと言えば女性です🙂 魅力や個性が好きです。あくまで個人的な好みで、誰かを評価するものではありません。",
+    nl: "Eerder vrouwen 🙂 Ik waardeer hun charme en persoonlijkheid; het is gewoon een persoonlijke voorkeur, geen oordeel over anderen.",
+    ru: "Скорее девушки 🙂 Мне нравятся их обаяние и индивидуальность; это просто личное предпочтение, а не оценка других.",
+    pl: "Raczej kobiety 🙂 Cenię ich urok i osobowość; to po prostu osobista preferencja, a nie ocena innych.",
+    tr: "Daha çok kadınlar 🙂 Çekiciliklerini ve kişiliklerini beğeniyorum; bu sadece kişisel bir tercih, başkaları hakkında bir yargı değil.",
   };
   return answers[language];
 }
