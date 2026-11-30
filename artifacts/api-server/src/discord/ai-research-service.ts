@@ -1,7 +1,9 @@
 import type { Message } from "discord.js";
 import { searchWeb, type WebSearchResult } from "../lib/web-search.js";
 import { correctionContext, correctionGuidance, correctionSearchQuery, isFactualCorrection, type CorrectionContext, type HistoryTurn } from "./ai-correction-policy.js";
-import { isOfficialTravelSource, prepareEvidence, RELEASE_CHRONOLOGY_GUIDANCE } from "./ai-research-policy.js";
+import {
+  isGtaPublisherSource, isOfficialTravelSource, prepareEvidence, RELEASE_CHRONOLOGY_GUIDANCE,
+} from "./ai-research-policy.js";
 import { readAccessibleReference } from "./ai-speaker-context.js";
 import { isLatestNewsRequest } from "./ai-router.js";
 import { researchNotice } from "./ai-research-i18n.js";
@@ -27,16 +29,6 @@ function unavailableGameResearchReply(language: string): string {
   return language === "fr"
     ? "J’ai essayé de rechercher des informations actuelles sur GTA 6, mais aucune source exploitable n’a été récupérée. Je préfère ne pas ressortir d’anciennes informations comme si elles étaient à jour."
     : "I tried to find current information about GTA 6, but no usable sources were retrieved. I won't present old information as if it were current.";
-}
-
-function isGtaPublisherSource(value: string): boolean {
-  try {
-    const host = new URL(value).hostname.toLowerCase().replace(/^www\./, "");
-    return host === "rockstargames.com" || host.endsWith(".rockstargames.com") ||
-      host === "take2games.com" || host.endsWith(".take2games.com");
-  } catch {
-    return false;
-  }
 }
 
 export async function researchForTurn(

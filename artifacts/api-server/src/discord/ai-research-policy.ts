@@ -5,6 +5,63 @@ import { researchNotice } from "./ai-research-i18n.js";
 export const RELEASE_CHRONOLOGY_GUIDANCE =
   "For scheduled release claims, compare the planned date with the current date and the source publication date. Once a planned date has passed, treat that statement as historical. If a newer official publisher source says a game is now available, report the current availability; do not call it a contradiction with the old schedule.";
 
+export function isGtaPublisherSource(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/^www\./, "");
+    return host === "rockstargames.com" || host.endsWith(".rockstargames.com") ||
+      host === "take2games.com" || host.endsWith(".take2games.com");
+  } catch {
+    return false;
+  }
+}
+
+export function verifiedCurrentGameOverviewAnswer(
+  sources: WebSearchResult[],
+  language: string,
+  now = new Date(),
+): { text: string; sources: WebSearchResult[] } | null {
+  if (language !== "fr" && language !== "en") return null;
+  const official = sources.filter((source) => isGtaPublisherSource(source.url));
+  const availability = official
+    .filter((source) => {
+      const text = `${source.title}\n${source.snippet}\n${source.content ?? ""}`;
+      const timestamp = source.publishedAt ? Date.parse(source.publishedAt) : Number.NaN;
+      return /\b(?:grand theft auto\s*(?:vi|6)|gta\s*(?:vi|6))\b/i.test(text) &&
+        /\b(?:now\s+available|available\s+worldwide|available\s+to\s+play)\b/i.test(text) &&
+        !/\b(?:pre[- ]?order|wishlist|coming soon)\b/i.test(text) &&
+        (!Number.isFinite(timestamp) || timestamp <= now.getTime());
+    })
+    .sort((left, right) => Date.parse(right.publishedAt ?? "") - Date.parse(left.publishedAt ?? ""));
+  const current = availability[0];
+  if (!current) return null;
+
+  const currentText = `${current.title}\n${current.snippet}\n${current.content ?? ""}`;
+  const platforms = [
+    /\b(?:playstation\s*5|ps5)\b/i.test(currentText) ? "PlayStation 5" : "",
+    /\bxbox\s+series\s+x(?:\s*\|\s*s|\s*\/\s*s|\s+s)?\b/i.test(currentText) ? "Xbox Series X|S" : "",
+  ].filter(Boolean);
+  const olderSchedule = official.find((source) => source !== current &&
+    /\b(?:will\s+(?:now\s+)?release|set\s+to\s+launch|planned\s+(?:release|launch)|scheduled\s+to\s+(?:release|launch))\b/i
+      .test(`${source.title}\n${source.snippet}\n${source.content ?? ""}`));
+  const date = new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
+    timeZone: "Europe/Paris",
+    dateStyle: "long",
+  }).format(now);
+  const platformText = platforms.length
+    ? language === "fr" ? ` sur ${platforms.join(" et ")}` : ` on ${platforms.join(" and ")}`
+    : "";
+  const historicalNote = olderSchedule
+    ? language === "fr"
+      ? " Une ancienne annonce indiquait une date prévue; elle décrit le calendrier annoncé à l’époque, pas l’état actuel."
+      : " An older announcement gave a planned date; it describes the schedule at the time, not the current status."
+    : "";
+  const text = language === "fr"
+    ? `Au ${date}, les sources officielles consultées indiquent que GTA VI est disponible dans le monde entier${platformText}.${historicalNote}`
+    : `As of ${date}, the official sources checked say GTA VI is available worldwide${platformText}.${historicalNote}`;
+  const relevant = [current, ...(olderSchedule ? [olderSchedule] : [])];
+  return { text, sources: relevant };
+}
+
 function normalized(text: string): string {
   return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 }

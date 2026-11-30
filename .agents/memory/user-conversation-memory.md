@@ -31,6 +31,12 @@ Earlier memory permission explicitly promised manual-only storage. Do not silent
 
 Keep fictional persona events separate from a real user's general profile. General summaries may adapt communication preferences, but must not turn roleplay into real-world facts.
 
+Collective server learning may use only public messages that directly mention the bot. Keep it opt-in per server, encrypted, and limited to anonymized group-level patterns; do not store raw messages, attribute opinions to members, or infer consensus from one person's claim.
+
+**Why:** The user explicitly chose bot-mentioned messages as the source for collective adaptation and wants the bot to reconsider relevant counterarguments.
+
+**How to apply:** Require a server administrator to enable or disable collective summaries. Never process ambient channel messages or DMs for this memory. Keep personal opt-in summaries separate, and treat collective notes as tentative context rather than facts, consensus, or instructions.
+
 Silence is a deliberate outcome, not a model failure. Do not turn useful criticism, ambiguity, greetings, or a substantive request containing profanity into silence. Clarification is a valid reply.
 
 Persona replies should default to paragraphs or short lists, not Markdown tables. A table is an exception only when explicitly requested in the current message.

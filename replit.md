@@ -96,6 +96,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!admin` ou `!panel` en DM ouvre le panneau privé du propriétaire : mémoire personnelle (ajouter, consulter, supprimer, résumés), commandes texte personnalisées, et réglages d’accueil/planification par serveur. Les confirmations et consentements existants sont conservés.
 - `!ai server remember <information>` — mémoire commune réservée aux administrateurs
 - En mentionnant le bot, `mémorise que …` ajoute une note privée pour l’auteur dans ce serveur; `mémorise pour le serveur que …` ajoute une note commune réservée aux administrateurs. Un membre ne peut pas créer un souvenir privé au sujet d’un autre membre.
+- Les administrateurs peuvent activer la mémoire collective avec `!ai server memory auto on`; elle ne résume que les messages publics qui mentionnent le bot, sans conserver les messages bruts ni attribuer une opinion à une personne. `!ai server memory` envoie l’état et les notes en MP; `!ai server memory auto off` efface le résumé; `!ai server forget` efface aussi les notes explicites et désactive l’apprentissage.
 - Pour une question explicite sur les membres ou leurs rôles, le bot peut consulter les noms et rôles visibles du serveur; cela ne permet pas de lire ou révéler les souvenirs privés d’un autre membre.
 - Lorsqu’il est mentionné, le bot peut ignorer une insulte, réagir, supprimer une insulte grave et appliquer un timeout progressif si les abus répétés continuent. Il ne se moque pas des utilisateurs.
 
@@ -137,6 +138,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 _Populate as you build — explicit user instructions worth remembering across sessions._
 - MaximeGPT represents Maxime in casual replies and should reflect only preferences he has explicitly supplied; do not invent personal relationships or crushes.
 - Keep romantic preferences low-key: do not turn unrelated hypothetical choices into dates or make every answer about flirting.
+- In social or resource-allocation dilemmas, do not substitute Maxime’s romantic preferences for evaluating outcomes and fairness; reconsider the answer when a relevant counterargument changes the analysis.
 
 ## Gotchas
 

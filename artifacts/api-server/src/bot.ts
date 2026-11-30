@@ -71,6 +71,7 @@ import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-co
 import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
 import { registerAiFeedback, trackAiReplies } from "./discord/ai-feedback.js";
+import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
 import { startTechnicianDigest } from "./discord/technician-digest.js";
 import { shouldSkipConversation, stripBotMention } from "./discord/ai-conversation-policy.js";
 import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from "./discord/ai-speaker-context.js";
@@ -2148,6 +2149,7 @@ export function startBot(): void {
           openai, messages, prompt: userText, evidence: webResults, verifiedCalculations: response.verifiedCalculations ?? [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
+        rememberCollectiveTurn(message, userText, openai, botId);
         // Also speak in voice if bot is connected
         if (message.guildId && isInVoice(message.guildId)) {
           const botName = client.user?.username;

@@ -36,7 +36,9 @@ import {
   isBullyToneStopRequest,
 } from "../src/discord/ai-bully-policy.js";
 import { AI_INTERACTION_BOUNDARIES } from "../src/discord/ai-interaction-boundaries.js";
+import { generateCollectiveConversationSummary } from "../src/discord/ai-collective-memory.js";
 import { generateConversationSummary } from "../src/discord/ai-conversation-memory.js";
+import { shouldLearnCollectiveMemory } from "../src/discord/ai-conversation-memory-policy.js";
 import { detectUserLanguage } from "../src/discord/ai-language-guard.js";
 
 function completion(content: string | null, silence = false, refusal: string | null = null) {
@@ -126,6 +128,28 @@ test("Bot interaction boundaries acknowledge the prior mistake and isolate each 
   assert.match(AI_INTERACTION_BOUNDARIES, /clear refusal.*stop contacting/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /apologize once without excuses/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /current speaker's own opted-in memories/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /do not use the creator's personal or romantic preferences.*evaluating consequences/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /relevant counterargument.*revise the conclusion when warranted/i);
+});
+
+test("Collective memory accepts only public server messages that mention the bot", () => {
+  assert.equal(shouldLearnCollectiveMemory("guild-a", true), true);
+  assert.equal(shouldLearnCollectiveMemory("guild-a", false), false);
+  assert.equal(shouldLearnCollectiveMemory(null, true), false);
+});
+
+test("Collective summaries do not turn one member's message into a consensus", async () => {
+  const { client, requests } = provider([completion('{"summary":"Considérer l’impact global comme un critère, sans en faire un consensus."}')]);
+  const result = await generateCollectiveConversationSummary(client, "Notes précédentes", "Aider 1200 personnes pourrait avoir un effet plus large.");
+  assert.match(result, /impact global/);
+  const messages = requests[0]!.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0]!.content, /one member's view is not a consensus/);
+  assert.match(messages[0]!.content, /Do not infer agreement from silence/);
+  const input = JSON.parse(messages[1]!.content);
+  assert.deepEqual(input, {
+    previousSummary: "Notes précédentes",
+    directlyAddressedMessage: "Aider 1200 personnes pourrait avoir un effet plus large.",
+  });
 });
 
 test("Opt-in personal summaries preserve each author's explicit interaction boundaries", async () => {

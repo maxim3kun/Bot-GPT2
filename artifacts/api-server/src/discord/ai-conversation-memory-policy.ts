@@ -11,6 +11,10 @@ export interface ConversationMemoryRepository {
   save(scope: string, userId: string, revision: string, summary: string): Promise<boolean>;
 }
 
+export function shouldLearnCollectiveMemory(guildId: string | null, botMentioned: boolean): boolean {
+  return Boolean(guildId && botMentioned);
+}
+
 const CREDENTIALS = /(?:mot de passe|password|api[_ -]?key|secret[_ -]?key|private[_ -]?key|authorization:\s*bearer|-----BEGIN|(?:gsk_|sk-|hf_)[a-z0-9]{12})/i;
 const PRIVATE_CONTACT = /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b|\b(?:\+?\d[\d .()-]{8,}\d)\b/i;
 

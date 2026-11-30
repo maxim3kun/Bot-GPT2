@@ -1484,7 +1484,7 @@ async function respondWithPersona(
   if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
   const isMaximePersona = persona.name.trim().toLowerCase() === "maxime";
   const knowledgeContext = personaKnowledgeContext(persona, message.author.id, !isMaximePersona);
-  const personalContext = await getAiPromptContext(message.guildId, message.author.id);
+  const personalContext = await getAiPromptContext(message.guildId, message.author.id, false);
   const speakerContext = await buildSpeakerContext(message);
   const speakerName = (message.member?.displayName || message.author.globalName || message.author.username).slice(0, 80);
   const recentConversation = getPersonaConversationHistory(historyKey);

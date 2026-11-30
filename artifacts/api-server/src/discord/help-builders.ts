@@ -1516,7 +1516,7 @@ export async function sendAdminGuide(message: Message, prefix = "!", language: H
       value: `\`${p}voice status\` · \`${p}voice gilles\`\n${language === "fr" ? "Gilles, voix masculine, pour MaximeGPT. SIWIS reste disponible pour les personas." : "Gilles, male voice, for MaximeGPT. SIWIS remains available for personas."}`,
     }, {
       name: language === "fr" ? "Mémoire commune du serveur" : "Shared server memory",
-      value: `\`${p}ai server remember <information>\` · @bot “mémorise pour le serveur que …” · \`${p}ai server forget\``,
+      value: `\`${p}ai server remember <information>\` · @bot “mémorise pour le serveur que …” · \`${p}ai server memory auto on|off\` · \`${p}ai server memory\` · \`${p}ai server forget\``,
     }, {
       name: "Slash",
       value: SLASH_COMMANDS.filter(command => ADMIN_SLASH_COMMANDS.has(command.name)).map(command => `\`/${command.name}\``).join(" · ") || "—",

@@ -8,6 +8,7 @@ function collection() {
 }
 function key(scope: string, userId: string) { return `${hashUserId(scope)}:${hashUserId(userId)}`; }
 
+export const COLLECTIVE_MEMORY_USER_ID = "__server_collective_memory__";
 export const conversationMemoryRepository = createConversationRepository(collection, { encrypt, decrypt }, key, randomUUID);
 
 export async function setConversationMemory(scope: string, userId: string, enabled: boolean): Promise<void> {
