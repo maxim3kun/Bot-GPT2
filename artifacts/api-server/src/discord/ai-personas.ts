@@ -2849,7 +2849,7 @@ export async function handleAiPersonaNaturalMessage(
     await respondWithPersona(message, persona, cleaned, openai, language, true);
     return true;
   } catch (error) {
-    logger.error({ error, userId: message.author.id }, "AI persona natural message failed");
+    logger.error({ err: error, userId: message.author.id }, "AI persona natural message failed");
     await reportModuleFailure(message, "ai", error);
     if (wantsCreation || addressedToBot || hasPendingOrActiveSession) {
       await safeReply(message, localized(

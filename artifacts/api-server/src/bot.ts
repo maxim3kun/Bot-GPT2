@@ -717,6 +717,9 @@ export function startBot(): void {
       GatewayIntentBits.GuildMembers,
     ],
     partials: [Partials.Channel, Partials.Message, Partials.Reaction],
+    // Discord's default 15-second REST deadline was aborting persona requests
+    // during brief API slowdowns. Allow one additional network window.
+    rest: { timeout: 30_000 },
   });
   _botClient = client;
   registerAiFeedback(client);
@@ -724,7 +727,10 @@ export function startBot(): void {
 
   let client2: Client | null = null;
   if (token2) {
-    client2 = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] });
+    client2 = new Client({
+      intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+      rest: { timeout: 30_000 },
+    });
     client2.once("clientReady", () => logger.info({ tag: client2!.user?.tag }, "Bot 2 connected"));
     client2.login(token2).catch((err) => logger.error({ err }, "Failed to connect bot 2"));
   } else {
