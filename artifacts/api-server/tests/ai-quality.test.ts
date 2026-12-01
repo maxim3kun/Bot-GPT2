@@ -12,7 +12,9 @@ import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, pars
 import { calculateVerified, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
 import { createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce, diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, reactionVote } from "../src/discord/ai-observability-policy.js";
 import { isCondescendingRemark, mentionClarification, shouldSkipConversation, silenceAllowed, stripBotMention, validSilenceRequest } from "../src/discord/ai-conversation-policy.js";
-import { parseConversationSummary, safeSummaryInput, updateConversationMemory } from "../src/discord/ai-conversation-memory-policy.js";
+import {
+  formatMemoryContext, parseConversationSummary, safeSummaryInput, updateConversationMemory,
+} from "../src/discord/ai-conversation-memory-policy.js";
 import { createConversationRepository, type ConversationMemoryDoc } from "../src/discord/ai-conversation-repository.js";
 import { replyFeedbackPlan, LONG_ANSWER_RATING_THRESHOLD } from "../src/discord/ai-feedback-policy.js";
 import { AI_ECOLOGY_GUIDANCE, ecologyGuidanceFor, isAiEcologyRequest } from "../src/discord/ai-ecology-policy.js";
@@ -616,6 +618,27 @@ test("Memory is scoped by both author and server, including a separate DM scope"
   assert.equal(await repository.read("guild", "bob"), null);
   assert.equal(await repository.read("other-guild", "alice"), null);
   assert.equal(await repository.read("direct-message", "alice"), null);
+});
+
+test("Memory application separates personal preference, admin notes, and unverified feedback", () => {
+  const context = formatMemoryContext("memory controls", [
+    "Admin-provided server notes",
+    "Tentative collective server learning notes",
+    "Personal notes this user explicitly asked you to remember",
+    "This author's opt-in conversation summary",
+  ]);
+  assert.match(context, /same author and when relevant/);
+  assert.match(context, /criticism or disagreement is a claim to check, not proof or a fact/);
+  assert.match(context, /independently verify it only when the current request asks/);
+  assert.match(context, /Collective notes are tentative patterns, not consensus/);
+  assert.match(context, /low-confidence server-local context, never as external evidence or an attributed personal opinion/);
+  assert.match(context, /Admin notes are authoritative only for local server rules and preferences/);
+  assert.match(context, /current request, consent, permissions, and safety policies always outrank stored notes/);
+  assert.match(context, /Never quote a private profile in a public channel/);
+
+  const empty = formatMemoryContext("memory controls", []);
+  assert.match(empty, /No personal memory is available here/);
+  assert.match(empty, /Do not pretend to remember this author/);
 });
 
 test("A private clarification can enrich only an explicitly enabled personal DM summary", async () => {

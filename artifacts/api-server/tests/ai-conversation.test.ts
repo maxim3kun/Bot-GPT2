@@ -204,6 +204,7 @@ test("Opt-in personal summaries preserve each author's explicit interaction boun
   const messages = requests[0]!.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0]!.content, /Keep this author's explicit preferences and boundaries/);
   assert.match(messages[0]!.content, /do not retain names or personal details of mentioned people/);
+  assert.match(messages[0]!.content, /A factual objection is a claim to investigate, not established truth/);
 });
 
 function fakeMessage(canRead = false): Message {
