@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatBirthdayDate, getBirthdayCopy } from "../src/discord/birthday-copy.js";
+import { getGuildBirthdayEntries } from "../src/discord/birthday-scope.js";
 
 test("Birthday command and announcements have French copy", () => {
   const copy = getBirthdayCopy("fr");
   assert.match(copy.addUsage, /Utilisation/);
+  assert.match(copy.serverOnly, /séparés par serveur/);
   assert.match(copy.invalidDate, /Date invalide/);
   assert.equal(copy.saved("Maxime", formatBirthdayDate(25, 12, "fr")), "🎂 Anniversaire enregistré ! **Maxime** — **25 décembre** 🎉");
   assert.equal(copy.inDays(2), " *(dans 2 jours)*");
@@ -20,4 +22,17 @@ test("English remains available and French dates use French month names", () => 
   assert.equal(copy.saved("Maxime", formatBirthdayDate(25, 12, "en")), "🎂 Birthday saved! **Maxime** — **December 25** 🎉");
   assert.equal(formatBirthdayDate(25, 12, "fr"), "25 décembre");
   assert.equal(copy.announcementTitle("🎉"), "🎉 Happy Birthday!");
+});
+
+test("birthday lists and announcements can only read entries for the requested guild", () => {
+  const sharedUser = { userId: "42", userName: "Max", day: 25, month: 12 };
+  const otherUser = { userId: "99", userName: "Alex", day: 2, month: 4 };
+  const byGuild = new Map([
+    ["guild-a", new Map([[sharedUser.userId, sharedUser]])],
+    ["guild-b", new Map([[otherUser.userId, otherUser]])],
+  ]);
+
+  assert.deepEqual(getGuildBirthdayEntries(byGuild, "guild-a"), [sharedUser]);
+  assert.deepEqual(getGuildBirthdayEntries(byGuild, "guild-b"), [otherUser]);
+  assert.deepEqual(getGuildBirthdayEntries(byGuild, "guild-c"), []);
 });

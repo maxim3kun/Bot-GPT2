@@ -67,6 +67,7 @@ export interface GuildDoc {
   prefix?: string;
   lang?: string;
   birthdayChannelId?: string | null;
+  birthdayEntries?: Array<{ userId: string; userName: string; day: number; month: number }>;
   adminChannelId?: string | null;
   playlists?: Record<string, string[]>;
   voicePickerChannelIds?: string[];

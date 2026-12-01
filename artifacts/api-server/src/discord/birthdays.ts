@@ -6,11 +6,9 @@ import { logger } from "../lib/logger.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { getLang } from "./lang-store.js";
 import { formatBirthdayDate, getBirthdayCopy } from "./birthday-copy.js";
+import { getGuildBirthdayEntries, type ScopedBirthdayEntry } from "./birthday-scope.js";
 import {
   isDbReady,
-  patchUserData,
-  getUsersWithBirthday,
-  getAllUserDocs,
   upsertGuildDoc,
   getAllGuildDocs,
 } from "../lib/db.js";
@@ -21,39 +19,56 @@ const DATA_FILE = join(DATA_DIR, "birthdays.json");
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-interface BirthdayEntry {
-  userId: string;
-  userName: string;
-  day: number;
-  month: number;
-}
+type BirthdayEntry = ScopedBirthdayEntry;
 
 interface BirthdayData {
-  birthdays: BirthdayEntry[];
-  announcementChannelId: string | null;
+  guildBirthdays: Record<string, BirthdayEntry[]>;
+  announcementChannels: Record<string, string>;
+  legacyBirthdays?: BirthdayEntry[];
+  legacyAnnouncementChannelId?: string | null;
 }
 
 // ── In-memory store ───────────────────────────────────────────────────────────
 
-const birthdayMap = new Map<string, BirthdayEntry>();
+const guildBirthdayMap = new Map<string, Map<string, BirthdayEntry>>();
 const guildBirthdayChannels = new Map<string, string>(); // guildId → channelId
+const birthdayPersistQueues = new Map<string, Promise<void>>();
 
 // ── JSON fallback helpers ─────────────────────────────────────────────────────
 
 function loadFromJson(): BirthdayData {
-  if (!existsSync(DATA_FILE)) return { birthdays: [], announcementChannelId: null };
+  if (!existsSync(DATA_FILE)) return { guildBirthdays: {}, announcementChannels: {} };
   try {
-    return JSON.parse(readFileSync(DATA_FILE, "utf-8")) as BirthdayData;
+    const raw = JSON.parse(readFileSync(DATA_FILE, "utf-8")) as Partial<BirthdayData> & {
+      birthdays?: BirthdayEntry[];
+      announcementChannelId?: string | null;
+    };
+    return {
+      guildBirthdays: raw.guildBirthdays ?? {},
+      announcementChannels: raw.announcementChannels ?? {},
+      // Old records had no server association. Preserve them, but never show or announce
+      // them in every guild; members can register them again in the intended server.
+      legacyBirthdays: raw.legacyBirthdays ?? raw.birthdays ?? [],
+      legacyAnnouncementChannelId: raw.legacyAnnouncementChannelId ?? raw.announcementChannelId ?? null,
+    };
   } catch {
-    return { birthdays: [], announcementChannelId: null };
+    return { guildBirthdays: {}, announcementChannels: {} };
   }
 }
 
 function saveToJson(): void {
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-  const birthdays = [...birthdayMap.values()];
-  const announcementChannelId = [...guildBirthdayChannels.values()][0] ?? null;
-  writeFileSync(DATA_FILE, JSON.stringify({ birthdays, announcementChannelId }, null, 2), "utf-8");
+  const guildBirthdays = Object.fromEntries(
+    [...guildBirthdayMap].map(([guildId, entries]) => [guildId, [...entries.values()]]),
+  );
+  const announcementChannels = Object.fromEntries(guildBirthdayChannels);
+  const current = loadFromJson();
+  writeFileSync(DATA_FILE, JSON.stringify({
+    guildBirthdays,
+    announcementChannels,
+    legacyBirthdays: current.legacyBirthdays ?? [],
+    legacyAnnouncementChannelId: current.legacyAnnouncementChannelId ?? null,
+  }, null, 2), "utf-8");
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -61,22 +76,17 @@ function saveToJson(): void {
 export async function initBirthdayStore(): Promise<void> {
   if (!isDbReady()) {
     const data = loadFromJson();
-    for (const b of data.birthdays) birthdayMap.set(b.userId, b);
-    if (data.announcementChannelId) guildBirthdayChannels.set("__legacy__", data.announcementChannelId);
-    logger.info({ count: birthdayMap.size }, "Birthday store loaded from JSON (no MongoDB)");
-    return;
-  }
-
-  const users = await getAllUserDocs();
-  for (const { data } of users) {
-    if (data.birthday && data.discordId) {
-      birthdayMap.set(data.discordId, {
-        userId: data.discordId,
-        userName: data.birthday.userName,
-        day: data.birthday.day,
-        month: data.birthday.month,
-      });
+    for (const [guildId, entries] of Object.entries(data.guildBirthdays)) {
+      guildBirthdayMap.set(guildId, new Map(entries.map(entry => [entry.userId, entry])));
     }
+    for (const [guildId, channelId] of Object.entries(data.announcementChannels)) {
+      guildBirthdayChannels.set(guildId, channelId);
+    }
+    logger.info({
+      guilds: guildBirthdayMap.size,
+      birthdays: [...guildBirthdayMap.values()].reduce((sum, entries) => sum + entries.size, 0),
+    }, "Birthday store loaded from JSON (no MongoDB)");
+    return;
   }
 
   const guilds = await getAllGuildDocs();
@@ -84,26 +94,18 @@ export async function initBirthdayStore(): Promise<void> {
     if (guild.birthdayChannelId) {
       guildBirthdayChannels.set(guild._id, guild.birthdayChannelId);
     }
+    if (guild.birthdayEntries?.length) {
+      guildBirthdayMap.set(guild._id, new Map(guild.birthdayEntries.map(entry => [entry.userId, entry])));
+    }
   }
 
-  logger.info({ birthdays: birthdayMap.size, channels: guildBirthdayChannels.size }, "Birthday store loaded from MongoDB");
+  logger.info({
+    birthdays: [...guildBirthdayMap.values()].reduce((sum, entries) => sum + entries.size, 0),
+    channels: guildBirthdayChannels.size,
+  }, "Birthday store loaded from MongoDB");
 }
 
 // ── Persistence helpers ───────────────────────────────────────────────────────
-
-function persistBirthday(userId: string, entry: BirthdayEntry | null): void {
-  if (isDbReady()) {
-    if (entry) {
-      patchUserData(userId, { birthday: { day: entry.day, month: entry.month, userName: entry.userName } })
-        .catch(err => logger.error({ err }, "Failed to persist birthday to MongoDB"));
-    } else {
-      patchUserData(userId, { birthday: undefined })
-        .catch(err => logger.error({ err }, "Failed to remove birthday from MongoDB"));
-    }
-  } else {
-    saveToJson();
-  }
-}
 
 function persistGuildChannel(guildId: string, channelId: string | null): void {
   if (isDbReady()) {
@@ -112,6 +114,23 @@ function persistGuildChannel(guildId: string, channelId: string | null): void {
   } else {
     saveToJson();
   }
+}
+
+function persistBirthdayEntries(guildId: string): Promise<void> {
+  if (!isDbReady()) {
+    saveToJson();
+    return Promise.resolve();
+  }
+  const previous = birthdayPersistQueues.get(guildId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    const birthdayEntries = getGuildBirthdayEntries(guildBirthdayMap, guildId);
+    await upsertGuildDoc(guildId, { birthdayEntries });
+  });
+  birthdayPersistQueues.set(guildId, next);
+  void next.finally(() => {
+    if (birthdayPersistQueues.get(guildId) === next) birthdayPersistQueues.delete(guildId);
+  }).catch(() => undefined);
+  return next;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -147,6 +166,11 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
 
   switch (sub) {
     case "add": {
+      const guildId = message.guildId;
+      if (!guildId) {
+        await message.reply(copy.serverOnly);
+        return;
+      }
       const dateArg = args[1];
       if (!dateArg) {
         await message.reply(copy.addUsage);
@@ -163,15 +187,23 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       const displayName = member?.displayName ?? target.username;
 
       const entry: BirthdayEntry = { userId: target.id, userName: displayName, day: parsed.day, month: parsed.month };
-      birthdayMap.set(target.id, entry);
-      persistBirthday(target.id, entry);
+      const entries = guildBirthdayMap.get(guildId) ?? new Map<string, BirthdayEntry>();
+      entries.set(target.id, entry);
+      guildBirthdayMap.set(guildId, entries);
+      await persistBirthdayEntries(guildId);
 
       await message.reply(copy.saved(displayName, formatBirthdayDate(parsed.day, parsed.month, language)));
       break;
     }
 
     case "list": {
-      if (birthdayMap.size === 0) {
+      const guildId = message.guildId;
+      if (!guildId) {
+        await message.reply(copy.serverOnly);
+        return;
+      }
+      const birthdayEntries = getGuildBirthdayEntries(guildBirthdayMap, guildId);
+      if (birthdayEntries.length === 0) {
         await message.reply(copy.empty);
         return;
       }
@@ -179,7 +211,7 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       const now = new Date();
       const today = { day: now.getDate(), month: now.getMonth() + 1 };
 
-      const sorted = [...birthdayMap.values()].sort((a, b) => daysUntil(a.day, a.month) - daysUntil(b.day, b.month));
+      const sorted = birthdayEntries.sort((a, b) => daysUntil(a.day, a.month) - daysUntil(b.day, b.month));
 
       const lines = sorted.map(b => {
         const isToday = b.day === today.day && b.month === today.month;
@@ -192,15 +224,19 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
         .setTitle(copy.listTitle)
         .setDescription(lines.join("\n"))
         .setColor(0xff6b9d)
-        .setFooter({ text: copy.registered(birthdayMap.size) });
+        .setFooter({ text: copy.registered(birthdayEntries.length) });
 
       await message.reply({ embeds: [embed] });
       break;
     }
 
     case "channel": {
+      const guildId = message.guildId;
+      if (!guildId) {
+        await message.reply(copy.serverOnly);
+        return;
+      }
       const channel = message.mentions.channels.first() ?? message.channel;
-      const guildId = message.guildId ?? "__legacy__";
       guildBirthdayChannels.set(guildId, channel.id);
       persistGuildChannel(guildId, channel.id);
       await message.reply(copy.channelSet(channel.id));
@@ -210,14 +246,20 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
     case "supprimer":
     case "remove":
     case "delete": {
+      const guildId = message.guildId;
+      if (!guildId) {
+        await message.reply(copy.serverOnly);
+        return;
+      }
       const target = message.mentions.users.first() ?? message.author;
-      const entry = birthdayMap.get(target.id);
+      const entries = guildBirthdayMap.get(guildId);
+      const entry = entries?.get(target.id);
       if (!entry) {
         await message.reply(copy.notFound);
         return;
       }
-      birthdayMap.delete(target.id);
-      persistBirthday(target.id, null);
+      entries!.delete(target.id);
+      await persistBirthdayEntries(guildId);
       await message.reply(copy.removed(entry.userName));
       break;
     }
@@ -240,30 +282,12 @@ async function checkBirthdays(client: Client): Promise<void> {
   const now = new Date();
   const today = { day: now.getDate(), month: now.getMonth() + 1 };
 
-  let todayBirthdays: BirthdayEntry[];
-
-  if (isDbReady()) {
-    const userData = await getUsersWithBirthday(today.day, today.month);
-    todayBirthdays = userData
-      .filter(u => u.birthday)
-      .map(u => ({
-        userId: (u.questProfile as { userId?: string } | undefined)?.userId ?? "",
-        userName: u.birthday!.userName,
-        day: u.birthday!.day,
-        month: u.birthday!.month,
-      }));
-  } else {
-    todayBirthdays = [...birthdayMap.values()].filter(
-      b => b.day === today.day && b.month === today.month,
-    );
-  }
-
-  if (todayBirthdays.length === 0) return;
-
   for (const [guildId, channelId] of guildBirthdayChannels) {
     const channel = client.channels.cache.get(channelId);
     if (!channel?.isTextBased()) continue;
     const copy = getBirthdayCopy(getLang(guildId === "__legacy__" ? null : guildId));
+    const todayBirthdays = getGuildBirthdayEntries(guildBirthdayMap, guildId)
+      .filter(b => b.day === today.day && b.month === today.month);
 
     for (const b of todayBirthdays) {
       const emoji = BIRTHDAY_GIFS[Math.floor(Math.random() * BIRTHDAY_GIFS.length)];

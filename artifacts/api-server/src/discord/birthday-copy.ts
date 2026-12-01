@@ -3,6 +3,7 @@ import type { UserLang } from "./user-lang-store.js";
 export interface BirthdayCopy {
   addUsage: string;
   invalidDate: string;
+  serverOnly: string;
   saved: (displayName: string, date: string) => string;
   empty: string;
   todayBadge: string;
@@ -31,6 +32,7 @@ const FR_MONTHS = [
 const ENGLISH: BirthdayCopy = {
   addUsage: "❌ Usage: `!birthday add DD/MM [@user]`",
   invalidDate: "❌ Invalid date. Use the format `DD/MM`, e.g. `!birthday add 25/12`",
+  serverOnly: "❌ Birthday lists and announcements are managed separately in each server. Use this command in the server where you want the birthday registered.",
   saved: (name, date) => `🎂 Birthday saved! **${name}** — **${date}** 🎉`,
   empty: "📋 No birthdays registered yet!",
   todayBadge: " 🎉 **TODAY!**",
@@ -56,6 +58,7 @@ const ENGLISH: BirthdayCopy = {
 const FRENCH: BirthdayCopy = {
   addUsage: "❌ Utilisation : `!birthday add DD/MM [@membre]`",
   invalidDate: "❌ Date invalide. Utilise le format `DD/MM`, par exemple `!birthday add 25/12`.",
+  serverOnly: "❌ Les anniversaires et leurs annonces sont séparés par serveur. Utilise cette commande dans le serveur où tu veux enregistrer l’anniversaire.",
   saved: (name, date) => `🎂 Anniversaire enregistré ! **${name}** — **${date}** 🎉`,
   empty: "📋 Aucun anniversaire enregistré pour le moment !",
   todayBadge: " 🎉 **AUJOURD’HUI !**",

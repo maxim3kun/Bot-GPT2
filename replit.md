@@ -133,6 +133,9 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!schedule list` / `/schedule list` — voir les messages planifiés
 - `!schedule cancel <ID>` / `/schedule cancel id:<ID>` — annuler
 
+### Anniversaires
+- Les inscriptions, listes et annonces sont propres à chaque serveur. Un anniversaire ancien sans serveur associé n’est pas diffusé automatiquement ; il faut le réenregistrer dans le serveur voulu.
+
 ### Aide
 - `!help` / `!help fr` / `!help es` — aide paginée
 
