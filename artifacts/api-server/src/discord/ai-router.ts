@@ -53,7 +53,7 @@ const RESEARCH_TERMS = [
   "version actuelle", "mise à jour", "mise a jour", "source", "cherche sur internet",
   "recherche sur internet", "regarde sur internet", "regarder sur internet",
   "sur internet", "sur le web", "vérifie en ligne", "verifie en ligne",
-  "estimation", "statistique", "chiffres", "nombre de morts", "combien de morts",
+  "estimation", "statistique", "statistics", "chiffres", "nombre de morts", "combien de morts",
   "nombre de victimes", "combien de victimes", "plus de morts", "bilan humain", "décès", "victimes civiles",
   "death toll", "death count", "number of deaths", "how many people died",
   "casualties", "fatalities", "reported deaths", "empreinte carbone", "émission carbone",
