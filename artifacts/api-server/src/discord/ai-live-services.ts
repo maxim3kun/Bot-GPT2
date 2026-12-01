@@ -17,6 +17,8 @@ export function liveServiceKind(text: string): LiveServiceKind {
   if (/\b(?:football|soccer|match(?:s)? de foot|match(?:s)? de football|prochain(?:e)?s? match(?:s)?|next match|resultat(?:s)? de foot|score(?:s)? de foot|fixtures?)\b/.test(value) ||
       /\b(?:score|scores|resultat|resultats|result|results?|match|matches|calendrier|classement|classements|standings?|league table|ranking|rankings|tabelle)\b/.test(value) &&
         isSupportedFootballQuery(text)) return "football";
+  if (/\b(?:when (?:does|will) .+ (?:play|playing|kick off)|what time (?:does|will) .+ (?:play|kick off)|when is .+ playing|quand (?:joue|jouera|va jouer)|a quelle heure (?:joue|jouera))\b/.test(value) &&
+      isSupportedFootballQuery(text)) return "football";
   return null;
 }
 

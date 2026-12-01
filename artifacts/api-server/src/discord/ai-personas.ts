@@ -43,7 +43,8 @@ import { logger } from "../lib/logger.js";
 import { isBotOwner } from "./owner.js";
 import { formatSearchContext } from "../lib/web-search.js";
 import { recordModuleSuccess, reportModuleFailure } from "./module-technician.js";
-import { classifyAiMessage } from "./ai-router.js";
+import { classifyAiMessage, currentTimeAnswer } from "./ai-router.js";
+import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "./ai-completion-quality.js";
 import { splitAiAnswer } from "./ai-answer-format.js";
 import {
@@ -58,7 +59,7 @@ import { buildBotCommandContext } from "./ai-command-context.js";
 import { getPrefix } from "./prefix-store.js";
 import { handleAiActionRequest } from "./ai-actions.js";
 import { handlePublicTransportRequest } from "./public-transport.js";
-import { handleTransportDialogue } from "./transport-dialogue.js";
+import { authorizeTransport, handleTransportDialogue } from "./transport-dialogue.js";
 import { handleWeatherDialogue } from "./weather-dialogue.js";
 import { createReliableCompletion } from "./ai-reliable-completion.js";
 import { shouldSkipConversation } from "./ai-conversation-policy.js";
@@ -256,7 +257,7 @@ function rememberPersonaConversationTurn(key: string, prompt: string, answer: st
   }
 }
 
-async function currentPersonaTimeContext(userId: string, language: UserLang): Promise<string> {
+async function currentPersonaTimeContext(userId: string, language: UserLang, timeQuery?: string): Promise<string> {
   const savedTimezone = await getAiTimezone(userId);
   const timezone = savedTimezone?.timezone ?? "Europe/Paris";
   const currentTime = new Intl.DateTimeFormat(language, {
@@ -268,7 +269,10 @@ async function currentPersonaTimeContext(userId: string, language: UserLang): Pr
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date());
-  return `Authoritative current local date and time: ${currentTime}. Use it when referring to morning, afternoon, evening, today, or the user's day; do not guess from the conversation or server clock. This is internal context: do not mention any city, country, or time zone unless the user asks. When asked how the day went while it is still morning, do not describe a completed day; say the day is just starting and ask how theirs is going. Do not invent real-world activities.`;
+  const explicitTime = timeQuery
+    ? currentTimeAnswer(timeQuery, savedTimezone?.place, language)
+    : "";
+  return `Authoritative current local date and time: ${currentTime}. Use it when referring to morning, afternoon, evening, today, or the user's day; do not guess from the conversation or server clock. This is internal context: do not mention any city, country, or time zone unless the user asks. When asked how the day went while it is still morning, do not describe a completed day; say the day is just starting and ask how theirs is going. Do not invent real-world activities.${explicitTime ? `\n\nExact answer for the user's explicit time question: ${explicitTime}. Use this value; do not recalculate or replace it.` : ""}`;
 }
 
 function safeName(name: string): string {
@@ -1477,7 +1481,9 @@ async function respondWithPersona(
     rememberPersonaConversationTurn(historyKey, prompt, arithmeticReply);
     return;
   }
-  if (await handleWeatherDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
+  const multiIntent = classifyMultiIntentQuestion(prompt);
+  if (!multiIntent &&
+    await handleWeatherDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
   if (await handleTransportDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
   if (await handleAiActionRequest(message, prompt, openai, responseLanguage, { personaId: persona.id })) return;
   if (!openai) {
@@ -1485,6 +1491,7 @@ async function respondWithPersona(
     return;
   }
 
+  if (multiIntent?.weatherQuery && !await authorizeTransport(message, responseLanguage)) return;
   if (await handlePublicTransportRequest(message, prompt, responseLanguage)) return;
   // Typing is cosmetic. A Discord REST timeout must not cancel the persona's answer.
   if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
@@ -1497,6 +1504,7 @@ async function respondWithPersona(
   const needsResearch = classifyAiMessage(prompt).needsResearch;
   // Only the current request is sent to search, never private learned memories.
   const research = await researchForTurn(message, prompt, recentConversation, needsResearch, prompt, responseLanguage);
+  if (multiIntent?.weatherQuery && !await authorizeTransport(message, responseLanguage)) return;
   if (research.immediateReply) {
     await safeReply(message, research.immediateReply);
     rememberPersonaConversationTurn(historyKey, prompt, research.immediateReply);
@@ -1512,7 +1520,11 @@ Use this evidence only for real-world claims that need checking. Source links ar
 If the evidence does not support a requested figure or comparison, say you cannot verify it. Stay in character, not in a generic expert role.`
       : "Web research was attempted but returned no usable evidence. Stay in character and say you cannot verify the requested facts or estimate. Do not supply guessed figures, cite sources, or claim the search succeeded."
     : "No web search was performed. Do not claim to have checked the Internet or invent sources.";
-  const timeContext = await currentPersonaTimeContext(message.author.id, responseLanguage);
+  const timeContext = await currentPersonaTimeContext(
+    message.author.id,
+    responseLanguage,
+    classifyMultiIntentQuestion(prompt)?.timeQuery,
+  );
   const memoryGuidance = hasPersonaLearningConsent(persona, message.author.id)
     ? "This speaker has opted into persistent persona learning. The supplied personal memories are ranked summaries, not a verbatim archive."
     : `This speaker has not enabled persistent persona learning. If asked how to enable it, explain that they can use \`${getPrefix(message.guildId)}persona learn ${safeName(persona.name)} confirm\`.`;

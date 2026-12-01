@@ -483,6 +483,81 @@ test("football answers separate fresh fixtures from final scores and reject stal
   assert.match(unavailable.immediateReply!, /essayé de vérifier le football sur Internet/);
 });
 
+test("combined football and weather research returns both data sources", async () => {
+  const now = new Date("2026-11-14T12:00:00.000Z");
+  const question = "Météo à Paris demain et prochain match du PSG en Ligue 1";
+  let weatherQuery = "";
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    question,
+    "fr",
+    async () => [],
+    async () => new Response(JSON.stringify({
+      leagues: [{ calendar: ["2026-11-20T19:45:00Z"] }],
+      events: [{
+        id: "psg-test",
+        date: "2026-11-20T19:45:00Z",
+        links: [{ href: "https://www.espn.com/soccer/match/psg-test" }],
+        competitions: [{
+          competitors: [
+            { homeAway: "home", score: "", team: { displayName: "Paris Saint-Germain" } },
+            { homeAway: "away", score: "", team: { displayName: "Olympique de Marseille" } },
+          ],
+          status: { type: { state: "pre", completed: false, detail: "Scheduled", shortDetail: "NS" } },
+        }],
+      }],
+    }), { status: 200 }),
+    () => now,
+    async (query) => {
+      weatherQuery = query;
+      return {
+        evidence: {
+          title: "MET Norway forecast",
+          url: "https://api.met.no/weatherapi/locationforecast/2.0/documentation",
+          snippet: "Forecast for Paris.",
+          content: "Verified weather forecast for Paris: 12 °C, light rain.",
+        },
+      };
+    },
+  );
+
+  assert.match(weatherQuery, /Paris/);
+  assert.equal(result.results.length, 2);
+  assert.ok(result.results.some((item) => /PSG|Paris Saint-Germain/.test(item.title)));
+  assert.ok(result.results.some((item) => /weather forecast for Paris/.test(item.content ?? "")));
+  assert.match(result.guidance, /Answer all requested topics together/);
+});
+
+test("combined research can answer verified weather when football data is unavailable", async () => {
+  const question = "Météo à Paris demain et prochain match du Real Salt Lake";
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    question,
+    "fr",
+    async () => [],
+    async () => { throw new Error("Unsupported competition"); },
+    () => new Date("2026-11-14T12:00:00.000Z"),
+    async () => ({
+      evidence: {
+        title: "MET Norway forecast",
+        url: "https://api.met.no/weatherapi/locationforecast/2.0/documentation",
+        snippet: "Forecast for Paris.",
+        content: "Verified weather forecast for Paris: 12 °C, light rain.",
+      },
+    }),
+  );
+
+  assert.equal(result.immediateReply, undefined);
+  assert.equal(result.results.length, 1);
+  assert.match(result.guidance, /Le football n’a pas pu être vérifié/);
+});
+
 test("football coverage includes more divisions and verified public league tables", async () => {
   const now = new Date("2026-11-14T12:00:00.000Z");
   assert.equal(classifyAiMessage("Quel est le classement de Ligue 2 ?").needsResearch, true);

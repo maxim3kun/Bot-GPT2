@@ -8,7 +8,11 @@ import { readAccessibleReference } from "./ai-speaker-context.js";
 import { isLatestNewsRequest } from "./ai-router.js";
 import { researchNotice } from "./ai-research-i18n.js";
 import { isCurrentGameOverviewRequest } from "./ai-router.js";
+import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchGuidance, travelResearchKind } from "./ai-travel-research.js";
+import { WeatherConversation } from "./weather-conversation.js";
+import { weatherTurn } from "./weather-intent.js";
+import { WEATHER_SOURCE } from "./met-weather.js";
 import {
   fetchCurrencyEvidence, fetchQuebecTvScheduleEvidence, fetchTvScheduleEvidence, findTvCountry,
   formatLiveLookupFailure, noTvListingsReply, hasExplicitTvCountry, isQuebecTvRequest, liveServiceGuidance,
@@ -25,6 +29,61 @@ export interface TurnResearch {
   immediateReply?: string;
 }
 
+export interface CompositeWeatherLookupResult {
+  evidence?: WebSearchResult;
+  status?: string;
+}
+
+export type CompositeWeatherLookup = (
+  query: string,
+  language: string,
+) => Promise<CompositeWeatherLookupResult>;
+
+const compositeWeatherConversation = new WeatherConversation();
+let compositeWeatherRequestId = 0;
+
+async function lookupCompositeWeather(
+  query: string,
+  language: string,
+): Promise<CompositeWeatherLookupResult> {
+  const request = weatherTurn(query);
+  if (!request) return {
+    status: language === "fr"
+      ? "Je n’ai pas pu extraire la demande météo."
+      : "I couldn't interpret the weather request.",
+  };
+
+  try {
+    const scope = `multi-topic:${++compositeWeatherRequestId}`;
+    try {
+      const reply = await compositeWeatherConversation.reply(scope, query, language, request);
+      const content = reply.content?.trim();
+      if (!content) return {
+        status: language === "fr"
+          ? "Aucune prévision météo vérifiée n’a été obtenue."
+          : "No verified weather forecast was returned.",
+      };
+      if (reply.question || !content.includes("[MET Norway]")) return { status: content };
+      return {
+        evidence: {
+          title: language === "fr" ? "Prévisions MET Norway" : "MET Norway forecast",
+          url: WEATHER_SOURCE,
+          snippet: content.slice(0, 400),
+          content,
+        },
+      };
+    } finally {
+      compositeWeatherConversation.clear(scope);
+    }
+  } catch {
+    return {
+      status: language === "fr"
+        ? "La source météo n’a pas répondu avec des données vérifiables."
+        : "The weather source did not return verifiable data.",
+    };
+  }
+}
+
 function unavailableGameResearchReply(language: string): string {
   return language === "fr"
     ? "J’ai essayé de rechercher des informations actuelles sur GTA 6, mais aucune source exploitable n’a été récupérée. Je préfère ne pas ressortir d’anciennes informations comme si elles étaient à jour."
@@ -34,6 +93,7 @@ function unavailableGameResearchReply(language: string): string {
 export async function researchForTurn(
   message: Message, text: string, history: HistoryTurn[], requested: boolean, query: string, language: string,
   search: typeof searchWeb = searchWeb, fetcher: typeof fetch = fetch, clock: () => Date = () => new Date(),
+  weatherLookup: CompositeWeatherLookup = lookupCompositeWeather,
 ): Promise<TurnResearch> {
   let correction: CorrectionContext | undefined;
   if (isFactualCorrection(text)) {
@@ -98,6 +158,62 @@ export async function researchForTurn(
     }
   }
   if (liveKind === "football") {
+    const multiIntent = classifyMultiIntentQuestion(correction?.question ?? text);
+    if (multiIntent) {
+      const weatherPromise: Promise<CompositeWeatherLookupResult> = multiIntent.weatherQuery
+        ? weatherLookup(multiIntent.weatherQuery, language).catch(() => ({
+            status: language === "fr"
+              ? "La source météo n’a pas répondu avec des données vérifiables."
+              : "The weather source did not return verifiable data.",
+          }))
+        : Promise.resolve({});
+      const [weather, football] = await Promise.all([
+        weatherPromise,
+        (async (): Promise<{ results: WebSearchResult[]; status?: string }> => {
+          try {
+            const results = await fetchFootballEvidence(multiIntent.footballQuery, now, fetcher);
+            if (results?.length) return { results };
+          } catch {
+            // Try the existing web-search fallback before reporting a partial answer.
+          }
+          try {
+            const results = prepareEvidence(
+              await search(multiIntent.footballQuery, { verify: true }),
+              now.getTime(),
+              multiIntent.footballQuery,
+            );
+            if (results.length) return {
+              results,
+              status: "The football evidence is from general web search, not a guaranteed live feed.",
+            };
+          } catch {
+            // Report the missing football result alongside any other successful topic.
+          }
+          return {
+            results: [],
+            status: language === "fr"
+              ? "Le football n’a pas pu être vérifié avec les sources disponibles."
+              : "Football information could not be verified with the available sources.",
+          };
+        })(),
+      ]);
+
+      const statuses = [
+        football.status,
+        weather.status ? `${language === "fr" ? "Météo non vérifiée" : "Weather not verified"}: ${weather.status}` : undefined,
+      ].filter(Boolean);
+      return {
+        results: [...football.results, ...(weather.evidence ? [weather.evidence] : [])],
+        correction,
+        guidance: [
+          "Answer all requested topics together, but keep their facts clearly separated. Use only the verified evidence below and the deterministic time context, if present. If one topic has no verified result, say so briefly and still answer the topics that do have evidence. Do not fill gaps from memory.",
+          liveServiceGuidance("football", checkedOn, language),
+          football.status?.startsWith("The football evidence") ? football.status : undefined,
+          ...statuses,
+        ].filter(Boolean).join("\n"),
+      };
+    }
+
     const fallbackFootballSearch = async (): Promise<TurnResearch> => {
       try {
         const results = prepareEvidence(await search(liveQuery, { verify: true }), now.getTime(), liveQuery);
