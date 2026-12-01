@@ -28,7 +28,10 @@ const place = (s: string | undefined) => s?.split(/[?!;]/)[0]?.replace(temporalT
 
 export function travelTurn(input: string): TravelTurn {
   const clean = input.replace(/<@!?\d+>/g, " ").replace(/\s+/g, " ").trim(), n = placeKey(clean);
-  const request = /\b(?:itineraire|trajet|quel(?:le)?(?: est)?(?: le)? chemin|meilleur moyen|meilleur mode|plus rapide|comment.*(?:aller|rendre|rejoindre)|je\s+(?:dois|veux|souhaite)\s+(?:aller|me rendre)|chemin.*(?:prendre|suivre)|quelles? correspondances?|compare[r]?|comparaison|combien de temps|route from|directions to|best way|fastest|how.*(?:get|go|travel).*(?:to|from)|(?:which|what).*(?:route|way))\b/.test(n) ||
+  const travelObject = /\b(?:trajets?|itineraires?|routes?|transports?|bus|metros?|rer|trams?|trains?|voiture|auto|a pied|velo|aller|rendre|rejoindre|travel|journey|commute|transit|car|driving|walking|cycling)\b/.test(n);
+  const travelComparison = /\b(?:compare|comparer|comparaison|comparison)\b/.test(n) && travelObject;
+  const request = /\b(?:itineraire|trajet|quel(?:le)?(?: est)?(?: le)? chemin|meilleur moyen|meilleur mode|plus rapide|comment.*(?:aller|rendre|rejoindre)|je\s+(?:dois|veux|souhaite)\s+(?:aller|me rendre)|chemin.*(?:prendre|suivre)|quelles? correspondances?|combien de temps|route from|directions to|best way|fastest|how.*(?:get|go|travel).*(?:to|from)|(?:which|what).*(?:route|way))\b/.test(n) ||
+    travelComparison ||
     /\b(?:metro|rer|bus|tram|train|ligne)\b/.test(n) && /\b(?:comment.*(?:prendre|emprunter)|quell?e?s?.*(?:prendre|emprunter)|quelle direction)\b/.test(n);
   const service = /\b(?:mon service|je (?:prends?|commence) (?:mon )?service|je travaille)\b/.test(n);
   const origin = place(clean.match(/\b(?:je\s+(?:prends?|prend|vais\s+prendre|monte)|j['’]embarque)\s+(?:dans\s+)?(?:le\s+)?(?:m[eé]tro|bus|train|tram(?:way)?)\s+(?:à|a|au|depuis|de)\s+(.+)$/i)?.[1]
@@ -45,15 +48,18 @@ export function travelTurn(input: string): TravelTurn {
   const line = clean.match(/\b(?:ligne|line)\s*(\d{1,2}(?:bis)?)\b/i)?.[1]?.toLowerCase();
   const stationQuestion = !!line && /\b(?:stations?|arrets?|stops?)\b/.test(n) &&
     /\b(?:combien|nombre|how many|compte|y a|there are|\d+)\b/.test(n);
-  const bare = clean.length >= 2 && clean.length <= 140 && !/[?!]/.test(clean) && !isTravelTimeReply(clean) &&
+  const sentenceLike = /^(?:peut[- ]on|peux[- ]tu|pourrais[- ]tu|est[- ]ce (?:que )?|qui (?:est|sont|sera|seraient)|selon toi|dis[- ]moi|what|who|why|how|can you|could you|tell me|do you)\b/.test(n);
+  const bare = clean.length >= 2 && clean.length <= 140 && !/[?!]/.test(clean) && !sentenceLike && !isTravelTimeReply(clean) &&
     !/\b(?:merci|salut|bonjour|bonsoir|hello|thanks|oui|non|yes|no|pourquoi|parle|aide|help)\b/.test(n)
     ? place(clean) : undefined;
   const car = /\b(?:en voiture|en auto|by car|driving|(?:trajet|itineraire|route) (?:voiture|car))\b/.test(n) || /^(?:voiture|auto|car)$/.test(n);
   const walk = /\b(?:a pied|on foot|walking|walk)\b/.test(n);
   const transit = /\b(?:metro|rer|bus|train|tram|transports?|public transit)\b/.test(n) || n === "transit";
   const bike = /\b(?:a velo|en velo|cycling|by bike|bicycle)\b/.test(n);
-  const compare = /\b(?:compare|comparer|comparaison|meilleur moyen|meilleur mode|plus rapide|best way|fastest|toutes? les options|tous les modes|all modes|compare modes)\b/.test(n) ||
-    [car, walk, bike, transit].filter(Boolean).length > 1;
+  const connectedModes = [car, walk, bike, transit].filter(Boolean).length > 1 && /\b(?:ou|or|et|and)\b/.test(n);
+  const compare = travelComparison ||
+    /\b(?:meilleur moyen|meilleur mode|plus rapide|best way|fastest|toutes? les options|tous les modes|all modes|compare modes)\b/.test(n) && travelObject ||
+    connectedModes;
   return {
     request: request || !!(origin && destination) || !!(pair?.[1] && pair?.[2]),
     origin: arrow ? place(arrow[1]) : pair?.[1] ? place(pair[1]) : origin ?? place(singleFrom),

@@ -79,6 +79,12 @@ Use an official journey calculator as the authority for routes and connections, 
 
 **How to apply:** Keep departure and destination roles explicit across turns, isolate temporary context by server/channel/member/persona, and recheck criticism with the provider without automatically agreeing. Keep timetable coverage separate from the narrower geographic coverage of an available route calculator.
 
+Generic comparisons must not enter the transport flow. Require a clear transport subject for comparative journey intent, and do not turn a sentence-like unrelated question into a place answer just because an incomplete route session exists.
+
+**Why:** The bot treated a question comparing Hamas and Netanyahu as an itinerary request and asked for departure and arrival locations.
+
+**How to apply:** Keep transport keywords or mode comparison context in the intent check. During an active route dialogue, accept concise place/mode/time replies, but let unrelated questions return to normal AI handling.
+
 ## Address-search ranking
 
 The national address search can rank a street named after a city above the municipality itself. A bare “Beauvais” lookup returned a street in Guichen, while “Beauvais Amiens” returned streets in Amiens.

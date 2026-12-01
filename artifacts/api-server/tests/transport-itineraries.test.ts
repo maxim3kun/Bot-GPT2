@@ -42,6 +42,22 @@ test("new transport statement alone does not invent a destination", async () => 
   const c = new TransportConversation(provider().api, () => NOW);
   assert.equal(await c.reply("other", SECOND, "fr"), null);
 });
+test("a political comparison is not treated as a journey or as a pending place answer", async () => {
+  const politicalQuestion = "Peut on comparer le Hamas à Netanyahou et selon toi qui est le plus dangereux et dis moi les motifs s'il te plaît";
+  const turn = travelTurn(politicalQuestion);
+  assert.equal(turn.request, false);
+  assert.equal(turn.mode, undefined);
+  assert.equal(turn.bare, undefined);
+
+  const c = new TransportConversation(provider().api, () => NOW);
+  assert.match(content(await c.reply("s", "Quel trajet ?", "fr")), /départ et ton arrivée/i);
+  assert.equal(await c.reply("s", politicalQuestion, "fr", true), null);
+
+  const d = message();
+  const handle = createTransportDialogue(c, async () => true);
+  assert.equal(await handle(d.m, politicalQuestion, "fr"), false);
+  assert.equal(d.replies.length, 0);
+});
 test("missing both endpoints asks for both", async () => {
   const c = new TransportConversation(provider().api, () => NOW);
   assert.match(content(await c.reply("s", "Quel trajet prendre ?", "fr")), /départ et ton arrivée/);
