@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatBirthdayDate, getBirthdayCopy } from "../src/discord/birthday-copy.js";
-import { getGuildBirthdayEntries } from "../src/discord/birthday-scope.js";
+import { getGuildBirthdayEntries, parseLegacyBirthdayCommand } from "../src/discord/birthday-scope.js";
 
 test("Birthday command and announcements have French copy", () => {
   const copy = getBirthdayCopy("fr");
@@ -35,4 +35,17 @@ test("birthday lists and announcements can only read entries for the requested g
   assert.deepEqual(getGuildBirthdayEntries(byGuild, "guild-a"), [sharedUser]);
   assert.deepEqual(getGuildBirthdayEntries(byGuild, "guild-b"), [otherUser]);
   assert.deepEqual(getGuildBirthdayEntries(byGuild, "guild-c"), []);
+});
+
+test("legacy birthday commands identify the user and exact date without inferring a server", () => {
+  assert.deepEqual(
+    parseLegacyBirthdayCommand("!anniversaire add 26/08", "user-1", ["!"]),
+    { userId: "user-1", userName: "", day: 26, month: 8 },
+  );
+  assert.deepEqual(
+    parseLegacyBirthdayCommand("?b add 4-2 <@!12345>", "user-1", ["?", "!"]),
+    { userId: "12345", userName: "", day: 4, month: 2 },
+  );
+  assert.equal(parseLegacyBirthdayCommand("!birthday add 32/02", "user-1", ["!"]), null);
+  assert.equal(parseLegacyBirthdayCommand("I was born 26/08", "user-1", ["!"]), null);
 });
