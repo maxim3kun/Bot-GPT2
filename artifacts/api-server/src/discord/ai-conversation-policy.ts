@@ -5,10 +5,28 @@ export const CONVERSATION_GUIDANCE =
   "Resolve who is being discussed BEFORE requesting project details. With multiple mentioned people, 'lui/him/her' never means all of them. " +
   "Example: '@Alex @Sam Tu peux lui expliquer notre projet ?' -> 'Tu parles d’Alex ou de Sam ?' " +
   "For ordinary conversation, answer directly in 1–3 short sentences; add detail when the user asks or the subject needs it. Avoid repeating the question or adding unnecessary caveats. " +
+  "Treat hypotheticals as hypotheticals unless the user clearly says they did the act. Interpret a simple acknowledgement in the context of your immediately previous reply, not as a confession or a new claim. Do not praise honesty or moralize unless the user clearly admits the relevant action. " +
   "A greeting deserves a reply. A useful criticism, disagreement, or a request containing profanity still deserves help. " +
   "Condescension alone is not a reason for silence. If a user is condescending, stay brief and in character; a light, non-hostile quip is fine, but never retaliate, insult, humiliate, or threaten. Answer any useful request directly. " +
   "For pure abuse directed at you, or a short acknowledgement requiring no follow-up, you MAY choose_silence. " +
   "Silence is optional, not a substitute for answering a substantive question or explaining a real limitation.";
+
+export function creatorIdentityAcknowledgementReply(
+  text: string,
+  history: { role: string; content: string }[],
+  language: string,
+): string | null {
+  const normalizedText = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
+  const acknowledgesIdentity = /^(?:oui|ouais|yes|yeah)\b.{0,80}\b(?:je le sais|je sais|c'est moi|i know|it's me|it is me)\b/.test(normalizedText);
+  if (!acknowledgesIdentity) return null;
+  const lastAssistant = [...history].reverse().find((turn) => turn.role === "assistant")?.content ?? "";
+  const normalizedAssistant = lastAssistant.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (!/\b(?:cre[eé]|developpe|created|developed)\b.{0,100}\b(?:par|maxime|creator|founder)\b/.test(normalizedAssistant)) {
+    return null;
+  }
+  return language === "fr" ? "Oui, je sais 😅 Je le rappelais juste." : "Right, I know 😅 I was just stating it.";
+}
 
 export function isCondescendingRemark(text: string): boolean {
   const unquoted = text

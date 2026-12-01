@@ -60,7 +60,9 @@ import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.j
 import { handleAiPersonaNaturalMessage } from "./discord/ai-personas.js";
 import { moderateMentionedMessage } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
-import { RELEASE_CHRONOLOGY_GUIDANCE } from "./discord/ai-research-policy.js";
+import {
+  RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
+} from "./discord/ai-research-policy.js";
 import { attachAnswerDetailsCollector, buildAnswerDetailsRow, generateAnswerDetails, shouldOfferAnswerDetails } from "./discord/ai-answer-details.js";
 import { createSearchSourceButton, getSearchSources, sourcesForDisplay } from "./discord/ai-research-sources.js";
 import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
@@ -73,7 +75,9 @@ import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
 import { registerAiFeedback, trackAiReplies } from "./discord/ai-feedback.js";
 import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
 import { startTechnicianDigest } from "./discord/technician-digest.js";
-import { shouldSkipConversation, stripBotMention } from "./discord/ai-conversation-policy.js";
+import {
+  creatorIdentityAcknowledgementReply, shouldSkipConversation, stripBotMention,
+} from "./discord/ai-conversation-policy.js";
 import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from "./discord/ai-speaker-context.js";
 import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
@@ -610,11 +614,15 @@ export function startBot(): void {
           ? "J’ai vérifié les sources accessibles, mais elles ne permettent pas de confirmer une réponse fiable."
           : "I checked the available sources, but they don't support a reliable answer.";
       }
-      const verifiedSources = response.reviewedSources ?? webResults;
-      const reply = webResults.length ? normalizeResearchAnswer(rawReply) : rawReply;
+      const currentGameAnswer = isCurrentGameOverviewRequest(prompt)
+        ? verifiedCurrentGameOverviewAnswer(webResults, aiResponseLang) : null;
+      const verifiedSources = currentGameAnswer?.sources ?? response.reviewedSources ?? webResults;
+      const reply = webResults.length
+        ? normalizeResearchAnswer(currentGameAnswer?.text ?? rawReply) : rawReply;
       addToHistory(conversationKey(message), "assistant", reply);
       await replyWithAiAnswer(message, reply, verifiedSources, prompt, aiResponseLang, {
-        openai, messages, prompt, evidence: webResults, verifiedCalculations: response.verifiedCalculations ?? [],
+        openai, messages, prompt, evidence: currentGameAnswer?.sources ?? webResults,
+        verifiedCalculations: response.verifiedCalculations ?? [],
       });
       rememberConversationTurn(message, prompt, openai, false, reply);
     } catch (err) {
@@ -2010,13 +2018,17 @@ export function startBot(): void {
           messages,
         });
         if (response.intentionallySilent) return;
-        const verifiedSources = response.reviewedSources ?? webResults;
+        const currentGameAnswer = isCurrentGameOverviewRequest(userText)
+          ? verifiedCurrentGameOverviewAnswer(webResults, aiResponseLang) : null;
+        const verifiedSources = currentGameAnswer?.sources ?? response.reviewedSources ?? webResults;
         const rawReply = response.choices[0]?.message?.content
           ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
-        const reply = webResults.length ? normalizeResearchAnswer(rawReply) : rawReply;
+        const reply = webResults.length
+          ? normalizeResearchAnswer(currentGameAnswer?.text ?? rawReply) : rawReply;
         addToHistory(conversationKey(message), "assistant", reply);
         await replyWithAiAnswer(message, reply, verifiedSources, userText, aiResponseLang, {
-          openai, messages, prompt: userText, evidence: webResults, verifiedCalculations: response.verifiedCalculations ?? [],
+          openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
+          verifiedCalculations: response.verifiedCalculations ?? [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
       } catch (err) {
@@ -2035,6 +2047,14 @@ export function startBot(): void {
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
       if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
+      const identityAcknowledgement = creatorIdentityAcknowledgementReply(
+        userText, getAiHistory(conversationKey(message)), aiResponseLang,
+      );
+      if (identityAcknowledgement) {
+        addToHistory(conversationKey(message), "assistant", identityAcknowledgement);
+        await message.reply(identityAcknowledgement);
+        return;
+      }
       if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
         await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
@@ -2140,13 +2160,17 @@ export function startBot(): void {
           messages,
         });
         if (response.intentionallySilent) return;
-        const verifiedSources = response.reviewedSources ?? webResults;
+        const currentGameAnswer = isCurrentGameOverviewRequest(userText)
+          ? verifiedCurrentGameOverviewAnswer(webResults, aiResponseLang) : null;
+        const verifiedSources = currentGameAnswer?.sources ?? response.reviewedSources ?? webResults;
         const rawReply = response.choices[0]?.message?.content
           ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
-        const reply = webResults.length ? normalizeResearchAnswer(rawReply) : rawReply;
+        const reply = webResults.length
+          ? normalizeResearchAnswer(currentGameAnswer?.text ?? rawReply) : rawReply;
         addToHistory(conversationKey(message), "assistant", reply);
         await replyWithAiAnswer(message, reply, verifiedSources, userText, aiResponseLang, {
-          openai, messages, prompt: userText, evidence: webResults, verifiedCalculations: response.verifiedCalculations ?? [],
+          openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
+          verifiedCalculations: response.verifiedCalculations ?? [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
         rememberCollectiveTurn(message, userText, openai, botId);

@@ -36,6 +36,8 @@ import {
   isBullyToneStopRequest,
 } from "../src/discord/ai-bully-policy.js";
 import { AI_INTERACTION_BOUNDARIES } from "../src/discord/ai-interaction-boundaries.js";
+import { CONVERSATION_GUIDANCE } from "../src/discord/ai-conversation-policy.js";
+import { creatorIdentityAcknowledgementReply } from "../src/discord/ai-conversation-policy.js";
 import { generateCollectiveConversationSummary } from "../src/discord/ai-collective-memory.js";
 import { generateConversationSummary } from "../src/discord/ai-conversation-memory.js";
 import { shouldLearnCollectiveMemory } from "../src/discord/ai-conversation-memory-policy.js";
@@ -130,6 +132,24 @@ test("Bot interaction boundaries acknowledge the prior mistake and isolate each 
   assert.match(AI_INTERACTION_BOUNDARIES, /current speaker's own opted-in memories/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /do not use the creator's personal or romantic preferences.*evaluating consequences/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /relevant counterargument.*revise the conclusion when warranted/i);
+  assert.match(CONVERSATION_GUIDANCE, /Treat hypotheticals as hypotheticals/);
+  assert.match(CONVERSATION_GUIDANCE, /simple acknowledgement.*not as a confession/i);
+  assert.match(CONVERSATION_GUIDANCE, /Do not praise honesty or moralize unless the user clearly admits/i);
+});
+
+test("A creator's simple acknowledgment is not misread as a confession", () => {
+  const history = [{
+    role: "assistant",
+    content: "J’ai été créé et développé par Maxime, connu sous le pseudo Maxim3kun.",
+  }];
+  assert.equal(
+    creatorIdentityAcknowledgementReply("Oui mdr je sais c'est moi", history, "fr"),
+    "Oui, je sais 😅 Je le rappelais juste.",
+  );
+  assert.equal(creatorIdentityAcknowledgementReply("Si la tromperie vient de moi ?", history, "fr"), null);
+  assert.equal(creatorIdentityAcknowledgementReply("Oui mdr je sais c'est moi", [
+    { role: "assistant", content: "Je ne cautionne pas la tromperie." },
+  ], "fr"), null);
 });
 
 test("Collective memory accepts only public server messages that mention the bot", () => {

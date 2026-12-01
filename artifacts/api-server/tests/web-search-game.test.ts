@@ -1,7 +1,65 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatSearchContext, formatSearchSources, searchWeb } from "../src/lib/web-search.js";
-import { prepareEvidence, validateEvidenceReview } from "../src/discord/ai-research-policy.js";
+import {
+  prepareEvidence, validateEvidenceReview, verifiedCurrentGameOverviewAnswer,
+} from "../src/discord/ai-research-policy.js";
+
+test("GTA VI overviews use the current publisher announcement instead of a stale planned date", () => {
+  const current = {
+    title: "Grand Theft Auto VI Now Available",
+    url: "https://www.rockstargames.com/newswire/article/gta-vi-now-available",
+    snippet: "Grand Theft Auto VI is now available worldwide.",
+    content: "Today we are proud to announce that Grand Theft Auto VI is now available worldwide for PlayStation 5 and XBOX Series X|S.",
+    publishedAt: "2026-11-19T12:00:00Z",
+  };
+  const oldSchedule = {
+    title: "Grand Theft Auto VI is Now Set to Launch November 19, 2026",
+    url: "https://www.rockstargames.com/newswire/article/gta-vi-release-date",
+    snippet: "The previous launch announcement said November 19, 2026.",
+    content: "Grand Theft Auto VI will now release on Thursday, November 19, 2026.",
+    publishedAt: "2025-11-06T12:00:00Z",
+  };
+  const secondary = {
+    title: "Grand Theft Auto VI",
+    url: "https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI",
+    snippet: "GTA VI is now available.",
+    content: "Grand Theft Auto VI is now available worldwide.",
+  };
+  const answer = verifiedCurrentGameOverviewAnswer(
+    [oldSchedule, secondary, current],
+    "fr",
+    new Date("2026-11-30T18:00:00Z"),
+  );
+
+  assert.ok(answer);
+  assert.match(answer.text, /Au 30 novembre 2026/);
+  assert.match(answer.text, /disponible dans le monde entier sur PlayStation 5 et Xbox Series X\|S/);
+  assert.match(answer.text, /ancienne annonce indiquait une date prévue/);
+  assert.doesNotMatch(answer.text, /se contredisent/);
+  assert.equal(answer.sources.length, 2);
+  assert.ok(answer.sources.every((source) => source.url.includes("rockstargames.com")));
+});
+
+test("The deterministic GTA VI answer does not treat preorder or future pages as current availability", () => {
+  const result = verifiedCurrentGameOverviewAnswer([
+    {
+      title: "Grand Theft Auto VI now available for preorder",
+      url: "https://www.rockstargames.com/newswire/article/gta-vi-preorder",
+      snippet: "Pre-order now.",
+      content: "Grand Theft Auto VI is now available for pre-order.",
+    },
+    {
+      title: "Grand Theft Auto VI Now Available",
+      url: "https://www.take2games.com/ir/news/gta-vi-now-available",
+      snippet: "GTA VI is now available worldwide.",
+      content: "Grand Theft Auto VI is now available worldwide.",
+      publishedAt: "2027-01-01T00:00:00Z",
+    },
+  ], "fr", new Date("2026-11-30T18:00:00Z"));
+
+  assert.equal(result, null);
+});
 
 test("GTA VI searches do not use the seven-day news window and keep publisher evidence", async () => {
   const originalFetch = globalThis.fetch;
