@@ -491,7 +491,7 @@ export function startBot(): void {
       return;
     }
     if (route.intent === "creator") {
-      await message.reply(directCreatorAnswer(aiResponseLang));
+      await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
       return;
     }
     if (route.intent === "creator_preference") {
@@ -1943,7 +1943,7 @@ export function startBot(): void {
         return;
       }
       if (route.intent === "creator") {
-        await message.reply(directCreatorAnswer(aiResponseLang));
+        await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
         return;
       }
       if (route.intent === "creator_preference") {
@@ -2048,7 +2048,7 @@ export function startBot(): void {
       if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       const identityAcknowledgement = creatorIdentityAcknowledgementReply(
-        userText, getAiHistory(conversationKey(message)), aiResponseLang,
+        userText, getAiHistory(conversationKey(message)), aiResponseLang, isBotOwner(message.author.id),
       );
       if (identityAcknowledgement) {
         addToHistory(conversationKey(message), "assistant", identityAcknowledgement);
@@ -2080,7 +2080,7 @@ export function startBot(): void {
         return;
       }
       if (route.intent === "creator") {
-        await message.reply(directCreatorAnswer(aiResponseLang));
+        await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
         return;
       }
       if (route.intent === "creator_preference") {

@@ -15,7 +15,9 @@ export function creatorIdentityAcknowledgementReply(
   text: string,
   history: { role: string; content: string }[],
   language: string,
+  isConfiguredOwner: boolean,
 ): string | null {
+  if (!isConfiguredOwner) return null;
   const normalizedText = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
   const acknowledgesIdentity = /^(?:oui|ouais|yes|yeah)\b.{0,80}\b(?:je le sais|je sais|c'est moi|i know|it's me|it is me)\b/.test(normalizedText);

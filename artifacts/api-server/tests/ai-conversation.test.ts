@@ -143,13 +143,14 @@ test("A creator's simple acknowledgment is not misread as a confession", () => {
     content: "J’ai été créé et développé par Maxime, connu sous le pseudo Maxim3kun.",
   }];
   assert.equal(
-    creatorIdentityAcknowledgementReply("Oui mdr je sais c'est moi", history, "fr"),
+    creatorIdentityAcknowledgementReply("Oui mdr je sais c'est moi", history, "fr", true),
     "Oui, je sais 😅 Je le rappelais juste.",
   );
-  assert.equal(creatorIdentityAcknowledgementReply("Si la tromperie vient de moi ?", history, "fr"), null);
+  assert.equal(creatorIdentityAcknowledgementReply("Si la tromperie vient de moi ?", history, "fr", true), null);
+  assert.equal(creatorIdentityAcknowledgementReply("Oui mdr je sais c'est moi", history, "fr", false), null);
   assert.equal(creatorIdentityAcknowledgementReply("Oui mdr je sais c'est moi", [
     { role: "assistant", content: "Je ne cautionne pas la tromperie." },
-  ], "fr"), null);
+  ], "fr", true), null);
 });
 
 test("Collective memory accepts only public server messages that mention the bot", () => {

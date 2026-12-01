@@ -1,7 +1,10 @@
 import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
-import { classifyAiMessage, directCreatorPreferenceAnswer, isCurrentGameOverviewRequest, needsFallbackWebResearch } from "../src/discord/ai-router.js";
+import {
+  classifyAiMessage, directCreatorAnswer, directCreatorPreferenceAnswer, isCurrentGameOverviewRequest,
+  needsFallbackWebResearch,
+} from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
@@ -119,6 +122,9 @@ test("Actual creator questions still work", () => {
   for (const prompt of ["Qui t'a créé ?", "Qui t’a développé ?", "Qui est ton créateur ?", "Who created you?"]) {
     assert.equal(classifyAiMessage(prompt).intent, "creator", prompt);
   }
+  assert.equal(classifyAiMessage("Pourtant je suis ton créateur").intent, "creator");
+  assert.match(directCreatorAnswer("fr", true), /c’est toi/);
+  assert.match(directCreatorAnswer("fr", false), /créé et développé par \*\*Maxime\*\*/);
   assert.notEqual(classifyAiMessage("Qui est Einstein ?").intent, "creator");
 });
 

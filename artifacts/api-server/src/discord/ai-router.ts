@@ -400,7 +400,23 @@ export function directIdentityAnswer(language: UserLang = "en"): string {
   return answers[language];
 }
 
-export function directCreatorAnswer(language: UserLang = "en"): string {
+export function directCreatorAnswer(language: UserLang = "en", isConfiguredOwner = false): string {
+  if (isConfiguredOwner) {
+    const ownerAnswers: Record<UserLang, string> = {
+      en: "Yes, Maxime — you created me and still develop me as Maxim3kun.",
+      fr: "Oui, Maxime, c’est toi : tu m’as créé et tu continues à me développer sous le pseudo Maxim3kun.",
+      es: "Sí, Maxime, eres tú: me creaste y sigues desarrollándome como Maxim3kun.",
+      de: "Ja, Maxime, du hast mich als Maxim3kun geschaffen und entwickelst mich weiter.",
+      pt: "Sim, Maxime, foi você quem me criou e continua a me desenvolver como Maxim3kun.",
+      it: "Sì, Maxime, sei tu: mi hai creato e continui a svilupparmi come Maxim3kun.",
+      ja: "そう、Maxime、あなたがMaxim3kunとして私を作り、今も開発しているよ。",
+      nl: "Ja, Maxime, jij hebt me als Maxim3kun gemaakt en ontwikkelt me nog steeds.",
+      ru: "Да, Maxime, это ты создал меня под именем Maxim3kun и продолжаешь развивать.",
+      pl: "Tak, Maxime, to ty stworzyłeś mnie jako Maxim3kun i nadal mnie rozwijasz.",
+      tr: "Evet Maxime, Maxim3kun olarak beni sen oluşturdun ve geliştirmeye devam ediyorsun.",
+    };
+    return ownerAnswers[language];
+  }
   const answers: Record<UserLang, string> = {
     en: "I was created and developed by **Maxime**, also known as **Maxim3kun**. I’m the MaximeGPT Discord bot.",
     fr: "J’ai été créé et développé par **Maxime**, connu sous le pseudo **Maxim3kun**. Je suis le bot Discord MaximeGPT.",

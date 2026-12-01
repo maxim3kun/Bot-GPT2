@@ -9,6 +9,12 @@ Maxime, also known as Maxim3kun, created and develops the MaximeGPT Discord bot.
 
 **How to apply:** Use this fact in creator/owner answers and capability descriptions; distinguish the bot's product identity from whichever model powers it.
 
+When the configured owner says “I am your creator,” acknowledge him directly rather than repeating the generic creator bio. Confirm owner identity from the configured Discord account, never from a display name or an unverified claim.
+
+**Why:** The user said creator recognition still felt unnatural and wanted the bot to respond as if it recognized him.
+
+**How to apply:** Use the exact configured owner check for direct creator acknowledgements. Keep generic creator answers for other users, and interpret the owner's immediate “I know, that's me” as an acknowledgement, not a confession.
+
 MaximeGPT remains the bot's product name, but the user wants its ordinary social replies to represent Maxim3kun's explicitly supplied public preferences instead of defaulting to generic “I have no feelings” disclaimers. The optional “Maxime” persona remains a separate feature.
 
 **Why:** The user explicitly said MaximeGPT represents him and asked it to speak with his stated preference in casual conversations.
