@@ -164,6 +164,7 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Actions naturelles : transports, musique et jeux
 - Les demandes explicites sont reconnues localement et validées par une liste fermée d’actions typées. Aucun texte de commande généré par le modèle n’est exécuté; une demande multiple, citée, descriptive ou hypothétique ne déclenche pas une partie des actions.
+- Les demandes de transport claires restent locales. Un triage Groq `gpt-oss-20b` de 70 tokens maximum n’est utilisé que pour une demande explicite mais ambiguë; il ne renvoie qu’une intention de la liste autorisée et peut seulement demander une précision, jamais lancer un outil. Une session de trajet n’accepte que des lieux courts reconnus ou un choix de mode explicite.
 - Le navigateur d’horaires reçoit une recherche structurée (France/Québec, bus/métro/tram/train, localité et ligne éventuelles). Les itinéraires et correspondances restent confiés au calculateur officiel.
 - L’audio utilise les fonctions existantes : recherche YouTube, radios configurées, pause/reprise, suivant, arrêt, file et titre courant. Les recherches YouTube sont liées au demandeur et au message, et les droits sont revérifiés avant une sélection issue d’une demande IA. « Chargement » ne signifie pas que la lecture a commencé.
 - Une demande de recherche YouTube affiche des résultats sans lecture automatique ni préchargement audio; sa sélection ultérieure nécessite un salon vocal et une nouvelle vérification d’accès.

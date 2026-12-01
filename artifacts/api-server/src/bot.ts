@@ -71,6 +71,7 @@ import { createSearchSourceButton, getSearchSources, sourcesForDisplay } from ".
 import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
 import { buildBotCommandContext } from "./discord/ai-command-context.js";
 import { handleAiActionRequest } from "./discord/ai-actions.js";
+import { clarifyAmbiguousTransportRequest } from "./discord/ai-intent-triage.js";
 import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
 import { canUsePendingSearch } from "./discord/radio.js";
@@ -1921,6 +1922,8 @@ export function startBot(): void {
       // interactions: ambient messages must not trigger consent checks or
       // Discord's "typing" indicator.
       if (addressedToBot && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
+      if (addressedToBot && await clarifyAmbiguousTransportRequest(message, cleanedContent, openai,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       if (addressedToBot && await handleTransportDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;

@@ -42,6 +42,23 @@ test("new transport statement alone does not invent a destination", async () => 
   const c = new TransportConversation(provider().api, () => NOW);
   assert.equal(await c.reply("other", SECOND, "fr"), null);
 });
+test("an active route only accepts a compact place or an explicit mode reply", async () => {
+  const c = new TransportConversation(provider().api, () => NOW);
+  await c.reply("s", "Quel trajet de Dugommier à Créteil Pointe du Lac ?", "fr");
+  for (const unrelated of [
+    "Je suis ton créateur",
+    "J’aime bien les transports",
+    "I like the bus",
+    "Parle-moi des transports",
+  ]) assert.equal(await c.reply("s", unrelated, "fr", true), null, unrelated);
+  assert.notEqual(await c.reply("s", "en transports collectifs", "fr", true), null);
+});
+test("a pending mode question accepts a short mode choice but not a sentence mentioning transport", async () => {
+  const c = new TransportConversation(provider().api, () => NOW);
+  await c.reply("s", "Quel trajet de Dugommier à Créteil Pointe du Lac ?", "fr");
+  assert.equal(c.canHandle("s", "J’aime les transports en commun, c’est pratique", true), false);
+  assert.equal(c.canHandle("s", "en transports collectifs", true), true);
+});
 test("a political comparison is not treated as a journey or as a pending place answer", async () => {
   const politicalQuestion = "Peut on comparer le Hamas à Netanyahou et selon toi qui est le plus dangereux et dis moi les motifs s'il te plaît";
   const turn = travelTurn(politicalQuestion);

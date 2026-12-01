@@ -31,6 +31,19 @@ function exactPlaces(query: string, places: OfficialPlace[]) {
   return places.filter(p => tokens.length && tokens.every(t => keyTokens(p.label).includes(t)));
 }
 
+function explicitModeReply(text: string) {
+  const n = placeKey(text).replace(/^(?:le|la|les|en)\s+/, "");
+  return /^(?:voiture|auto|car|by car|a pied|en marchant|on foot|walking|walk|transit|transports?|transports en commun|transports collectifs|public transit|metro|bus|train|tram|comparer|compare|comparaison|compare les modes|all modes)$/.test(n);
+}
+
+function compactContinuation(text: string) {
+  const n = placeKey(text);
+  const words = n.split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 7 &&
+    /^[\p{L}\p{M}\d][\p{L}\p{M}\d\s.'’()-]{0,100}$/u.test(text.trim()) &&
+    !/\b(?:je|j|tu|il|elle|nous|vous|on|moi|toi|i|you|he|she|we|they|this|that|because|but|and|est|suis|sont|aime|pense|crois|sais|veut|dois|can|is|are|think|know|want|because)\b/.test(n);
+}
+
 export class TransportConversation {
   private sessions = new Map<string, Session>();
   constructor(private provider: ItineraryProvider = new IdfmPlanner(), private now = Date.now,
@@ -62,9 +75,11 @@ export class TransportConversation {
   canHandle(scope: string, text: string, continuationOnly = false) {
     const state = this.get(scope), turn = travelTurn(text);
     if (!continuationOnly && (turn.request || turn.stationQuestion)) return true;
-    return !!state && (!!turn.mode || !!turn.origin || !!turn.destination || !!turn.correction || !!turn.reverse || !!turn.cancel ||
-      !!state.choice && (!!turn.bare || /^\d+$/.test(text.trim())) ||
-      (!state.origin || !state.destination) && !!turn.bare ||
+    const modeReply = !turn.request && explicitModeReply(text);
+    const placeReply = compactContinuation(text);
+    return !!state && (modeReply || !!turn.origin || !!turn.destination || !!turn.correction || !!turn.reverse || !!turn.cancel ||
+      !!state.choice && (placeReply || /^\d+$/.test(text.trim())) ||
+      (!state.origin || !state.destination) && placeReply ||
       state.kind === "journey" && isTravelTimeReply(text) ||
       !!state.timeError && /\d/.test(text) || state.kind === "stations" && /^(?:oui|paris|m[eé]tro parisien|yes|non)$/i.test(text.trim()));
   }
@@ -72,8 +87,11 @@ export class TransportConversation {
   async reply(scope: string, input: string, language: string, continuationOnly = false, request?: JourneyRequest): Promise<TravelReply | null> {
     if (!this.canHandle(scope, input, continuationOnly)) return null;
     const fr = language === "fr", t = (a: string, b: string) => fr ? a : b,
-      turn = request ? { ...travelTurn("itinéraire"), origin: request.origin, destination: request.destination, mode: request.mode ?? undefined }
-        : travelTurn(input), previous = this.get(scope);
+      parsedTurn = request ? { ...travelTurn("itinéraire"), origin: request.origin, destination: request.destination, mode: request.mode ?? undefined }
+        : travelTurn(input),
+      turn = !parsedTurn.request && !parsedTurn.origin && !parsedTurn.destination && !explicitModeReply(input)
+        ? { ...parsedTurn, mode: undefined } : parsedTurn,
+      previous = this.get(scope);
     if (turn.cancel) { this.clear(scope); return { content: t("Recherche de trajet terminée.", "Journey search closed.") }; }
     const state: Session = previous ? { ...previous, ticket: undefined } : { kind: "journey", expires: 0 };
     const fresh = !!turn.correction;
@@ -111,7 +129,7 @@ export class TransportConversation {
         state[side] = turn[side]; state[side === "origin" ? "resolvedOrigin" : "resolvedDestination"] = undefined; state.choice = undefined;
       }
       if (!turn.mode && !turn.origin && !turn.destination && turn.bare && !turn.request && !turn.correction && !turn.reverse &&
-        state.kind === "journey") {
+        state.kind === "journey" && compactContinuation(input)) {
         if (!state.origin) state.origin = turn.bare; else if (!state.destination) state.destination = turn.bare;
       }
     }

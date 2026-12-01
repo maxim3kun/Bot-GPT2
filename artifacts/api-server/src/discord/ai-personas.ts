@@ -58,6 +58,7 @@ import { createSearchSourceButton } from "./ai-research-sources.js";
 import { buildBotCommandContext } from "./ai-command-context.js";
 import { getPrefix } from "./prefix-store.js";
 import { handleAiActionRequest } from "./ai-actions.js";
+import { clarifyAmbiguousTransportRequest } from "./ai-intent-triage.js";
 import { handlePublicTransportRequest } from "./public-transport.js";
 import { authorizeTransport, handleTransportDialogue } from "./transport-dialogue.js";
 import { handleWeatherDialogue } from "./weather-dialogue.js";
@@ -1484,6 +1485,7 @@ async function respondWithPersona(
   const multiIntent = classifyMultiIntentQuestion(prompt);
   if (!multiIntent &&
     await handleWeatherDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
+  if (await clarifyAmbiguousTransportRequest(message, prompt, openai, responseLanguage)) return;
   if (await handleTransportDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
   if (await handleAiActionRequest(message, prompt, openai, responseLanguage, { personaId: persona.id })) return;
   if (!openai) {
