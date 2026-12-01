@@ -57,7 +57,10 @@ import { isFeatureEnabled } from "./bootstrap/feature-flags.js";
 import { getGuildFeatures } from "./lib/features-store.js";
 import { getAiPromptContext, handleExplicitMemoryRequest } from "./discord/ai-memory.js";
 import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.js";
-import { handleAiPersonaNaturalMessage } from "./discord/ai-personas.js";
+import {
+  handleAiPersonaNaturalMessage,
+  maybeAskMainAssistantCreatorPrivately,
+} from "./discord/ai-personas.js";
 import { moderateMentionedMessage } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
 import {
@@ -2037,6 +2040,7 @@ export function startBot(): void {
           verifiedCalculations: response.verifiedCalculations ?? [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
+        void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
       } catch (err) {
         logger.error({ err }, "DM AI error");
         await reportModuleFailure(message, "ai", err, "groq");
@@ -2179,6 +2183,7 @@ export function startBot(): void {
           verifiedCalculations: response.verifiedCalculations ?? [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
+        void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
         rememberCollectiveTurn(message, userText, openai, botId);
         // Also speak in voice if bot is connected
         if (message.guildId && isInVoice(message.guildId)) {

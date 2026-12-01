@@ -95,8 +95,13 @@ test("Help localizes command argument labels in French, English and Spanish", ()
   assert.ok(spanish.includes("!law <artículo>"));
   assert.ok(JSON.stringify(buildHelpEmbed("fr", 2).toJSON()).includes("!define <mot>"));
   assert.ok(JSON.stringify(buildHelpEmbed("es", 2).toJSON()).includes("!define <palabra>"));
-  assert.ok(JSON.stringify(buildTopicEmbed("memory", "fr").toJSON()).includes("!ai remember <information>"));
-  assert.ok(JSON.stringify(buildTopicEmbed("memory", "es").toJSON()).includes("!ai remember <información>"));
+  const frenchMemoryHelp = JSON.stringify(buildTopicEmbed("memory", "fr").toJSON());
+  const spanishMemoryHelp = JSON.stringify(buildTopicEmbed("memory", "es").toJSON());
+  assert.ok(frenchMemoryHelp.includes("!ai remember <information>"));
+  assert.ok(spanishMemoryHelp.includes("!ai remember <información>"));
+  assert.ok(frenchMemoryHelp.includes("tous les 7 jours"));
+  assert.ok(frenchMemoryHelp.includes("!persona learn Maxime dm on|off"));
+  assert.ok(frenchMemoryHelp.includes("question non sensible"));
 });
 
 test("Help overview uses deliberate mobile line breaks and never leaves emoji-only rows", () => {

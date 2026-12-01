@@ -97,6 +97,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!ai server remember <information>` — mémoire commune réservée aux administrateurs
 - En mentionnant le bot, `mémorise que …` ajoute une note privée pour l’auteur dans ce serveur; `mémorise pour le serveur que …` ajoute une note commune réservée aux administrateurs. Un membre ne peut pas créer un souvenir privé au sujet d’un autre membre.
 - Les administrateurs peuvent activer la mémoire collective avec `!ai server memory auto on`; elle ne résume que les messages publics qui mentionnent le bot, sans conserver les messages bruts ni attribuer une opinion à une personne. `!ai server memory` envoie l’état et les notes en MP; `!ai server memory auto off` efface le résumé; `!ai server forget` efface aussi les notes explicites et désactive l’apprentissage.
+- Le créateur peut activer les questions privées de MaximeGPT et du persona Maxime avec `!persona learn Maxime dm on`, ou les arrêter avec `!persona learn Maxime dm off`. Elles sont non sensibles, limitées à une tous les 7 jours et les réponses ne sont retenues que dans les mémoires activées.
 - Pour une question explicite sur les membres ou leurs rôles, le bot peut consulter les noms et rôles visibles du serveur; cela ne permet pas de lire ou révéler les souvenirs privés d’un autre membre.
 - Lorsqu’il est mentionné, le bot peut ignorer une insulte, réagir, supprimer une insulte grave et appliquer un timeout progressif si les abus répétés continuent. Il ne se moque pas des utilisateurs.
 

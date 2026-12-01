@@ -5,6 +5,7 @@
 - [Bot identity](bot-identity.md) — MaximeGPT should reflect only Maxime’s explicitly supplied public preferences, without inventing relationships.
 - [Research answer style](research-answer-style.md) — Keep answers fitted to the question; no fixed word cap or generic publisher presented as news.
 - [Bot answer detail style](bot-answer-detail-style.md) — Put the useful answer first, with optional details on demand and no fixed word limit.
+- [Localized private-question safeguards](private-question-safeguards.md) — Multilingual safety filters need script-aware terms and locale-specific question punctuation.
 - [API workflow startup order](api-workflow-startup.md) — Start the API artifact before the wrapper; simultaneous startup can race for port 8080.
 - [Persona reply labeling](persona-reply-labeling.md) — Do not add an AI-generated label; Discord already identifies the account as a bot.
 - [Persona VRM animation](persona-vrm-animation.md) — Keep Alicia Solid for personas and Maxime’s own avatar separate; full-body actions need compatible motion data.

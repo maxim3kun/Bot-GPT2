@@ -518,6 +518,29 @@ test("Memory is scoped by both author and server, including a separate DM scope"
   assert.equal(await repository.read("direct-message", "alice"), null);
 });
 
+test("A private clarification can enrich only an explicitly enabled personal DM summary", async () => {
+  const { repository, enable } = memoryFixture();
+  let generated = 0;
+  const summarize = async () => {
+    generated++;
+    return '{"summary":"Préfère les itinéraires en train."}';
+  };
+  assert.equal(
+    await updateConversationMemory(repository, summarize, "direct-message", "creator", "Je préfère le train.", 200),
+    false,
+  );
+  assert.equal(generated, 0);
+
+  enable("direct-message", "creator");
+  assert.equal(
+    await updateConversationMemory(repository, summarize, "direct-message", "creator", "Je préfère le train.", 200),
+    true,
+  );
+  assert.match((await repository.read("direct-message", "creator"))!.summary, /train/);
+  assert.equal(await repository.read("direct-message", "another-user"), null);
+  assert.equal(await repository.read("guild", "creator"), null);
+});
+
 test("Only bounded encoded summaries are stored, not raw turns or mentioned user IDs", async () => {
   const { repository, enable, docs } = memoryFixture();
   enable();

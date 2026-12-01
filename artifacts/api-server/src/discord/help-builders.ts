@@ -875,6 +875,15 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
           value: `\`${p}ai remember <${args.information}>\` · @bot “mémorise que …” · \`${p}ai memory\` · \`${p}ai forget <${args.number}|all>\`` },
         { name: { en: "Automatic summaries", fr: "Résumés automatiques", es: "Resúmenes automáticos", de: "Automatische Zusammenfassungen", pt: "Resumos automáticos", it: "Riepiloghi automatici" }[tl] ?? "Automatic summaries",
           value: `\`${p}ai memory auto on\` · \`${p}ai memory auto off\`` },
+        { name: { en: "Private creator questions", fr: "Questions privées au créateur", es: "Preguntas privadas al creador", de: "Private Fragen an den Ersteller", pt: "Perguntas privadas ao criador", it: "Domande private al creatore" }[tl] ?? "Private creator questions",
+          value: {
+            en: "MaximeGPT can ask one non-sensitive question at most every 7 days after separate opt-in: `!persona learn Maxime dm on|off`. Answers enter only memories you have enabled.",
+            fr: "MaximeGPT peut poser une question non sensible au plus tous les 7 jours après accord séparé : `!persona learn Maxime dm on|off`. Les réponses ne rejoignent que les mémoires activées.",
+            es: "MaximeGPT puede hacer una pregunta no sensible como máximo cada 7 días con autorización aparte: `!persona learn Maxime dm on|off`. Las respuestas solo se guardan en memorias activadas.",
+            de: "MaximeGPT darf nach separater Zustimmung höchstens alle 7 Tage eine nicht sensible Frage stellen: `!persona learn Maxime dm on|off`. Antworten gelangen nur in aktivierte Erinnerungen.",
+            pt: "MaximeGPT pode fazer uma pergunta não sensível no máximo a cada 7 dias com autorização separada: `!persona learn Maxime dm on|off`. As respostas só entram nas memórias ativadas.",
+            it: "MaximeGPT può fare una domanda non sensibile al massimo ogni 7 giorni con consenso separato: `!persona learn Maxime dm on|off`. Le risposte entrano solo nelle memorie attivate.",
+          }[tl] ?? "" },
       );
   }
   if (topic === "persona") return new EmbedBuilder().setTitle("Persona").setDescription(`\`${prefix}persona help\``);

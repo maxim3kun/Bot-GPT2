@@ -143,6 +143,7 @@ export interface AiPersonaUserLearning {
   messagesAnalyzedTotal: number;
   stylePreferences: AiPersonaStylePreferences;
   privateQuestionsEnabled?: boolean;
+  lastPrivateQuestionCheckAt?: string;
   lastPrivateQuestionAt?: string;
   pendingPrivateQuestion?: string;
   pendingPrivateQuestionMessageId?: string;
@@ -883,6 +884,7 @@ export async function saveAiPersona(persona: AiPersonaRecord): Promise<void> {
         messagesAnalyzedTotal: Math.max(0, Math.min(1_000_000_000, Math.floor(learning.messagesAnalyzedTotal))),
         stylePreferences: sanitizePersonaStylePreferences(learning.stylePreferences),
         privateQuestionsEnabled: learning.privateQuestionsEnabled === true,
+        lastPrivateQuestionCheckAt: learning.lastPrivateQuestionCheckAt?.slice(0, 40),
         lastPrivateQuestionAt: learning.lastPrivateQuestionAt?.slice(0, 40),
         pendingPrivateQuestion: learning.pendingPrivateQuestion?.trim().slice(0, 300),
         pendingPrivateQuestionMessageId: learning.pendingPrivateQuestionMessageId?.trim().slice(0, 64),

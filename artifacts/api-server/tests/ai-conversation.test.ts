@@ -9,10 +9,16 @@ import { DISCORD_IDENTITY_GUIDANCE, removeUnrequestedDiscordIds } from "../src/d
 import { createFeedbackTracker } from "../src/discord/ai-feedback.js";
 import { isPersonaCreationRequest, isPersonaPickerRequest } from "../src/discord/ai-persona-intent-policy.js";
 import {
+  canConsiderMaximePrivateQuestion,
+  canSendMaximePrivateQuestion,
+  disableMaximePrivateQuestions,
   getMaximeCreatorObservationsForViewer,
   hasMaximeCreatorContributionConsent,
+  MAXIME_PRIVATE_QUESTION_COOLDOWN_MS,
+  MAXIME_PRIVATE_QUESTION_EXPIRY_MS,
   parsePersonaLearnArguments,
   parseScoredMemories,
+  privateQuestionReplyAction,
 } from "../src/discord/ai-persona-memory-policy.js";
 import {
   buildPublicAiPersonaDetails,
@@ -166,6 +172,8 @@ test("Collective summaries do not turn one member's message into a consensus", a
   const messages = requests[0]!.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0]!.content, /one member's view is not a consensus/);
   assert.match(messages[0]!.content, /Do not infer agreement from silence/);
+  assert.match(messages[0]!.content, /Do not store raw quotations or conversation history/);
+  assert.match(messages[0]!.content, /personal facts, individual preferences, identities, names, Discord IDs/);
   const input = JSON.parse(messages[1]!.content);
   assert.deepEqual(input, {
     previousSummary: "Notes précédentes",
@@ -547,6 +555,114 @@ test("Maxime memory needs the member's separate contribution consent and keeps c
     privateQuestion: "Quel âge as-tu ?",
   }), []);
   assert.equal(unsafeQuestion?.privateQuestion, undefined);
+  for (const question of [
+    "Where do you live?",
+    "What country are you from?",
+    "Quel est ton salaire ?",
+    "¿Qué edad tienes?",
+    "Quel est ton diagnostic ?",
+    "Wo wohnst du?",
+    "Где ты живёшь?",
+    "どこに住んでいますか？",
+  ]) {
+    const parsedQuestion = parseScoredMemories(JSON.stringify({ items: [], privateQuestion: question }), []);
+    assert.equal(parsedQuestion?.privateQuestion, undefined, question);
+  }
+  assert.equal(parseScoredMemories(JSON.stringify({
+    items: [],
+    privateQuestion: "好きな趣味は何ですか？",
+  }), [])?.privateQuestion, "好きな趣味は何ですか？");
+});
+
+test("Maxime's private questions require consent, honor a weekly cooldown, and stop cleanly", () => {
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
+  const learning = {
+    userId: "creator",
+    learningConsent: true,
+    privateQuestionsEnabled: true,
+    knowledgeMemories: [],
+    processedMessageIds: [],
+    messagesAnalyzedTotal: 0,
+    stylePreferences: {},
+    updatedAt: new Date(now).toISOString(),
+  };
+  const persona = {
+    id: "maxime-persona",
+    ownerId: "creator",
+    guildId: "guild-a",
+    name: "Maxime",
+    description: "",
+    profile: "",
+    visibility: "public",
+    avatarConsent: false,
+    knowledgeSummaries: [],
+    learnedMessageIds: [],
+    messagesAnalyzedTotal: 0,
+    learningConsent: true,
+    createdAt: new Date(now).toISOString(),
+    updatedAt: new Date(now).toISOString(),
+    userLearning: [learning],
+  } as AiPersonaRecord;
+
+  assert.equal(canConsiderMaximePrivateQuestion(persona, "creator", now), true);
+  assert.equal(canSendMaximePrivateQuestion(persona, "creator", now), true);
+  assert.equal(canConsiderMaximePrivateQuestion(persona, "another-user", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({ ...persona, name: "Other" }, "creator", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({
+    ...persona, userLearning: [{ ...learning, learningConsent: false }],
+  }, "creator", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({
+    ...persona, userLearning: [{ ...learning, privateQuestionsEnabled: false }],
+  }, "creator", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({
+    ...persona,
+    userLearning: [{ ...learning, lastPrivateQuestionCheckAt: new Date(now - MAXIME_PRIVATE_QUESTION_COOLDOWN_MS + 1).toISOString() }],
+  }, "creator", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({
+    ...persona,
+    userLearning: [{ ...learning, lastPrivateQuestionCheckAt: new Date(now - MAXIME_PRIVATE_QUESTION_COOLDOWN_MS).toISOString() }],
+  }, "creator", now), true);
+  assert.equal(canSendMaximePrivateQuestion({
+    ...persona,
+    userLearning: [{ ...learning, lastPrivateQuestionAt: new Date(now - 1).toISOString() }],
+  }, "creator", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({
+    ...persona,
+    userLearning: [{
+      ...learning,
+      pendingPrivateQuestion: "Tu préfères les réponses courtes ?",
+      pendingPrivateQuestionAt: new Date(now - 60_000).toISOString(),
+    }],
+  }, "creator", now), false);
+  assert.equal(canConsiderMaximePrivateQuestion({
+    ...persona,
+    userLearning: [{
+      ...learning,
+      lastPrivateQuestionCheckAt: new Date(now - MAXIME_PRIVATE_QUESTION_EXPIRY_MS - 1).toISOString(),
+      pendingPrivateQuestion: "Tu préfères les réponses courtes ?",
+      pendingPrivateQuestionAt: new Date(now - MAXIME_PRIVATE_QUESTION_EXPIRY_MS - 1).toISOString(),
+    }],
+  }, "creator", now), true);
+
+  assert.equal(privateQuestionReplyAction("passer"), "skip");
+  assert.equal(privateQuestionReplyAction("Not now!"), "skip");
+  assert.equal(privateQuestionReplyAction("Je préfère ne pas répondre."), "skip");
+  assert.equal(privateQuestionReplyAction("stop"), "stop");
+  assert.equal(privateQuestionReplyAction("Ne m’envoie plus de questions."), "stop");
+  assert.equal(privateQuestionReplyAction("Don't ask me again."), "stop");
+  assert.equal(privateQuestionReplyAction("No me preguntes más."), "stop");
+  assert.equal(privateQuestionReplyAction("Je préfère le train."), "answer");
+
+  const failedDelivery = {
+    ...learning,
+    pendingPrivateQuestion: "Tu préfères les réponses courtes ?",
+    pendingPrivateQuestionAt: new Date(now).toISOString(),
+    pendingPrivateQuestionMessageId: "question-message",
+  };
+  disableMaximePrivateQuestions(failedDelivery);
+  assert.equal(failedDelivery.privateQuestionsEnabled, false);
+  assert.equal(failedDelivery.pendingPrivateQuestion, undefined);
+  assert.equal(failedDelivery.pendingPrivateQuestionMessageId, undefined);
 });
 
 test("The completion adapter includes detailed ecology instructions only on request", async () => {
