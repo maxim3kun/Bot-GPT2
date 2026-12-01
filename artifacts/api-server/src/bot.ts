@@ -218,6 +218,26 @@ function addToHistory(channelId: string, role: "user" | "assistant", content: st
   if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
 }
 
+function latestPreviousUserTurn(channelId: string, currentText: string): string {
+  let skippedCurrent = false;
+  const history = getHistory(channelId);
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const item = history[index]!;
+    if (item.role !== "user") continue;
+    let text = item.content;
+    try {
+      const parsed = JSON.parse(item.content);
+      if (typeof parsed?.text === "string") text = parsed.text;
+    } catch { /* Older history entries contain plain text. */ }
+    if (!skippedCurrent && text.trim() === currentText.trim()) {
+      skippedCurrent = true;
+      continue;
+    }
+    return text;
+  }
+  return "";
+}
+
 function buildMessageResearchQuery(message: Message, text: string): string {
   if (isFactualCorrection(text)) return text;
   text = text.replace(/<@!?\d+>/g, "[Discord member]");
@@ -231,7 +251,8 @@ function buildMessageResearchQuery(message: Message, text: string): string {
   const previousQuery = previous && Date.now() - previous.timestamp <= RESEARCH_FOLLOW_UP_TTL_MS
     ? previous.query
     : "";
-  const query = buildResearchQuery(text, previousQuery);
+  const previousUserTurn = latestPreviousUserTurn(conversationKey(message), text);
+  const query = buildResearchQuery(text, previousUserTurn || previousQuery);
   lastResearchQueries.set(key, { query, timestamp: Date.now() });
   return query;
 }

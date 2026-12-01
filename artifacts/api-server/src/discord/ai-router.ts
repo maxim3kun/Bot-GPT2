@@ -113,12 +113,20 @@ function cleanResearchPhrase(text: string): string {
 }
 
 export function buildResearchQuery(currentText: string, previousText = ""): string {
+  const current = currentText.trim();
   const isCorrection = /^(?:non\b|no\b|en fait\b|actually\b|je voulais dire\b|je veux dire\b|je parle de\b|i meant\b|i mean\b)/i
-    .test(currentText.trim());
-  if (!previousText || !isCorrection) return currentText.trim().slice(0, 300);
+    .test(current);
+  const normalized = normalize(current);
+  const hasFollowUpCue = /^(?:(?:oui|yes|ok(?:ay)?)[, ]+)?(?:mais|et|alors|pourtant|but|and|so)\b/.test(normalized) ||
+    /^(?:what about|how about|qu['’]en est-il|et pour|et concernant)\b/.test(normalized);
+  const refersToPreviousSubject = /\b(?:les deux|des deux|tous les deux|toutes les deux|eux|elles|leur|leurs|celui-ci|celle-ci|ceux-ci|celles-ci|ça|cela|ces|ces chiffres|both|them|they|those|these|it|that|their)\b/.test(normalized);
+  const isContextualFollowUp = hasFollowUpCue && refersToPreviousSubject;
+  if (!previousText || (!isCorrection && !isContextualFollowUp)) return current.slice(0, 300);
 
   const previous = cleanResearchPhrase(previousText).slice(-150);
-  const clarification = cleanResearchPhrase(currentText).slice(0, 140);
+  const clarification = cleanResearchPhrase(current)
+    .replace(/^(?:(?:oui|yes|ok(?:ay)?)[, ]+)?(?:mais|et|alors|pourtant|but|and|so)\s+/i, "")
+    .slice(0, 140);
   return `${previous} ${clarification}`.trim().slice(0, 300);
 }
 

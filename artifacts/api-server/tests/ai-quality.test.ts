@@ -3,7 +3,7 @@ import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
 import {
   classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
-  isCurrentGameOverviewRequest,
+  buildResearchQuery, isCurrentGameOverviewRequest,
   needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
@@ -117,6 +117,28 @@ test("Factual uncertainty triggers one web-research retry, not creative or perso
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "creative"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "personal"), false);
   assert.equal(needsFallbackWebResearch("Le résultat est confirmé.", "factual"), false);
+});
+
+test("Research follow-ups retain the previous user's named subjects for web search", () => {
+  const followUp = buildResearchQuery(
+    "Oui mais en nombre de morts et statistiques pures sur la violence des deux",
+    "Peut-on comparer le Hamas à Netanyahu et dire qui est le plus dangereux ?",
+  );
+  assert.match(followUp, /Hamas/i);
+  assert.match(followUp, /Netanyahu/i);
+  assert.match(followUp, /nombre de morts/i);
+  assert.equal(classifyAiMessage("Oui mais en nombre de morts et statistiques pures sur la violence des deux").needsResearch, true);
+
+  assert.equal(
+    buildResearchQuery("Quel temps fera-t-il à Paris ?", "Parle-moi du Hamas et de Netanyahu."),
+    "Quel temps fera-t-il à Paris ?",
+    "A standalone new request must not inherit the previous research topic.",
+  );
+  assert.equal(
+    buildResearchQuery("Oui, merci.", "Parle-moi du Hamas et de Netanyahu."),
+    "Oui, merci.",
+    "A short acknowledgement without a reference must not trigger contextual search.",
+  );
 });
 
 test("Actual creator questions still work", () => {
