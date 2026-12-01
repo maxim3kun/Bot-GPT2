@@ -106,6 +106,7 @@ import { handleBlindtestButton, handleBlindtestMessage } from "./discord/blindte
 import { handleMgButton } from "./discord/milliongame.js";
 import { startShellGame, handleShellGameButton, showShellGameStats, handleAnimationTest } from "./discord/shellgame.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
+import { handleChannelRecallRequest } from "./discord/ai-channel-recall.js";
 import { handlePollCommand } from "./discord/poll.js";
 import { registerVoiceStateEvents } from "./discord/voice-events.js";
 import { registerGuildEvents } from "./discord/guild-events.js";
@@ -1883,6 +1884,11 @@ export function startBot(): void {
       if (addressedToBot && shouldSkipConversation(cleanedContent)) return;
       if (addressedToBot && await clarifyMentionedRecipient(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
+      if (addressedToBot && await handleChannelRecallRequest(
+        message,
+        cleanedContent,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
+      )) return;
       if (await handleAiPersonaNaturalMessage(
         message,
         cleanedContent,
