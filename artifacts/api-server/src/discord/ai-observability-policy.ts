@@ -68,20 +68,44 @@ function parisTime(date: string, hour: number): Date {
   throw new Error("Unable to resolve Paris diagnostic schedule");
 }
 
-export function dueDiagnosticSlot(now: Date) {
+const DIAGNOSTIC_INTERVAL_MS = 48 * 60 * 60_000;
+
+export interface DiagnosticDeliveryHistory {
+  lastAttemptAt?: Date | null;
+  lastAttemptSince?: Date | null;
+  lastSentUntil?: Date | null;
+}
+
+function isValidDate(value: Date | null | undefined): value is Date {
+  return value instanceof Date && Number.isFinite(value.getTime());
+}
+
+export function dueDiagnosticSlot(
+  now: Date,
+  history: DiagnosticDeliveryHistory = {},
+) {
   const parts = parisParts(now);
   const hour = Number(parts.hour);
   if (hour < 9) return null;
-  const scheduledHour = hour >= 21 ? 21 : 9;
+  const scheduledHour = 9;
   const date = `${parts.year}-${parts.month}-${parts.day}`;
-  const until = parisTime(date, scheduledHour);
+  const scheduledAt = parisTime(date, scheduledHour);
   // No old-report spam on startup after an extended outage.
-  if (now.getTime() - until.getTime() > 15 * 60_000) return null;
-  const previousDate = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) - 1)).toISOString().slice(0, 10);
+  const elapsedInWindow = now.getTime() - scheduledAt.getTime();
+  if (elapsedInWindow < 0 || elapsedInWindow > 15 * 60_000) return null;
+  if (isValidDate(history.lastAttemptAt)
+    && now.getTime() - history.lastAttemptAt.getTime() < DIAGNOSTIC_INTERVAL_MS) return null;
+  const since = isValidDate(history.lastSentUntil)
+    ? history.lastSentUntil
+    : isValidDate(history.lastAttemptSince)
+      ? history.lastAttemptSince
+      : isValidDate(history.lastAttemptAt)
+        ? new Date(history.lastAttemptAt.getTime() - DIAGNOSTIC_INTERVAL_MS)
+        : new Date(now.getTime() - DIAGNOSTIC_INTERVAL_MS);
   return {
-    key: `${date}:${scheduledHour}`,
-    since: scheduledHour === 21 ? parisTime(date, 9) : parisTime(previousDate, 21),
-    until,
+    key: `${date}:9`,
+    since,
+    until: now,
   };
 }
 

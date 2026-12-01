@@ -16,18 +16,33 @@ export function startTechnicianDigest(client: Client): void {
     try {
       await initializeObservability();
       await flushDiagnosticEvents();
-      const slot = dueDiagnosticSlot(new Date());
-      if (!slot) return;
+      const now = new Date();
+      if (!dueDiagnosticSlot(now)) return;
       const collection = deliveryCollection();
       if (!collection) throw new Error("Diagnostic storage unavailable");
+      const [lastAttempt, lastSent] = await Promise.all([
+        collection.findOne({}, { sort: { at: -1 }, projection: { at: 1, periodSince: 1 } }),
+        collection.findOne({ status: "sent" }, { sort: { at: -1 }, projection: { at: 1, periodUntil: 1 } }),
+      ]);
+      const history = {
+        lastAttemptAt: lastAttempt?.at,
+        lastAttemptSince: lastAttempt?.periodSince,
+        lastSentUntil: lastSent?.periodUntil ?? lastSent?.at,
+      };
+      const slot = dueDiagnosticSlot(now, history);
+      if (!slot) return;
       const format = (date: Date) => date.toLocaleString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" });
       const summary = await diagnosticSummary(slot.since, slot.until);
       const body = summary.length > 1_700 ? `${summary.slice(0, 1_660)}\n(Résumé abrégé.)` : summary;
+      const attemptAt = new Date();
+      const currentSlot = dueDiagnosticSlot(attemptAt, history);
+      if (!currentSlot || currentSlot.key !== slot.key) return;
       const result = await deliverDiagnosticOnce(
         async () => {
           try {
             await collection.insertOne({
-              _id: slot.key, status: "attempting", at: new Date(),
+              _id: slot.key, status: "attempting", at: attemptAt,
+              periodSince: slot.since, periodUntil: slot.until,
               expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60_000),
             });
             return true;
@@ -39,13 +54,15 @@ export function startTechnicianDigest(client: Client): void {
         async () => {
           const owner = await client.users.fetch(DISCORD_OWNER_ID);
           const sent = await owner.send({
-            content: `**Diagnostic MaximeGPT — ${slot.key.endsWith(":9") ? "matin" : "soir"}**\nDu ${format(slot.since)} au ${format(slot.until)} (Paris)\n\n${body}`,
+            content: `**Diagnostic MaximeGPT — matin**\nDu ${format(slot.since)} au ${format(slot.until)} (Paris)\n\n${body}`,
             allowedMentions: { parse: [] },
           });
           return sent.id;
         },
         async (status, messageId) => {
-          await collection.updateOne({ _id: slot.key }, { $set: { status, ...(messageId ? { messageId } : {}) } });
+          await collection.updateOne({ _id: slot.key }, {
+            $set: { status, at: new Date(), ...(messageId ? { messageId } : {}) },
+          });
         },
       );
       if (result === "failed") logger.error({ slot: slot.key }, "Technician DM failed; check recipient DM settings. No repeated send in this slot.");
@@ -56,5 +73,5 @@ export function startTechnicianDigest(client: Client): void {
   }
   void tick();
   setInterval(() => { void tick(); }, 60_000).unref();
-  logger.info({ hours: [9, 21], timeZone: "Europe/Paris" }, "Technician private digest scheduler started");
+  logger.info({ hour: 9, intervalHours: 48, timeZone: "Europe/Paris" }, "Technician private digest scheduler started");
 }

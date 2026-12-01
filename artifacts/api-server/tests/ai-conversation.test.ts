@@ -47,7 +47,11 @@ import { creatorIdentityAcknowledgementReply } from "../src/discord/ai-conversat
 import { generateCollectiveConversationSummary } from "../src/discord/ai-collective-memory.js";
 import { generateConversationSummary } from "../src/discord/ai-conversation-memory.js";
 import { shouldLearnCollectiveMemory } from "../src/discord/ai-conversation-memory-policy.js";
-import { detectUserLanguage } from "../src/discord/ai-language-guard.js";
+import {
+  detectUserLanguage,
+  isExplicitLanguageSwitchRequest,
+  resolveAiResponseLanguage,
+} from "../src/discord/ai-language-guard.js";
 
 function completion(content: string | null, silence = false, refusal: string | null = null) {
   return {
@@ -87,6 +91,19 @@ test("The real completion adapter returns explicit silence, not an empty-respons
 test("Short colloquial French questions are recognized as French", () => {
   assert.equal(detectUserLanguage("Cb de fois tu te branles ?"), "fr");
   assert.equal(detectUserLanguage("Combien de fois @Unknown par jour ?"), "fr");
+});
+
+test("English creator questions and explicit language requests stay in English", () => {
+  const creatorQuestion = "Who is your creator, buddy?";
+  const languageRequest = "No speak in english please";
+  assert.equal(detectUserLanguage(creatorQuestion), "en");
+  assert.equal(isExplicitLanguageSwitchRequest(languageRequest), "en");
+  assert.equal(resolveAiResponseLanguage(creatorQuestion, undefined, "fr"), "en");
+  assert.equal(resolveAiResponseLanguage(languageRequest, undefined, "fr"), "en");
+  assert.equal(resolveAiResponseLanguage("Hello, what's up boy", "fr", "fr"), "en");
+  assert.equal(resolveAiResponseLanguage("bonjour", "en", "en"), "fr");
+  assert.equal(resolveAiResponseLanguage("hmm", "en", "fr"), "en");
+  assert.equal(resolveAiResponseLanguage("hmm", undefined, "en"), "fr");
 });
 
 test("Generic safety refusals follow the user's language, including provider refusals", async () => {

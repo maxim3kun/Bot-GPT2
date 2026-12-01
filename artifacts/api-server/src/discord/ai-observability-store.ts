@@ -15,7 +15,13 @@ interface DiagnosticMetadata {
   _id: string; module: string; category: string; dependency?: string; count: number; at: Date; expiresAt: Date;
 }
 export interface DigestDelivery {
-  _id: string; status: "attempting" | "sent" | "failed"; at: Date; expiresAt: Date; messageId?: string;
+  _id: string;
+  status: "attempting" | "sent" | "failed";
+  at: Date;
+  expiresAt: Date;
+  periodSince?: Date;
+  periodUntil?: Date;
+  messageId?: string;
 }
 
 export const responseCollection = () => getBotTelemetryCollection<ResponseMetadata>("ai_response_registry");
@@ -31,6 +37,7 @@ export async function initializeObservability(): Promise<void> {
   await Promise.all(collections.map((collection) => collection!.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })));
   await voteCollection()!.createIndex({ at: 1 });
   await eventCollection()!.createIndex({ at: 1 });
+  await deliveryCollection()!.createIndex({ at: -1 });
   initialized = true;
   await flushDiagnosticEvents();
   logger.info("AI feedback and diagnostic metadata storage initialized");

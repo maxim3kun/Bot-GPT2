@@ -336,19 +336,87 @@ test("Diagnostic metadata never copies an error's private message or raw payload
   assert.equal(diagnosticCategory({ name: "RejectedCalculation" }), "calculation_rejected");
 });
 
-test("Diagnostics are due only around 09:00 and 21:00 Paris, with no old-report spam", () => {
-  assert.equal(dueDiagnosticSlot(new Date("2026-11-07T07:00:00Z")), null);
-  assert.equal(dueDiagnosticSlot(new Date("2026-11-07T08:01:00Z"))?.key, "2026-11-07:9");
-  assert.equal(dueDiagnosticSlot(new Date("2026-11-07T20:01:00Z"))?.key, "2026-11-07:21");
-  assert.equal(dueDiagnosticSlot(new Date("2026-11-07T12:00:00Z")), null);
+test("Diagnostics use a stable Paris morning slot no more often than every 48 hours", () => {
+  const first = dueDiagnosticSlot(new Date("2026-11-07T08:01:00Z"));
+  assert.ok(first);
+  assert.equal(first.key, "2026-11-07:9");
+  assert.equal(first.until.toISOString(), "2026-11-07T08:01:00.000Z");
+  assert.equal(first.since.toISOString(), "2026-11-05T08:01:00.000Z");
+  assert.equal(dueDiagnosticSlot(new Date("2026-11-07T07:59:00Z")), null);
+  assert.equal(dueDiagnosticSlot(new Date("2026-11-07T08:16:00Z")), null);
+  assert.equal(dueDiagnosticSlot(
+    new Date("2026-11-08T08:01:00Z"),
+    { lastAttemptAt: first.until, lastSentUntil: first.until },
+  ), null);
+  const lateAttempt = new Date("2026-11-07T08:15:00Z");
+  assert.equal(dueDiagnosticSlot(
+    new Date("2026-11-09T08:00:00Z"),
+    { lastAttemptAt: lateAttempt, lastSentUntil: lateAttempt },
+  ), null);
+
+  const next = dueDiagnosticSlot(
+    new Date("2026-11-09T08:15:00Z"),
+    { lastAttemptAt: lateAttempt, lastSentUntil: lateAttempt },
+  );
+  assert.ok(next);
+  assert.equal(next.key, "2026-11-09:9");
+  assert.equal(next.since, lateAttempt);
+  assert.equal(next.until.toISOString(), "2026-11-09T08:15:00.000Z");
+  assert.equal(dueDiagnosticSlot(
+    new Date("2026-11-09T08:16:00Z"),
+    { lastAttemptAt: lateAttempt, lastSentUntil: lateAttempt },
+  ), null);
+
+  const afterFailure = dueDiagnosticSlot(new Date("2026-11-09T08:15:00Z"), {
+    lastAttemptAt: lateAttempt,
+    lastAttemptSince: first.since,
+  });
+  assert.equal(afterFailure?.since, first.since);
 });
 
-test("Paris daylight saving transitions preserve the real morning reporting windows", () => {
-  const spring = dueDiagnosticSlot(new Date("2026-03-29T07:00:00Z"));
-  const autumn = dueDiagnosticSlot(new Date("2026-10-25T08:00:00Z"));
-  assert.ok(spring && autumn);
-  assert.equal((spring.until.getTime() - spring.since.getTime()) / 3_600_000, 11);
-  assert.equal((autumn.until.getTime() - autumn.since.getTime()) / 3_600_000, 13);
+test("Diagnostic periods keep their keys across month and year boundaries", () => {
+  assert.equal(
+    dueDiagnosticSlot(new Date("2026-01-31T08:01:00Z"), {
+      lastAttemptAt: new Date("2026-01-29T08:01:00Z"),
+    })?.key,
+    "2026-01-31:9",
+  );
+  assert.equal(
+    dueDiagnosticSlot(new Date("2026-02-02T08:01:00Z"), {
+      lastAttemptAt: new Date("2026-01-31T08:01:00Z"),
+    })?.key,
+    "2026-02-02:9",
+  );
+  assert.equal(
+    dueDiagnosticSlot(new Date("2027-01-02T08:01:00Z"), {
+      lastAttemptAt: new Date("2026-12-31T08:01:00Z"),
+    })?.key,
+    "2027-01-02:9",
+  );
+});
+
+test("Paris clock changes never allow diagnostics less than 48 hours apart", () => {
+  const lastBeforeSpring = new Date("2026-03-27T08:00:00Z");
+  assert.equal(dueDiagnosticSlot(
+    new Date("2026-03-29T07:00:00Z"),
+    { lastAttemptAt: lastBeforeSpring, lastSentUntil: lastBeforeSpring },
+  ), null);
+  const afterSpring = dueDiagnosticSlot(
+    new Date("2026-03-30T07:00:00Z"),
+    { lastAttemptAt: lastBeforeSpring, lastSentUntil: lastBeforeSpring },
+  );
+  assert.ok(afterSpring);
+  assert.equal(afterSpring.key, "2026-03-30:9");
+  assert.equal(afterSpring.since, lastBeforeSpring);
+
+  const lastBeforeAutumn = new Date("2026-10-23T07:00:00Z");
+  const afterAutumn = dueDiagnosticSlot(
+    new Date("2026-10-25T08:00:00Z"),
+    { lastAttemptAt: lastBeforeAutumn, lastSentUntil: lastBeforeAutumn },
+  );
+  assert.ok(afterAutumn);
+  assert.equal(afterAutumn.key, "2026-10-25:9");
+  assert.equal((afterAutumn.until.getTime() - lastBeforeAutumn.getTime()) / 3_600_000, 49);
 });
 
 test("Durable diagnostic claims prevent duplicate DMs after ticks or restart", async () => {

@@ -32,7 +32,7 @@ export function detectUserLanguage(text: string): UserLang | null {
     .replace(/[’']/g, " ")
     .toLowerCase();
   const strongPhrases: Partial<Record<UserLang, RegExp>> = {
-    en: /\b(?:hello|hi|hey|thanks|thank you)\b/,
+    en: /\b(?:hello|hi|hey|thanks|thank you|who\s+(?:is|are|was|were)|what\s+(?:is|are|was|were|do|does|did|can|would)|where\s+(?:is|are|do|does|did)|when\s+(?:is|are|do|does|did)|why\s+(?:is|are|do|does|did)|how\s+(?:is|are|do|does|did|can|would))\b/,
     fr: /\b(?:bonjour|bonsoir|salut|coucou|merci|ca va|comment ca va|qu en penses[- ]tu|tu en penses quoi|tu peux|est[- ]ce que|je suis|je veux|j ai|j aimerais|c est|s il te plait|bonne nuit|bonne journee|combien de fois|cb(?: de)? fois|par jour)\b/,
     es: /\b(?:hola|gracias|buenos dias|buenas tardes)\b/,
     de: /\b(?:hallo|danke|guten tag)\b/,
@@ -134,10 +134,10 @@ export function localizeGenericSafetyRefusal(
 /**
  * Check if user is explicitly requesting a language switch
  */
-export function isExplicitLanguageSwitchRequest(text: string): string | null {
+export function isExplicitLanguageSwitchRequest(text: string): UserLang | null {
   const normalized = text.toLowerCase();
   
-  const patterns: Record<string, string[]> = {
+  const patterns: Partial<Record<UserLang, string[]>> = {
     fr: ["en français", "reply in french", "parle en français", "réponds en français", "in french please"],
     es: ["en español", "reply in spanish", "habla en español", "responde en español", "in spanish please"],
     en: ["in english", "en anglais", "reply in english", "habla en inglés", "speak english"],
@@ -145,13 +145,31 @@ export function isExplicitLanguageSwitchRequest(text: string): string | null {
     it: ["in italiano", "in italian", "reply in italian", "parla italiano"],
     pt: ["em português", "in portuguese", "reply in portuguese", "fale em português"],
     ja: ["日本語で", "in japanese", "reply in japanese", "speak japanese"],
+    nl: ["in dutch", "reply in dutch", "speak dutch", "in het nederlands", "spreek nederlands"],
+    ru: ["in russian", "reply in russian", "speak russian", "по-русски"],
+    pl: ["in polish", "reply in polish", "speak polish", "po polsku"],
+    tr: ["in turkish", "reply in turkish", "speak turkish", "türkçe konuş"],
   };
   
-  for (const [lang, triggers] of Object.entries(patterns)) {
+  for (const [lang, triggers] of Object.entries(patterns) as [UserLang, string[]][]) {
     if (triggers.some(trigger => normalized.includes(trigger))) {
       return lang;
     }
   }
   
   return null;
+}
+
+/** Resolve conversational output language: explicit request, message language, preference, then server default. */
+export function resolveAiResponseLanguage(
+  text: string,
+  personalOverride: UserLang | undefined,
+  serverLanguage: UserLang,
+): UserLang {
+  const explicitRequest = isExplicitLanguageSwitchRequest(text);
+  if (explicitRequest) return explicitRequest;
+  const detected = detectUserLanguage(text);
+  if (detected) return detected;
+  if (personalOverride) return personalOverride;
+  return serverLanguage === "en" ? "fr" : serverLanguage;
 }

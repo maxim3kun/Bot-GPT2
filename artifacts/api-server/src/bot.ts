@@ -41,7 +41,7 @@ import { handleDefine } from "./discord/define.js";
 import { handleQrCreate, handleQrRead } from "./discord/qrcode.js";
 import { startEcho, stopEcho, toggleEcho, processEchoMessage } from "./discord/echo.js";
 import { handlePokemon } from "./discord/pokemon.js";
-import { buildLanguageGuardPrompt, detectUserLanguage } from "./discord/ai-language-guard.js";
+import { buildLanguageGuardPrompt, resolveAiResponseLanguage } from "./discord/ai-language-guard.js";
 import { sendGeneratedImage } from "./discord/image-command.js";
 import { configuredImageProviders } from "./discord/image-provider.js";
 import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/persona-images.js";
@@ -190,11 +190,7 @@ function getAiResponseLanguage(
   text: string,
   fallback: ReturnType<typeof getEffectiveLanguage>,
 ): ReturnType<typeof getEffectiveLanguage> {
-  const detected = detectUserLanguage(text);
-  if (detected) return detected;
-  const personalOverride = getUserLangOverride(userId);
-  if (personalOverride) return personalOverride;
-  return fallback === "en" ? "fr" : fallback;
+  return resolveAiResponseLanguage(text, getUserLangOverride(userId), fallback);
 }
 
 function getAiHistory(channelId: string): ChatMessage[] {
