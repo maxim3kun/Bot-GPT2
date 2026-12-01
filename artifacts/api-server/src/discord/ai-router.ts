@@ -32,7 +32,7 @@ export function needsFallbackWebResearch(answer: string, intent: AiIntent): bool
   if (/\b(?:peux[- ]tu preciser|peux[- ]tu clarifier|que veux[- ]tu dire|which do you mean|could you clarify)\b/.test(normalized)) {
     return false;
   }
-  return /\b(?:je ne sais pas|je ne connais pas|je n[' ]ai pas (?:assez d[' ]information|d[' ]information|les informations|acces aux? informations?|acces a internet)|je ne dispose pas d[' ]informations?|je ne peux pas (?:confirmer|verifier|repondre avec certitude|donner (?:une reponse fiable|d[' ]information fiable|une information fiable))|je ne suis pas en mesure de (?:confirmer|verifier|repondre)|impossible de (?:confirmer|verifier|determiner)|i do not know|i don[' ]t know|i cannot (?:confirm|verify|answer confidently)|i can[' ]t (?:confirm|verify)|i don[' ]t have (?:enough )?information)\b/.test(normalized);
+  return /\b(?:je ne sais pas|je ne connais pas|je n[' ]ai pas (?:assez d[' ]information|d[' ]information|les informations|acces aux? informations?|acces a internet)|je ne dispose pas d[' ]informations?|les elements disponibles ne suffisent pas|pas assez d[' ]elements pour (?:confirmer|verifier)|je ne peux pas (?:confirmer|verifier|repondre avec certitude|donner (?:une reponse fiable|d[' ]information fiable|une information fiable))|je ne suis pas en mesure de (?:confirmer|verifier|repondre)|impossible de (?:confirmer|verifier|determiner)|i do not know|i don[' ]t know|i cannot (?:confirm|verify|answer confidently)|i can[' ]t (?:confirm|verify)|i don[' ]t have (?:enough )?(?:information|reliable evidence)|the available evidence is insufficient|there is not enough evidence)\b/.test(normalized);
 }
 
 /** Narrow opt-in to tool selection; ordinary questions keep the existing routes. */
@@ -53,7 +53,10 @@ const RESEARCH_TERMS = [
   "version actuelle", "mise à jour", "mise a jour", "source", "cherche sur internet",
   "recherche sur internet", "regarde sur internet", "regarder sur internet",
   "sur internet", "sur le web", "vérifie en ligne", "verifie en ligne",
-  "estimation", "statistique", "empreinte carbone", "émission carbone",
+  "estimation", "statistique", "chiffres", "nombre de morts", "combien de morts",
+  "nombre de victimes", "combien de victimes", "plus de morts", "bilan humain", "décès", "victimes civiles",
+  "death toll", "death count", "number of deaths", "how many people died",
+  "casualties", "fatalities", "reported deaths", "empreinte carbone", "émission carbone",
   "émissions carbone", "carbon footprint", "carbon emissions", "co2",
   "consommation énergétique", "consommation d'énergie", "energy consumption",
 ];

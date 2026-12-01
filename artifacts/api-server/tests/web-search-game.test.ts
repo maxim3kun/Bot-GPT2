@@ -113,6 +113,51 @@ test("GTA VI searches do not use the seven-day news window and keep publisher ev
   }
 });
 
+test("Casualty searches keep the original question, refine once, and cross-check differing counts", async () => {
+  const originalFetch = globalThis.fetch;
+  const searchQueries: string[] = [];
+  const pageReads: string[] = [];
+  const primary = Array.from({ length: 6 }, (_, index) =>
+    `<a class="result-link" href="https://primary${index}.example.com/report-${index}">Background report ${index}</a><td class="result-snippet">Overview of the reported events and available figures for the requested period.</td>`,
+  ).join("");
+  const targeted = [
+    `<a class="result-link" href="https://www.un.org/report/casualties">UN casualty report</a><td class="result-snippet">Documented deaths and civilian casualty figures, with methodology and dates.</td>`,
+    `<a class="result-link" href="https://data.example.edu/conflict">University conflict dataset</a><td class="result-snippet">Independent figures for deaths and civilian casualties, with a defined period.</td>`,
+  ].join("");
+  const query = "Qui est le plus violent entre Netanyahu et le Hamas en nombre de morts entre 2021 et 2024 ?";
+
+  globalThis.fetch = (async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "lite.duckduckgo.com") {
+      const searchQuery = url.searchParams.get("q") ?? "";
+      searchQueries.push(searchQuery);
+      return new Response(searchQueries.length === 1 ? primary : targeted, { status: 200 });
+    }
+
+    pageReads.push(url.toString());
+    const contents = url.hostname === "www.un.org"
+      ? `The report documents 12,000 civilian deaths between 2021 and 2024. Its counting method and civilian scope are explained here. ${"UN reporting method and documented events. ".repeat(18)}`
+      : url.hostname === "data.example.edu"
+        ? `The dataset records 18,000 civilian deaths between 2021 and 2024. Its inclusion rules and civilian scope are explained here. ${"University research method and documented events. ".repeat(18)}`
+        : `Background material for the requested entities and period. ${"This source does not give a verified casualty count. ".repeat(18)}`;
+    return new Response(`<html><main><p>${contents}</p></main></html>`, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const results = await searchWeb(query, { verify: true });
+    assert.equal(searchQueries.length, 2, "at most one focused follow-up search is made");
+    assert.match(searchQueries[1]!, /Netanyahu.*Hamas.*2021.*2024/i);
+    assert.match(searchQueries[1]!, /methode|p[eé]riode|source/i);
+    assert.ok(results.some((result) => result.url.includes("un.org")));
+    assert.ok(results.some((result) => result.url.includes("example.edu")));
+    assert.ok(results.some((result) => result.url.includes("primary")));
+    assert.equal(pageReads.length, 6, "page reading stays within the six-page verification budget");
+    assert.match(formatSearchContext(results), /low\. Les sources indépendantes présentent des informations différentes/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("source panel groups pages by domain and shows publication dates and excerpts", () => {
   const sources = [
     {

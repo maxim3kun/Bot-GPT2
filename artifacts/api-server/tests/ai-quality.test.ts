@@ -113,6 +113,8 @@ test("An improvement question is not mistaken for a creator question", () => {
 test("Factual uncertainty triggers one web-research retry, not creative or personal replies", () => {
   assert.equal(needsFallbackWebResearch("Je ne sais pas qui a gagné ce match.", "factual"), true);
   assert.equal(needsFallbackWebResearch("I can't verify the latest result.", "general"), true);
+  assert.equal(needsFallbackWebResearch("Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable.", "factual"), true);
+  assert.equal(needsFallbackWebResearch("The available evidence is insufficient to confirm that.", "general"), true);
   assert.equal(needsFallbackWebResearch("Je ne sais pas ce que tu veux dire. Peux-tu préciser ?", "factual"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "creative"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "personal"), false);
@@ -139,6 +141,14 @@ test("Research follow-ups retain the previous user's named subjects for web sear
     "Oui, merci.",
     "A short acknowledgement without a reference must not trigger contextual search.",
   );
+
+  for (const prompt of [
+    "Qui est le plus violent entre Netanyahu et le Hamas en nombre de morts ?",
+    "Combien de victimes civiles sont documentées entre 2021 et 2024 ?",
+    "What is the death toll reported for the two groups?",
+  ]) {
+    assert.equal(classifyAiMessage(prompt).needsResearch, true, prompt);
+  }
 });
 
 test("Actual creator questions still work", () => {

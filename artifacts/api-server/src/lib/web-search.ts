@@ -15,6 +15,7 @@ const SEARCH_TIMEOUT_MS = 8_000;
 const PAGE_TIMEOUT_MS = 6_000;
 const NEWS_FEED_TIMEOUT_MS = 6_000;
 const MAX_RESULTS = 6;
+const MAX_SEARCH_CANDIDATES = MAX_RESULTS * 2;
 const MAX_NEWS_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const NEWS_RSS_FEEDS = [
   { name: "Le Monde", url: "https://www.lemonde.fr/rss/une.xml" },
@@ -152,7 +153,7 @@ function normalizeNewsText(value: string): string {
   return normalizedQuery(value).replace(/[’']/g, " ").replace(/\s+/g, " ").trim();
 }
 
-type ResearchTopic = "general" | "practical" | "comparison" | "current" | "game" | "health" | "legal" | "technology" | "science" | "travel" | "flight" | "jobs" | "football";
+type ResearchTopic = "general" | "practical" | "comparison" | "statistics" | "current" | "game" | "health" | "legal" | "technology" | "science" | "travel" | "flight" | "jobs" | "football";
 
 interface ResearchPlan {
   initialPages: number;
@@ -173,7 +174,8 @@ function getResearchPlan(query: string): ResearchPlan {
   const technology = /\b(?:code|coder|programm(?:e|ation)|logiciel|api|documentation|installer|bug|erreur|javascript|typescript|python|discord|application|appli|app|jeu|game|gaming|multijoueur|multiplayer)\b/.test(normalized);
   const science = /\b(?:etude|etudes|scientifique|science|recherche|universite|publication)\b/.test(normalized);
   const current = /\b(?:actualite?s?|aujourd'hui|dernier|recen(?:t|te)|prix|meteo|medical|politique|election|news|today|latest|current)\b/.test(normalized);
-  const comparison = /\b(?:compar(?:e|aison)|versus|vs|difference|meilleur|recommand(?:e|ation)|avis|review|top)\b/.test(normalized);
+  const statistics = /\b(?:statistiques?|statistical|chiffres|nombre de morts|combien de morts|nombre de victimes|bilan humain|deces|victimes civiles|death toll|death count|number of deaths|how many people died|casualties|fatalities|reported deaths)\b/.test(normalized);
+  const comparison = /\b(?:compar(?:e|aison)|versus|vs|difference|meilleur|recommand(?:e|ation)|avis|review|top|qui est le plus violent|who is more violent|which is more dangerous)\b/.test(normalized);
   const practical = /\b(?:comment|recette|faire|tutoriel|guide|utiliser|etapes?|how to|recipe|tutorial)\b/.test(normalized);
   const entityLookup = /\b(?:qu['’]est[- ]ce que|qu est ce que|c['’]est quoi|c est quoi|qui est|que signifie|what is|who is|who was|tell me about)\b/.test(normalized);
 
@@ -181,7 +183,9 @@ function getResearchPlan(query: string): ResearchPlan {
   if (travel) return { initialPages: 3, maxPages: 5, topic: "travel" };
   if (jobs) return { initialPages: 3, maxPages: 5, topic: "jobs" };
   if (football) return { initialPages: 4, maxPages: 6, topic: "football" };
-  if (explicitConflict || current) return { initialPages: 4, maxPages: 6, topic: current ? "current" : "general" };
+  if (current) return { initialPages: 4, maxPages: 6, topic: "current" };
+  if (statistics) return { initialPages: 4, maxPages: 6, topic: "statistics" };
+  if (explicitConflict) return { initialPages: 4, maxPages: 6, topic: "general" };
   if (game) return { initialPages: 3, maxPages: 5, topic: "game" };
   if (health) return { initialPages: 4, maxPages: 6, topic: "health" };
   if (legal) return { initialPages: 4, maxPages: 6, topic: "legal" };
@@ -317,7 +321,7 @@ function hasConflictSignals(results: WebSearchResult[]): boolean {
   if (markedPages.length >= 2) return true;
 
   const values = independent.map((result) => new Set(
-    result.content!.match(/\b\d+(?:[.,]\d+)?\s?(?:€|euros?|kg|g|cm|mm|minutes?|min|heures?|h|%|ans?)\b/gi) ?? [],
+    result.content!.match(/\b\d[\d.,\u00a0 ]{0,12}\s?(?:€|euros?|kg|g|cm|mm|minutes?|min|heures?|h|%|ans?|people|persons?|deaths?|killed|dead|fatalities|casualties|victims?|civilians?|combatants?|morts?|d[eé]c[eè]s|victimes?|civils?|combattants?)\b/gi) ?? [],
   ));
   for (let index = 0; index < values.length; index += 1) {
     for (const other of values.slice(index + 1)) {
@@ -334,6 +338,19 @@ function buildTargetedQuery(query: string, plan: ResearchPlan): string | undefin
   if (plan.topic === "legal") return `${query} site:gouv.fr`;
   if (plan.topic === "health") return `${query} site:who.int OR site:sante.gouv.fr`;
   if (plan.topic === "game") return `${query} site:rockstargames.com OR site:take2games.com`;
+  if (plan.topic === "statistics") {
+    const normalized = normalizedQuery(query);
+    const french = /\b(?:combien|chiffres|morts?|deces|victimes?|bilan|entre|les|des)\b/.test(normalized);
+    const deathCounts = /\b(?:morts?|deces|victimes?|death toll|death count|deaths|casualties|fatalities|killed)\b/.test(normalized);
+    const supplement = deathCounts
+      ? french
+        ? "bilan des morts victimes civils combattants méthode périmètre période source"
+        : "reported deaths casualties fatalities civilian combatant methodology scope period source"
+      : french
+        ? "statistiques méthode définition période source primaire"
+        : "statistics methodology definition period primary source";
+    return `${query} ${supplement}`;
+  }
   if (plan.topic === "technology") {
     if (/\b(?:application|appli|app|jeu|game|gaming|multijoueur|multiplayer)\b/.test(normalizedQuery(query))) {
       return `${query} official app`;
@@ -540,7 +557,7 @@ function mergeResults(primary: WebSearchResult[], additional: WebSearchResult[])
     seen.add(key);
     merged.push(result);
   }
-  return merged.slice(0, MAX_RESULTS);
+  return merged.slice(0, MAX_SEARCH_CANDIDATES);
 }
 
 function rankResults(results: WebSearchResult[], plan: ResearchPlan): WebSearchResult[] {
