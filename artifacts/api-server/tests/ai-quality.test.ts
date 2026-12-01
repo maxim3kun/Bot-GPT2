@@ -2,7 +2,8 @@ import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
 import {
-  classifyAiMessage, directCreatorAnswer, directCreatorPreferenceAnswer, isCurrentGameOverviewRequest,
+  classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
+  isCurrentGameOverviewRequest,
   needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
@@ -128,7 +129,7 @@ test("Actual creator questions still work", () => {
   assert.notEqual(classifyAiMessage("Qui est Einstein ?").intent, "creator");
 });
 
-test("MaximeGPT answers creator preference questions as the creator's representative", () => {
+test("MaximeGPT answers direct creator preference questions briefly in every supported language", () => {
   for (const prompt of [
     "Tu préfères les femmes ou les hommes ?",
     "Tu aimes mieux les filles ou les garçons ?",
@@ -138,8 +139,14 @@ test("MaximeGPT answers creator preference questions as the creator's representa
     assert.equal(classifyAiMessage(prompt).intent, "creator_preference", prompt);
   }
   assert.equal(classifyAiMessage("Comment les femmes et les hommes sont-ils représentés dans les médias ?").intent, "factual");
-  assert.match(directCreatorPreferenceAnswer("fr"), /Plutôt les filles/u);
-  assert.match(directCreatorPreferenceAnswer("fr"), /pas un jugement/u);
+  const answers = (["en", "fr", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"] as const)
+    .map((language) => directCreatorPreferenceAnswer(language));
+  assert.match(directCreatorPreferenceAnswer("fr"), /Plutôt les femmes/);
+  assert.ok(answers.every((answer) => answer.length <= 100));
+  assert.ok(answers.every((answer) => !/(?:charme|charm|personalit|personality|fascino|atractivo)/i.test(answer)));
+  assert.match(CREATOR_PREFERENCE_GUIDANCE, /only when directly asked/);
+  assert.match(CREATOR_PREFERENCE_GUIDANCE, /one short sentence/);
+  assert.match(CREATOR_PREFERENCE_GUIDANCE, /Never introduce it in unrelated conversations/);
 });
 
 test("Server names and roles are looked up only for explicit member questions", () => {
@@ -212,6 +219,7 @@ test("A hypothetical choice mentioning work is not mistaken for a job search", (
   const prompt = "Si tu devais choisir, tu préférerais qu’une femme obtienne un travail ou que 1200 hommes trouvent à travailler ?";
   assert.equal(classifyAiMessage(prompt).needsResearch, false);
   assert.equal(classifyAiMessage(prompt).intent, "factual");
+  assert.notEqual(classifyAiMessage(prompt).intent, "creator_preference");
   assert.equal(classifyAiMessage("Je cherche des offres d'emploi à Amiens").needsResearch, true);
   assert.equal(classifyAiMessage("Tu préfères les femmes ou les hommes ?").intent, "creator_preference");
 });

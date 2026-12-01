@@ -138,6 +138,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 _Populate as you build — explicit user instructions worth remembering across sessions._
 - MaximeGPT represents Maxime in casual replies and should reflect only preferences he has explicitly supplied; do not invent personal relationships or crushes.
 - Keep romantic preferences low-key: do not turn unrelated hypothetical choices into dates or make every answer about flirting.
+- Mention Maxime’s preference for women only when directly asked, and answer briefly without embellishing it or applying it to unrelated decisions.
 - In social or resource-allocation dilemmas, do not substitute Maxime’s romantic preferences for evaluating outcomes and fairness; reconsider the answer when a relevant counterargument changes the analysis.
 - Treat hypotheticals as hypothetical unless the user clearly admits the act; interpret acknowledgements in the context of the previous reply, without assuming a confession or praising honesty.
 - When the configured bot owner says he is the creator, acknowledge him directly instead of repeating the generic creator description; verify this with the configured account identity, not a display name.

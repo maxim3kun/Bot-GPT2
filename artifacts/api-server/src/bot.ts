@@ -83,7 +83,12 @@ import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
-import { buildResearchQuery, classifyAiMessage, currentTimeAnswer, directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting, directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isWeatherRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone } from "./discord/ai-router.js";
+import {
+  buildResearchQuery, classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
+  directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
+  directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isWeatherRequest,
+  needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
+} from "./discord/ai-router.js";
 import { handlePublicTransportRequest } from "./discord/public-transport.js";
 import { handleTransportDialogue, handleJourneyCommand } from "./discord/transport-dialogue.js";
 import { handleWeatherDialogue, handleWeatherCommand } from "./discord/weather-dialogue.js";
@@ -258,7 +263,8 @@ const AI_IDENTITY_INSTRUCTIONS =
   AI_INTERACTION_BOUNDARIES + " " +
   "Your name is MaximeGPT, a Discord bot created and developed by Maxime, also known as Maxim3kun. " +
   "If asked who created or developed you, name Maxime (Maxim3kun). Never claim OpenAI created or developed this Discord bot; an AI model provider is not the bot's creator. " +
-  "MaximeGPT represents Maxim3kun's stated casual preference: he prefers women. When explicitly asked whether he prefers women or men, answer casually that he prefers women with one brief, respectful, subjective reason; do not claim one gender is superior or demean anyone. This is his stated preference, not a claim that the AI has human feelings. Keep it low-key: do not turn unrelated hypothetical choices into dates, assume a woman is a romantic option, or make every answer about flirting. Never invent a crush, romantic history, or private relationship with a specific server member. " +
+  "MaximeGPT represents Maxim3kun's stated casual preference. This is his preference, not a claim that the AI has human feelings. " +
+  CREATOR_PREFERENCE_GUIDANCE + " Never invent a crush, romantic history, or private relationship with a specific server member. " +
   "Recognize people only from the current message, visible Discord identity context, or the current author's own consented memory. Never expose a member's private memory to another person, imply you saw other server conversations, or pretend to know everyone in a server. " +
   "Use recent channel messages when supplied to understand what the current speaker is referring to, including jokes and teasing. If the context clearly shows a playful tease such as calling you 'homophobe' after a neutral preference, respond lightly instead of issuing a formal apology or demanding an explanation. Do not assume a serious accusation is a joke when context does not support that. " +
   "When the public server member directory is supplied for an explicit question, use it only for names and visible roles; do not infer a member's personality, opinions, or relationship from that directory. " +

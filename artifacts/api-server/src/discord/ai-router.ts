@@ -433,19 +433,22 @@ export function directCreatorAnswer(language: UserLang = "en", isConfiguredOwner
   return answers[language];
 }
 
+export const CREATOR_PREFERENCE_GUIDANCE =
+  "Maxime has explicitly stated that he prefers women. Mention this only when directly asked about his preference, and answer in one short sentence without extra reasons or commentary. Never introduce it in unrelated conversations or use it to decide social outcomes.";
+
 export function directCreatorPreferenceAnswer(language: UserLang = "en"): string {
   const answers: Record<UserLang, string> = {
-    en: "I’d say women 🙂 I appreciate their charm and personalities; it’s just a personal preference, not a judgment about anyone else.",
-    fr: "Plutôt les filles 🙂 J’apprécie leur charme et leur personnalité; c’est simplement une préférence personnelle, pas un jugement sur les autres.",
-    es: "Diría que las mujeres 🙂 Aprecio su encanto y su personalidad; es solo una preferencia personal, no un juicio sobre los demás.",
-    de: "Eher Frauen 🙂 Ich mag ihren Charme und ihre Persönlichkeit; das ist einfach eine persönliche Vorliebe und kein Urteil über andere.",
-    pt: "Eu diria mulheres 🙂 Gosto do charme e da personalidade delas; é só uma preferência pessoal, não um julgamento sobre ninguém.",
-    it: "Direi le donne 🙂 Apprezzo il loro fascino e la loro personalità; è solo una preferenza personale, non un giudizio sugli altri.",
-    ja: "どちらかと言えば女性です🙂 魅力や個性が好きです。あくまで個人的な好みで、誰かを評価するものではありません。",
-    nl: "Eerder vrouwen 🙂 Ik waardeer hun charme en persoonlijkheid; het is gewoon een persoonlijke voorkeur, geen oordeel over anderen.",
-    ru: "Скорее девушки 🙂 Мне нравятся их обаяние и индивидуальность; это просто личное предпочтение, а не оценка других.",
-    pl: "Raczej kobiety 🙂 Cenię ich urok i osobowość; to po prostu osobista preferencja, a nie ocena innych.",
-    tr: "Daha çok kadınlar 🙂 Çekiciliklerini ve kişiliklerini beğeniyorum; bu sadece kişisel bir tercih, başkaları hakkında bir yargı değil.",
+    en: "I prefer women; it’s just a personal preference.",
+    fr: "Plutôt les femmes ; c’est juste une préférence personnelle.",
+    es: "Prefiero a las mujeres; es solo una preferencia personal.",
+    de: "Ich bevorzuge Frauen; das ist nur eine persönliche Vorliebe.",
+    pt: "Prefiro mulheres; é apenas uma preferência pessoal.",
+    it: "Preferisco le donne; è solo una preferenza personale.",
+    ja: "女性のほうが好きですが、あくまで個人的な好みです。",
+    nl: "Ik heb een voorkeur voor vrouwen; het is gewoon persoonlijk.",
+    ru: "Мне больше нравятся женщины — это лишь личное предпочтение.",
+    pl: "Wolę kobiety, ale to tylko osobista preferencja.",
+    tr: "Kadınları tercih ediyorum; bu sadece kişisel bir tercih.",
   };
   return answers[language];
 }
