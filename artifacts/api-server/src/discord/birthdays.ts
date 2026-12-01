@@ -3,6 +3,9 @@ import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { Client, EmbedBuilder, TextChannel, Message } from "discord.js";
 import { logger } from "../lib/logger.js";
+import { getEffectiveLanguage } from "./effective-language.js";
+import { getLang } from "./lang-store.js";
+import { formatBirthdayDate, getBirthdayCopy } from "./birthday-copy.js";
 import {
   isDbReady,
   patchUserData,
@@ -122,11 +125,6 @@ function parseDate(raw: string): { day: number; month: number } | null {
   return { day, month };
 }
 
-const MONTH_NAMES_EN = [
-  "", "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
-
 const BIRTHDAY_GIFS = ["🎂", "🎉", "🎈", "🥳", "🎁", "🎊", "🍰", "✨"];
 
 function daysUntil(day: number, month: number): number {
@@ -144,17 +142,19 @@ function daysUntil(day: number, month: number): number {
 
 export async function handleBirthday(message: Message, args: string[]): Promise<void> {
   const sub = (args[0] ?? "").toLowerCase();
+  const language = getEffectiveLanguage(message.guildId, message.author.id);
+  const copy = getBirthdayCopy(language);
 
   switch (sub) {
     case "add": {
       const dateArg = args[1];
       if (!dateArg) {
-        await message.reply("❌ Usage: `!birthday add DD/MM [@user]`");
+        await message.reply(copy.addUsage);
         return;
       }
       const parsed = parseDate(dateArg);
       if (!parsed) {
-        await message.reply("❌ Invalid date. Use the format `DD/MM`, e.g. `!birthday add 25/12`");
+        await message.reply(copy.invalidDate);
         return;
       }
 
@@ -166,15 +166,13 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       birthdayMap.set(target.id, entry);
       persistBirthday(target.id, entry);
 
-      await message.reply(
-        `🎂 Birthday saved! **${displayName}** — **${MONTH_NAMES_EN[parsed.month]} ${parsed.day}** 🎉`,
-      );
+      await message.reply(copy.saved(displayName, formatBirthdayDate(parsed.day, parsed.month, language)));
       break;
     }
 
     case "list": {
       if (birthdayMap.size === 0) {
-        await message.reply("📋 No birthdays registered yet!");
+        await message.reply(copy.empty);
         return;
       }
 
@@ -186,15 +184,15 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       const lines = sorted.map(b => {
         const isToday = b.day === today.day && b.month === today.month;
         const days = daysUntil(b.day, b.month);
-        const badge = isToday || days === 0 ? " 🎉 **TODAY!**" : ` *(in ${days} day${days > 1 ? "s" : ""})*`;
-        return `🎂 **${b.userName}** — ${MONTH_NAMES_EN[b.month]} ${b.day}${badge}`;
+        const badge = isToday || days === 0 ? copy.todayBadge : copy.inDays(days);
+        return `🎂 **${b.userName}** — ${formatBirthdayDate(b.day, b.month, language)}${badge}`;
       });
 
       const embed = new EmbedBuilder()
-        .setTitle("🎂 Server Birthdays")
+        .setTitle(copy.listTitle)
         .setDescription(lines.join("\n"))
         .setColor(0xff6b9d)
-        .setFooter({ text: `${birthdayMap.size} birthday${birthdayMap.size > 1 ? "s" : ""} registered` });
+        .setFooter({ text: copy.registered(birthdayMap.size) });
 
       await message.reply({ embeds: [embed] });
       break;
@@ -205,7 +203,7 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       const guildId = message.guildId ?? "__legacy__";
       guildBirthdayChannels.set(guildId, channel.id);
       persistGuildChannel(guildId, channel.id);
-      await message.reply(`📢 Birthdays will be announced in <#${channel.id}>!`);
+      await message.reply(copy.channelSet(channel.id));
       break;
     }
 
@@ -215,26 +213,20 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       const target = message.mentions.users.first() ?? message.author;
       const entry = birthdayMap.get(target.id);
       if (!entry) {
-        await message.reply("❌ No birthday found for this user.");
+        await message.reply(copy.notFound);
         return;
       }
       birthdayMap.delete(target.id);
       persistBirthday(target.id, null);
-      await message.reply(`🗑️ Birthday for **${entry.userName}** removed.`);
+      await message.reply(copy.removed(entry.userName));
       break;
     }
 
     default: {
       const embed = new EmbedBuilder()
-        .setTitle("🎂 Birthday Command")
+        .setTitle(copy.helpTitle)
         .setColor(0xff6b9d)
-        .setDescription(
-          "`!birthday add DD/MM [@user]` — Register a birthday\n" +
-          "`!birthday list` — View all birthdays\n" +
-          "`!birthday channel [#channel]` — Set the announcement channel\n" +
-          "`!birthday remove [@user]` / `supprimer` — Remove a birthday\n" +
-          "\nAlias: `!b` works for all subcommands",
-        );
+        .setDescription(copy.helpDescription);
       await message.reply({ embeds: [embed] });
     }
   }
@@ -268,18 +260,16 @@ async function checkBirthdays(client: Client): Promise<void> {
 
   if (todayBirthdays.length === 0) return;
 
-  for (const [, channelId] of guildBirthdayChannels) {
+  for (const [guildId, channelId] of guildBirthdayChannels) {
     const channel = client.channels.cache.get(channelId);
     if (!channel?.isTextBased()) continue;
+    const copy = getBirthdayCopy(getLang(guildId === "__legacy__" ? null : guildId));
 
     for (const b of todayBirthdays) {
       const emoji = BIRTHDAY_GIFS[Math.floor(Math.random() * BIRTHDAY_GIFS.length)];
       const embed = new EmbedBuilder()
-        .setTitle(`${emoji} Happy Birthday!`)
-        .setDescription(
-          `The whole team wishes a very happy birthday to <@${b.userId}>! 🎉\n\n` +
-          `**${b.userName}**, we hope your day is filled with joy! 🎂`,
-        )
+        .setTitle(copy.announcementTitle(emoji))
+        .setDescription(copy.announcementDescription(b.userId, b.userName))
         .setColor(0xff6b9d);
       await (channel as TextChannel).send({ embeds: [embed] }).catch(err =>
         logger.warn({ err }, "Failed to send birthday message"),
