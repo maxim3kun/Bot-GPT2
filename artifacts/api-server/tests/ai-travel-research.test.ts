@@ -558,6 +558,69 @@ test("combined research can answer verified weather when football data is unavai
   assert.match(result.guidance, /Le football n’a pas pu être vérifié/);
 });
 
+test("a failed weather lookup does not discard an independently researched ranking", async () => {
+  const question = "Quelle heure est-il au Brésil, puis la météo à Paris et classe les enseignes de tacos les plus populaires ?";
+  const tacoEvidence = {
+    title: "Popular taco chains ranked",
+    url: "https://food.example.org/taco-chains",
+    snippet: "A ranking of popular taco restaurant chains.",
+    content: "This article compares several taco restaurant chains by reported popularity and customer reach. ".repeat(3),
+  };
+  let searchedQuery = "";
+  let requestedWeather = "";
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    question,
+    "fr",
+    async (query) => { searchedQuery = query; return [tacoEvidence]; },
+    undefined,
+    () => new Date("2026-12-02T12:00:00.000Z"),
+    async (query) => {
+      requestedWeather = query;
+      return { status: "MET Norway unavailable" };
+    },
+  );
+
+  assert.match(searchedQuery, /tacos.*populaires/i);
+  assert.doesNotMatch(searchedQuery, /Brésil|météo|Paris/i);
+  assert.match(requestedWeather, /Paris/i);
+  assert.equal(result.immediateReply, undefined);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0]!.url, tacoEvidence.url);
+  assert.match(result.guidance, /Météo non vérifiée/);
+  assert.match(result.guidance, /Answer every requested topic separately/);
+});
+
+test("a failed ranking search does not discard independently verified weather", async () => {
+  const question = "Quelle heure est-il au Brésil, météo à Paris et classement des tacos populaires ?";
+  const weatherEvidence = {
+    title: "MET Norway forecast",
+    url: "https://api.met.no/weatherapi/locationforecast/2.0/documentation",
+    snippet: "Forecast for Paris.",
+    content: "Verified forecast for Paris: 12 °C with light rain this afternoon.",
+  };
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    question,
+    "fr",
+    async () => { throw new Error("web search unavailable"); },
+    undefined,
+    () => new Date("2026-12-02T12:00:00.000Z"),
+    async () => ({ evidence: weatherEvidence }),
+  );
+
+  assert.equal(result.immediateReply, undefined);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0]!.url, weatherEvidence.url);
+  assert.match(result.guidance, /recherche web n’a pas répondu/i);
+});
+
 test("football coverage includes more divisions and verified public league tables", async () => {
   const now = new Date("2026-11-14T12:00:00.000Z");
   assert.equal(classifyAiMessage("Quel est le classement de Ligue 2 ?").needsResearch, true);

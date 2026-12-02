@@ -92,6 +92,7 @@ export async function generateAnswerDetails(options: {
   language: UserLang;
   evidence: WebSearchResult[];
   verifiedCalculations?: unknown[];
+  verifiedFacts?: string[];
   sourceRow?: ActionRowBuilder<ButtonBuilder> | null;
 }): Promise<AnswerDetails> {
   const hasEvidence = options.evidence.some(result => !!result.content?.trim());
@@ -101,6 +102,7 @@ export async function generateAnswerDetails(options: {
       max_completion_tokens: tokenBudget,
       currentUserText: DETAILS_TEXT[options.language].request,
       messages: buildAnswerDetailsMessages(options.messages, options.answer, options.language, options.verifiedCalculations),
+      verifiedFacts: options.verifiedFacts,
       ...(hasEvidence ? { evidence: options.evidence, responseLanguage: options.language } : {}),
     });
     const choice = response.choices[0];

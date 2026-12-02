@@ -5,7 +5,10 @@ import { weatherTurn } from "./weather-intent.js";
 export interface MultiIntentPlan {
   weatherQuery?: string;
   timeQuery?: string;
-  footballQuery: string;
+  footballQuery?: string;
+  transportQuery?: string;
+  researchQueries?: string[];
+  questions?: Array<{ kind: string; query: string }>;
 }
 
 const normalize = (text: string) => text
@@ -19,33 +22,64 @@ const normalize = (text: string) => text
 function clauses(text: string): string[] {
   return text
     .replace(/<@!?\d+>/g, " ")
-    .split(/[,;?\n]+|\s+\b(?:et|and)\b\s+/i)
+    .split(/[,;?\n]+|\s+\b(?:et|and|puis|ensuite|then|also)\b\s+/i)
     .map((part) => part.trim())
     .filter(Boolean);
+}
+
+function cleanClause(text: string): string {
+  return text
+    .replace(/^(?:(?:merci|please|stp|svp)\s+)+/i, "")
+    .replace(/^(?:(?:puis|ensuite|then|also|et|and)\s+)+/i, "")
+    .replace(/^(?:(?:peux[- ]tu|pourrais[- ]tu|est[- ]ce que tu peux|can you|could you)\s+)?(?:me\s+)?/i, "")
+    .replace(/^(?:dis[- ]moi|dit(?:es)?[- ]moi|donne[- ]moi|montre[- ]moi|indique[- ]moi|explique[- ]moi|cherche[- ]moi|me dire|me donner|me montrer|me faire|tell me|show me|give me|find me|rank)\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function isClockQuestion(text: string): boolean {
   const value = normalize(text);
   return /\b(?:quelle heure|heure actuelle|heure locale|what time|time in)\b/.test(value) ||
-    /\bheure\s+(?:est il|a|en|in)\b/.test(value);
+    /\bheure\s+(?:qu il est|est il|a|au|en|in)\b/.test(value) ||
+    /\bwhat time is it\b/.test(value);
+}
+
+function isGeneralResearchQuestion(text: string): boolean {
+  return /\b(?:plus populaires?|most popular|popular|classement|classer|ranking|rankings?|top(?: \d+)?|meilleurs?|meilleures?|best|statistiques?|statistics|chiffres|compare|comparaison|prix|price|latest|recent|actualites?)\b/.test(normalize(text));
 }
 
 /** Low-cost local routing for requests that need more than one live-data module. */
 export function classifyMultiIntentQuestion(text: string): MultiIntentPlan | null {
   const parts = clauses(text);
-  const weatherQuery = parts.find((part) => weatherTurn(part) !== null);
-  const timeQuery = parts.find((part) => liveServiceKind(part) !== "football" && isClockQuestion(part));
-  const footballParts = parts.filter((part) => part !== weatherQuery && part !== timeQuery);
+  const cleanParts = parts.map(cleanClause);
+  const weatherIndex = cleanParts.findIndex((part) => weatherTurn(part) !== null);
+  const timeIndex = cleanParts.findIndex((part) => liveServiceKind(part) !== "football" && isClockQuestion(part));
+  const weatherQuery = weatherIndex >= 0 ? cleanParts[weatherIndex] : undefined;
+  const timeQuery = timeIndex >= 0 ? cleanParts[timeIndex] : undefined;
+  const footballParts = cleanParts.filter((part, index) =>
+    index !== weatherIndex && index !== timeIndex && liveServiceKind(part) === "football");
   const hasSpecificFootballQuestion = /\b(?:score|scores|resultat|resultats|results?|match|matches|prochain(?:e)?s? match(?:s)?|next match|fixtures?|calendrier|classement|standings?|league table|when (?:does|will)|what time (?:does|will)|quand (?:joue|jouera)|a quelle heure (?:joue|jouera))\b/.test(normalize(text));
-  const footballQuery = liveServiceKind(text) === "football" &&
-    (isSupportedFootballQuery(text) || hasSpecificFootballQuestion)
-    ? (footballParts.join(" ").trim() || text.trim())
+  const hasFootballIntent = liveServiceKind(text) === "football" &&
+    (isSupportedFootballQuery(text) || hasSpecificFootballQuestion);
+  const footballQuery = hasFootballIntent
+    ? (footballParts.join(" ").trim() ||
+      cleanParts.filter((_, index) => index !== weatherIndex && index !== timeIndex).join(" ").trim() ||
+      text.trim())
     : undefined;
+  const remainingParts = cleanParts.filter((part, index) =>
+    part && index !== weatherIndex && index !== timeIndex && liveServiceKind(part) !== "football");
+  const generalQuery = remainingParts.join(" ").replace(/\s+/g, " ").trim();
+  const researchQueries = generalQuery && isGeneralResearchQuestion(generalQuery)
+    ? [generalQuery.slice(0, 300)]
+    : undefined;
+  const intentCount = Number(Boolean(weatherQuery)) + Number(Boolean(timeQuery)) +
+    Number(Boolean(footballQuery)) + Number(Boolean(researchQueries?.length));
 
-  if (!footballQuery || (!weatherQuery && !timeQuery)) return null;
+  if (intentCount < 2) return null;
   return {
     ...(weatherQuery ? { weatherQuery } : {}),
     ...(timeQuery ? { timeQuery } : {}),
-    footballQuery,
+    ...(footballQuery ? { footballQuery } : {}),
+    ...(researchQueries ? { researchQueries } : {}),
   };
 }

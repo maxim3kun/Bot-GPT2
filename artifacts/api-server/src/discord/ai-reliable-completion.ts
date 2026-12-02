@@ -10,14 +10,15 @@ import type { CorrectionContext } from "./ai-correction-policy.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
 
 type Params = { model: string; max_completion_tokens: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
-  currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string };
+  currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
+  verifiedFacts?: string[] };
 type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
 
 /** The model gets a bounded calculator, never command execution or arbitrary code. */
 export async function createReliableCompletion(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
-  const { currentUserText, evidence, correction, responseLanguage, ...request } = params;
+  const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], ...request } = params;
   const verifiedCalculations: unknown[] = [];
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
@@ -88,7 +89,7 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
       }
       if (assistantMessage.content?.trim() && evidence?.length && choice.finish_reason !== "content_filter") {
         const reviewed = await reviewResearchedAnswer(openai, params.model, correction?.question ?? currentUserText ?? "",
-          assistantMessage.content, evidence, responseLanguage ?? "en", correction, verifiedCalculations);
+          assistantMessage.content, evidence, responseLanguage ?? "en", correction, verifiedCalculations, verifiedFacts);
         return { ...completion, reviewedSources: reviewed.sources, verifiedCalculations,
           choices: completion.choices.map((item) => ({ ...item, message: item.message ? { ...item.message, content: reviewed.text } : item.message })) };
       }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyAiMessage } from "../src/discord/ai-router.js";
+import { classifyAiMessage, currentTimeAnswer, requestedTimePlace, resolveTimeZone } from "../src/discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "../src/discord/ai-multi-intent.js";
 
 test("combined weather, time, and football requests are routed together", () => {
@@ -37,6 +37,21 @@ test("English multi-topic questions keep their separate tool queries", () => {
   assert.match(plan.timeQuery!, /Tokyo/);
   assert.doesNotMatch(plan.footballQuery, /weather|Tokyo|tomorrow/i);
   assert.match(plan.footballQuery, /Arsenal/);
+});
+
+test("time, weather, and a separate ranking question are split into independent topics", () => {
+  const question = "Merci et peux-tu me dire l’heure qu’il est au Brésil, puis la météo à Paris et me dire quelles enseignes de tacos sont les plus populaires et me faire un classement ?";
+  const plan = classifyMultiIntentQuestion(question);
+
+  assert.ok(plan);
+  assert.match(plan.timeQuery!, /heure qu.il est au Brésil/i);
+  assert.match(plan.weatherQuery!, /météo à Paris/i);
+  assert.match(plan.researchQueries?.[0] ?? "", /tacos.*populaires.*classement/i);
+  assert.equal(classifyAiMessage(question).intent, "time");
+  assert.equal(classifyAiMessage(question).needsResearch, true);
+  assert.equal(requestedTimePlace(question), "bresil");
+  assert.equal(resolveTimeZone("Brésil"), "America/Sao_Paulo");
+  assert.match(currentTimeAnswer(question, null, "fr"), /Brasília.*plusieurs fuseaux horaires/);
 });
 
 test("single-topic questions remain on their existing paths", () => {

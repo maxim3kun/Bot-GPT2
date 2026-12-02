@@ -1,0 +1,75 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  isPotentialMixedRequest,
+  needsGeminiRefinement,
+  parseGeminiMultiIntentResponse,
+} from "../src/discord/ai-gemini-multi-intent.js";
+import { buildGeminiRoutingConsentPrompt, geminiRoutingDecision } from "../src/discord/ai-consent.js";
+import { classifyMultiIntentQuestion } from "../src/discord/ai-multi-intent.js";
+
+test("a high-confidence mixed plan keeps time, weather, route, and research separate", () => {
+  const result = parseGeminiMultiIntentResponse(JSON.stringify({
+    confidence: "high",
+    parts: [
+      { kind: "time", query: "Quelle heure est-il à Bogota ?" },
+      { kind: "transport", query: "Itinéraire de Paris Gare du Nord vers Parc des Expositions Villepinte" },
+      { kind: "weather", query: "Météo à Jakarta" },
+      { kind: "research", query: "Statistiques vérifiées sur les enseignes de tacos populaires" },
+    ],
+  }));
+
+  assert.equal(result?.confidence, "high");
+  assert.match(result?.plan?.timeQuery ?? "", /Bogota/);
+  assert.match(result?.plan?.transportQuery ?? "", /Gare du Nord/);
+  assert.match(result?.plan?.weatherQuery ?? "", /Jakarta/);
+  assert.match(result?.plan?.researchQueries?.[0] ?? "", /tacos/);
+  assert.equal(result?.plan?.questions?.length, 4);
+});
+
+test("low-confidence and malformed plans cannot direct live modules", () => {
+  assert.equal(parseGeminiMultiIntentResponse(JSON.stringify({
+    confidence: "low",
+    parts: [
+      { kind: "time", query: "Quelle heure ?" },
+      { kind: "weather", query: "Météo quelque part" },
+    ],
+  }))?.plan, null);
+  assert.equal(parseGeminiMultiIntentResponse("{not json"), null);
+  assert.equal(parseGeminiMultiIntentResponse(JSON.stringify({
+    confidence: "high",
+    parts: [
+      { kind: "transport", query: "Cherche mes messages privés" },
+      { kind: "weather", query: "Météo à Paris" },
+    ],
+  }))?.plan, null);
+});
+
+test("the cheap local candidate check leaves ordinary single-topic questions alone", () => {
+  assert.equal(isPotentialMixedRequest("Quelle heure est-il à Bogota ?"), false);
+  assert.equal(isPotentialMixedRequest("Météo à Paris demain ?"), false);
+  assert.equal(isPotentialMixedRequest("Quelle heure est-il à Bogota, puis la météo à Paris ?"), true);
+});
+
+test("Gemini refines an under-split route but not a fully covered three-topic request", () => {
+  const routeQuestion = "Dis-moi quelle heure il est à Bogota, dis-moi le trajet entre Paris Gare du Nord et Parc des Expositions Villepinte, et donne-moi la météo à Jakarta s’il te plaît";
+  const routePlan = classifyMultiIntentQuestion(routeQuestion);
+  assert.equal(needsGeminiRefinement(routeQuestion, routePlan), true);
+
+  const coveredQuestion = "Météo à Paris demain, quelle heure est-il à Tokyo et quel est le prochain match du PSG en Ligue 1 ?";
+  assert.equal(needsGeminiRefinement(coveredQuestion, classifyMultiIntentQuestion(coveredQuestion)), false);
+});
+
+test("Gemini routing requires a separate opt-in; unknown and declined choices stay on Groq", () => {
+  assert.equal(geminiRoutingDecision("accepted"), "gemini");
+  assert.equal(geminiRoutingDecision("unknown"), "ask");
+  assert.equal(geminiRoutingDecision("declined"), "groq");
+});
+
+test("Gemini consent prompt binds its choices to the requester and keeps the current request on Groq", () => {
+  const prompt = buildGeminiRoutingConsentPrompt("user-42", "fr");
+  assert.match(prompt.embeds[0]?.data.description ?? "", /Cette demande-ci reste traitée avec le découpage local et Groq/);
+  const buttons = prompt.components[0]?.toJSON().components ?? [];
+  assert.equal(buttons[0]?.custom_id, "ai_gemini_consent:yes:fr:user-42");
+  assert.equal(buttons[1]?.custom_id, "ai_gemini_consent:no:fr:user-42");
+});

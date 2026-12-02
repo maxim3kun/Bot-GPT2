@@ -45,6 +45,7 @@ import { formatSearchContext } from "../lib/web-search.js";
 import { recordModuleSuccess, reportModuleFailure } from "./module-technician.js";
 import { classifyAiMessage, currentTimeAnswer } from "./ai-router.js";
 import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
+import { isPotentialMixedRequest, resolveMixedRequestWithGemini } from "./ai-gemini-multi-intent.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "./ai-completion-quality.js";
 import { splitAiAnswer } from "./ai-answer-format.js";
 import {
@@ -1482,11 +1483,19 @@ async function respondWithPersona(
     rememberPersonaConversationTurn(historyKey, prompt, arithmeticReply);
     return;
   }
-  const multiIntent = classifyMultiIntentQuestion(prompt);
+  let multiIntent = classifyMultiIntentQuestion(prompt);
+  let transportHandledSeparately = false;
+  if (openai && isPotentialMixedRequest(prompt)) {
+    const resolved = await resolveMixedRequestWithGemini(message, prompt, responseLanguage, multiIntent);
+    if (resolved.handled) return;
+    multiIntent = resolved.plan;
+  }
   if (!multiIntent &&
     await handleWeatherDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
-  if (await clarifyAmbiguousTransportRequest(message, prompt, openai, responseLanguage)) return;
-  if (await handleTransportDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
+  if (!multiIntent && await clarifyAmbiguousTransportRequest(message, prompt, openai, responseLanguage)) return;
+  if (multiIntent?.transportQuery) {
+    transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, responseLanguage, { personaId: persona.id });
+  } else if (await handleTransportDialogue(message, prompt, responseLanguage, { personaId: persona.id })) return;
   if (await handleAiActionRequest(message, prompt, openai, responseLanguage, { personaId: persona.id })) return;
   if (!openai) {
     await safeReply(message, localized(responseLanguage, "Les fonctions IA ne sont pas configurées.", "AI features are not configured."));
@@ -1494,7 +1503,16 @@ async function respondWithPersona(
   }
 
   if (multiIntent?.weatherQuery && !await authorizeTransport(message, responseLanguage)) return;
-  if (await handlePublicTransportRequest(message, prompt, responseLanguage)) return;
+  if (multiIntent?.transportQuery) {
+    if (!transportHandledSeparately) {
+      transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, responseLanguage);
+    }
+    if (!transportHandledSeparately) {
+      await safeReply(message, localized(responseLanguage,
+        "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet.",
+        "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route."));
+    }
+  } else if (!multiIntent && await handlePublicTransportRequest(message, prompt, responseLanguage)) return;
   // Typing is cosmetic. A Discord REST timeout must not cancel the persona's answer.
   if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
   const isMaximePersona = persona.name.trim().toLowerCase() === "maxime";
@@ -1503,9 +1521,12 @@ async function respondWithPersona(
   const speakerContext = await buildSpeakerContext(message);
   const speakerName = (message.member?.displayName || message.author.globalName || message.author.username).slice(0, 80);
   const recentConversation = getPersonaConversationHistory(historyKey);
-  const needsResearch = classifyAiMessage(prompt).needsResearch;
+  const route = classifyAiMessage(prompt);
+  const needsResearch = route.needsResearch ||
+    Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
   // Only the current request is sent to search, never private learned memories.
-  const research = await researchForTurn(message, prompt, recentConversation, needsResearch, prompt, responseLanguage);
+  const research = await researchForTurn(message, prompt, recentConversation, needsResearch, prompt, responseLanguage,
+    undefined, undefined, undefined, undefined, multiIntent);
   if (multiIntent?.weatherQuery && !await authorizeTransport(message, responseLanguage)) return;
   if (research.immediateReply) {
     await safeReply(message, research.immediateReply);
@@ -1525,7 +1546,7 @@ If the evidence does not support a requested figure or comparison, say you canno
   const timeContext = await currentPersonaTimeContext(
     message.author.id,
     responseLanguage,
-    classifyMultiIntentQuestion(prompt)?.timeQuery,
+    multiIntent?.timeQuery,
   );
   const memoryGuidance = hasPersonaLearningConsent(persona, message.author.id)
     ? "This speaker has opted into persistent persona learning. The supplied personal memories are ranked summaries, not a verbatim archive."
@@ -1579,12 +1600,14 @@ If the evidence does not support a requested figure or comparison, say you canno
       max_completion_tokens: tokenBudget,
       currentUserText: prompt,
       correction: research.correction,
+      verifiedFacts: timeContext ? [timeContext] : [],
       messages,
     });
     const choice = response.choices[0];
     logger.debug({ finishReason: choice?.finish_reason, tokenBudget }, "Persona completion finished");
     return { text: choice?.message?.content?.trim() ?? "", finishReason: choice?.finish_reason ?? null,
-      silent: response.intentionallySilent, verifiedCalculations: response.verifiedCalculations };
+      silent: response.intentionallySilent, verifiedCalculations: response.verifiedCalculations,
+      verifiedFacts: timeContext ? [timeContext] : [] };
   });
   if (generated.silent) return;
   if (!generated.text.trim()) {
@@ -1594,7 +1617,7 @@ If the evidence does not support a requested figure or comparison, say you canno
   }
   const reviewed = hasResearchEvidence
     ? await reviewResearchedAnswer(openai, "openai/gpt-oss-120b", research.correction?.question ?? prompt,
-      generated.text, webResults, responseLanguage, research.correction, generated.verifiedCalculations)
+      generated.text, webResults, responseLanguage, research.correction, generated.verifiedCalculations, generated.verifiedFacts)
     : null;
   const answer = formatPersonaAnswer(removeUnrequestedDiscordIds(reviewed?.text ?? generated.text,
     [message.author.id, ...message.mentions.users.keys()], prompt), prompt) + (generated.finishReason === "length"
@@ -1617,6 +1640,7 @@ If the evidence does not support a requested figure or comparison, say you canno
       language: responseLanguage,
       evidence: webResults,
       verifiedCalculations: generated.verifiedCalculations,
+      verifiedFacts: generated.verifiedFacts,
       sourceRow: sourcesButton,
     });
   };

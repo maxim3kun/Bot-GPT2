@@ -51,7 +51,7 @@ import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
 import { handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
 import { openSoundboard, handleSoundboardButton, addCustomSound, removeCustomSound, getCustomSounds, loadCustomSounds, buildSoundboardEmbed, buildSoundboardRows, type SoundPad } from "./discord/soundboard.js";
-import { handleConsentButton, handleMemoryConsentButton } from "./discord/ai-consent.js";
+import { handleConsentButton, handleGeminiRoutingConsentButton, handleMemoryConsentButton } from "./discord/ai-consent.js";
 import { getConsent, requireConsent } from "./discord/ai-consent.js";
 import { isFeatureEnabled } from "./bootstrap/feature-flags.js";
 import { getGuildFeatures } from "./lib/features-store.js";
@@ -94,6 +94,7 @@ import {
   needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
 } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
+import { isPotentialMixedRequest, resolveMixedRequestWithGemini } from "./discord/ai-gemini-multi-intent.js";
 import { handlePublicTransportRequest } from "./discord/public-transport.js";
 import { authorizeTransport, handleTransportDialogue, handleJourneyCommand } from "./discord/transport-dialogue.js";
 import { handleWeatherDialogue, handleWeatherCommand } from "./discord/weather-dialogue.js";
@@ -351,6 +352,7 @@ async function replyWithAiAnswer(
     prompt: string;
     evidence: WebSearchResult[];
     verifiedCalculations: unknown[];
+    verifiedFacts: string[];
   },
 ): Promise<void> {
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
@@ -507,32 +509,43 @@ export function startBot(): void {
       return;
     }
 
-    const multiIntent = classifyMultiIntentQuestion(prompt);
+    let multiIntent = classifyMultiIntentQuestion(prompt);
+    let transportHandledSeparately = false;
+    let alreadyModerated = false;
+    if (openai && isPotentialMixedRequest(prompt)) {
+      if (await moderateMentionedMessage(message, openai)) return;
+      alreadyModerated = true;
+      const resolved = await resolveMixedRequestWithGemini(message, prompt, aiResponseLang, multiIntent);
+      if (resolved.handled) return;
+      multiIntent = resolved.plan;
+    }
     if (!multiIntent && await handleWeatherDialogue(message, prompt, aiResponseLang)) return;
-    if (await handleTransportDialogue(message, prompt, aiResponseLang)) return;
+    if (multiIntent?.transportQuery) {
+      transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
+    } else if (await handleTransportDialogue(message, prompt, aiResponseLang)) return;
     if (await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
     const route = classifyAiMessage(prompt);
-    if (route.intent === "greeting") {
+    if (!multiIntent && route.intent === "greeting") {
       await message.reply(directGreeting(message, aiResponseLang));
       return;
     }
-    if (route.intent === "identity") {
+    if (!multiIntent && route.intent === "identity") {
       await message.reply(directIdentityAnswer(aiResponseLang));
       return;
     }
-    if (route.intent === "creator") {
+    if (!multiIntent && route.intent === "creator") {
       await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
       return;
     }
-    if (route.intent === "creator_preference") {
+    if (!multiIntent && route.intent === "creator_preference") {
       await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
       return;
     }
-    if (route.intent === "capabilities") {
+    if (!multiIntent && route.intent === "capabilities") {
       await message.reply(directCapabilitiesAnswer(aiResponseLang));
       return;
     }
-    if (route.intent === "time" && !route.needsResearch && !isWeatherRequest(prompt)) {
+    if (!multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(prompt)) {
       const explicitPlace = requestedTimePlace(prompt);
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
       if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
@@ -551,24 +564,35 @@ export function startBot(): void {
     }
 
     try {
-      if (await moderateMentionedMessage(message, openai)) return;
-      if (await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
+      if (!alreadyModerated && await moderateMentionedMessage(message, openai)) return;
+      if (multiIntent?.transportQuery && !transportHandledSeparately) {
+        transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, aiResponseLang);
+        if (!transportHandledSeparately) {
+          await message.reply(aiResponseLang === "fr"
+            ? "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet."
+            : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
+          transportHandledSeparately = true;
+        }
+      } else if (!multiIntent && await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
       if (isSendable(message.channel)) await message.channel.sendTyping();
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
-      const explicitPlace = route.intent === "time" ? requestedTimePlace(prompt) : null;
+      const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
+      const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
       if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
-      const savedTime = route.intent === "time" ? await getAiTimezone(message.author.id) : null;
-      const timeContext = route.intent === "time"
-          ? currentTimeAnswer(prompt, savedTime?.place, aiResponseLang)
+      const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
+      const timeContext = timeQuery
+          ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang)
         : "";
-      const shouldSearch = isTopListQuery(prompt) || route.needsResearch;
+      const shouldSearch = isTopListQuery(prompt) || route.needsResearch ||
+        Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       const searchQuery = shouldSearch
         ? isLatestNewsRequest(prompt) ? prompt : buildMessageResearchQuery(message, prompt)
         : prompt;
-      let research = await researchForTurn(message, prompt, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang);
+      let research = await researchForTurn(message, prompt, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang,
+        undefined, undefined, undefined, undefined, multiIntent);
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       let webResults = research.results;
       if (research.immediateReply) {
@@ -591,6 +615,7 @@ export function startBot(): void {
         max_completion_tokens: 2048,
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
+        verifiedFacts: timeContext ? [timeContext] : [],
         messages,
       });
       let response = await createAnswer(webResults, research.correction);
@@ -655,6 +680,7 @@ export function startBot(): void {
       await replyWithAiAnswer(message, reply, verifiedSources, prompt, aiResponseLang, {
         openai, messages, prompt, evidence: currentGameAnswer?.sources ?? webResults,
         verifiedCalculations: response.verifiedCalculations ?? [],
+        verifiedFacts: timeContext ? [timeContext] : [],
       });
       rememberConversationTurn(message, prompt, openai, false, reply);
     } catch (err) {
@@ -1615,6 +1641,11 @@ export function startBot(): void {
       return;
     }
 
+    if (interaction.customId.startsWith("ai_gemini_consent:")) {
+      try { await handleGeminiRoutingConsentButton(interaction); } catch (err) { logger.error({ err }, "ai_gemini_consent button error"); }
+      return;
+    }
+
     if (interaction.customId.startsWith("ai_memory_consent:")) {
       try { await handleMemoryConsentButton(interaction); } catch (err) { logger.error({ err }, "ai_memory_consent button error"); }
       return;
@@ -1918,14 +1949,15 @@ export function startBot(): void {
         responseLang,
         addressedToBot,
       )) return;
+      const mixedCandidate = isPotentialMixedRequest(cleanedContent);
       // In servers, weather and transport follow-ups are still explicit bot
       // interactions: ambient messages must not trigger consent checks or
       // Discord's "typing" indicator.
-      if (addressedToBot && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
+      if (addressedToBot && !mixedCandidate && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
-      if (addressedToBot && await clarifyAmbiguousTransportRequest(message, cleanedContent, openai,
+      if (addressedToBot && !mixedCandidate && await clarifyAmbiguousTransportRequest(message, cleanedContent, openai,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
-      if (addressedToBot && await handleTransportDialogue(message, cleanedContent,
+      if (addressedToBot && !mixedCandidate && await handleTransportDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       // Route follow-ups have their own isolated context and must not become
       // city answers to a previous clock/time-zone question.
@@ -1972,29 +2004,36 @@ export function startBot(): void {
         return;
       }
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
-      const multiIntent = classifyMultiIntentQuestion(userText);
+      let multiIntent = classifyMultiIntentQuestion(userText);
+      let transportHandledSeparately = false;
+      if (openai && isPotentialMixedRequest(userText)) {
+        if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+        const resolved = await resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent);
+        if (resolved.handled) return;
+        multiIntent = resolved.plan;
+      }
       const route = classifyAiMessage(userText);
-      if (route.intent === "greeting") {
+      if (!multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
       }
-      if (route.intent === "identity") {
+      if (!multiIntent && route.intent === "identity") {
         await message.reply(directIdentityAnswer(aiResponseLang));
         return;
       }
-      if (route.intent === "creator") {
+      if (!multiIntent && route.intent === "creator") {
         await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
         return;
       }
-      if (route.intent === "creator_preference") {
+      if (!multiIntent && route.intent === "creator_preference") {
         await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
         return;
       }
-      if (route.intent === "capabilities") {
+      if (!multiIntent && route.intent === "capabilities") {
         await message.reply(directCapabilitiesAnswer(aiResponseLang));
         return;
       }
-      if (route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
+      if (!multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
         const explicitPlace = requestedTimePlace(userText);
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
         if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
@@ -2020,20 +2059,33 @@ export function startBot(): void {
       }
       try {
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
-        if (await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
+        if (multiIntent?.transportQuery) {
+          transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
+          if (!transportHandledSeparately) {
+            transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, aiResponseLang);
+          }
+          if (!transportHandledSeparately) {
+            await message.reply(aiResponseLang === "fr"
+              ? "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet."
+              : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
+          }
+        } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
-        const explicitPlace = route.intent === "time" ? requestedTimePlace(userText) : null;
+        const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
+        const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
         if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
-        const savedTime = route.intent === "time" ? await getAiTimezone(message.author.id) : null;
-        const timeContext = route.intent === "time" ? currentTimeAnswer(userText, savedTime?.place, aiResponseLang) : "";
-        const shouldSearch = isTopListQuery(userText) || route.needsResearch;
+        const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
+        const timeContext = timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
+        const shouldSearch = isTopListQuery(userText) || route.needsResearch ||
+          Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
         const searchQuery = shouldSearch
           ? isLatestNewsRequest(userText) ? userText : buildMessageResearchQuery(message, userText)
           : userText;
-        const research = await researchForTurn(message, userText, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang);
+        const research = await researchForTurn(message, userText, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang,
+          undefined, undefined, undefined, undefined, multiIntent);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
         const webResults = research.results;
         if (research.immediateReply) {
@@ -2057,6 +2109,7 @@ export function startBot(): void {
           max_completion_tokens: 2048,
           currentUserText: userText,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
+          verifiedFacts: timeContext ? [timeContext] : [],
           messages,
         });
         if (response.intentionallySilent) return;
@@ -2071,6 +2124,7 @@ export function startBot(): void {
         await replyWithAiAnswer(message, reply, verifiedSources, userText, aiResponseLang, {
           openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
           verifiedCalculations: response.verifiedCalculations ?? [],
+          verifiedFacts: timeContext ? [timeContext] : [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
@@ -2113,29 +2167,38 @@ export function startBot(): void {
         return;
       }
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
-      const multiIntent = classifyMultiIntentQuestion(userText);
+      let multiIntent = classifyMultiIntentQuestion(userText);
+      let transportHandledSeparately = false;
+      let alreadyModerated = false;
+      if (openai && isPotentialMixedRequest(userText)) {
+        if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+        alreadyModerated = true;
+        const resolved = await resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent);
+        if (resolved.handled) return;
+        multiIntent = resolved.plan;
+      }
       const route = classifyAiMessage(userText);
-      if (route.intent === "greeting") {
+      if (!multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
       }
-      if (route.intent === "identity") {
+      if (!multiIntent && route.intent === "identity") {
         await message.reply(directIdentityAnswer(aiResponseLang));
         return;
       }
-      if (route.intent === "creator") {
+      if (!multiIntent && route.intent === "creator") {
         await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
         return;
       }
-      if (route.intent === "creator_preference") {
+      if (!multiIntent && route.intent === "creator_preference") {
         await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
         return;
       }
-      if (route.intent === "capabilities") {
+      if (!multiIntent && route.intent === "capabilities") {
         await message.reply(directCapabilitiesAnswer(aiResponseLang));
         return;
       }
-      if (route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
+      if (!multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
         const explicitPlace = requestedTimePlace(userText);
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
         if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
@@ -2164,22 +2227,34 @@ export function startBot(): void {
         // Moderation is scoped to messages that need an AI response. Direct
         // greetings, time lookups and unsupported actions never need a
         // classifier call.
-        const wasModerated = await moderateMentionedMessage(message, openai, aiResponseLang);
-        if (wasModerated) return;
-        if (await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
+        if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+        if (multiIntent?.transportQuery) {
+          transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
+          if (!transportHandledSeparately) {
+            transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, aiResponseLang);
+          }
+          if (!transportHandledSeparately) {
+            await message.reply(aiResponseLang === "fr"
+              ? "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet."
+              : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
+          }
+        } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
-        const explicitPlace = route.intent === "time" ? requestedTimePlace(userText) : null;
+        const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
+        const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
         if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
-        const savedTime = route.intent === "time" ? await getAiTimezone(message.author.id) : null;
-        const timeContext = route.intent === "time" ? currentTimeAnswer(userText, savedTime?.place, aiResponseLang) : "";
-        const shouldSearch = isTopListQuery(userText) || route.needsResearch;
+        const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
+        const timeContext = timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
+        const shouldSearch = isTopListQuery(userText) || route.needsResearch ||
+          Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
         const searchQuery = shouldSearch
           ? isLatestNewsRequest(userText) ? userText : buildMessageResearchQuery(message, userText)
           : userText;
-        const research = await researchForTurn(message, userText, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang);
+        const research = await researchForTurn(message, userText, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang,
+          undefined, undefined, undefined, undefined, multiIntent);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
         const webResults = research.results;
         if (research.immediateReply) {
@@ -2203,6 +2278,7 @@ export function startBot(): void {
           max_completion_tokens: 2048,
           currentUserText: userText,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
+          verifiedFacts: timeContext ? [timeContext] : [],
           messages,
         });
         if (response.intentionallySilent) return;
@@ -2217,6 +2293,7 @@ export function startBot(): void {
         await replyWithAiAnswer(message, reply, verifiedSources, userText, aiResponseLang, {
           openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
           verifiedCalculations: response.verifiedCalculations ?? [],
+          verifiedFacts: timeContext ? [timeContext] : [],
         });
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);

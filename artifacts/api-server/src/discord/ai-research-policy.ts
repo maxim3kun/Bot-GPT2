@@ -140,7 +140,18 @@ export function verificationUnavailable(language: string, _correction = false): 
   return researchNotice(language, "unavailable");
 }
 
-export function validateEvidenceReview(raw: string, segments: string[], sources: WebSearchResult[], language: string, correction = false): ValidatedReview {
+function normalizeDeterministicFact(value: string): string {
+  return value.normalize("NFKC").replace(/\*\*/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export function validateEvidenceReview(
+  raw: string,
+  segments: string[],
+  sources: WebSearchResult[],
+  language: string,
+  correction = false,
+  deterministicFacts: string[] = [],
+): ValidatedReview {
   const data: unknown = JSON.parse(raw);
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid evidence review");
   const review = data as Record<string, unknown>;
@@ -149,8 +160,13 @@ export function validateEvidenceReview(raw: string, segments: string[], sources:
   const approved = new Set<number>(), used = new Set<number>();
   for (const entry of review.supported.slice(0, 32)) {
     if (!entry || typeof entry !== "object") continue;
-    const { segment, citations } = entry as { segment?: unknown; citations?: unknown };
-    if (!Number.isInteger(segment) || typeof segment !== "number" || segment < 1 || segment > segments.length || !Array.isArray(citations) || !citations.length || citations.length > 6) continue;
+    const { segment, citations: rawCitations, facts: rawFacts } = entry as {
+      segment?: unknown; citations?: unknown; facts?: unknown;
+    };
+    const citations = rawCitations === undefined ? [] : rawCitations;
+    const facts = rawFacts === undefined ? [] : rawFacts;
+    if (!Number.isInteger(segment) || typeof segment !== "number" || segment < 1 || segment > segments.length ||
+        !Array.isArray(citations) || citations.length > 6 || !Array.isArray(facts) || facts.length > 6) continue;
     const valid: number[] = [];
     let failed = false;
     for (const citation of citations) {
@@ -161,8 +177,19 @@ export function validateEvidenceReview(raw: string, segments: string[], sources:
           !normalized(sources[source - 1]!.content ?? "").includes(normalized(quote))) { failed = true; break; }
       valid.push(source - 1);
     }
-    if (failed) continue;
     const text = segments[segment - 1]!;
+    const verifiedFacts: number[] = [];
+    const normalizedText = normalizeDeterministicFact(text);
+    for (const factId of facts) {
+      if (!Number.isInteger(factId) || typeof factId !== "number" || factId < 1 ||
+          factId > deterministicFacts.length ||
+          !normalizedText.includes(normalizeDeterministicFact(deterministicFacts[factId - 1]!))) {
+        failed = true;
+        break;
+      }
+      verifiedFacts.push(factId - 1);
+    }
+    if (failed || (!valid.length && !verifiedFacts.length)) continue;
     // Never let a model add an apology/agreement for an error not actually confirmed.
     if (correction && review.previousError !== "confirmed" &&
         /tu as raison|vous avez raison|you(?:'re| are) right|je me suis tromp|mon erreur|i was wrong|my mistake/i.test(text)) continue;

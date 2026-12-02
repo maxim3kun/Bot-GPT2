@@ -2,7 +2,13 @@ import type { Client, Message } from "discord.js";
 import type OpenAI from "openai";
 import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { activeBattles, runAiBattle, stoppedBattles } from "./ai-battle.js";
-import { requireConsent, resetConsent } from "./ai-consent.js";
+import {
+  getGeminiRoutingConsent,
+  requireConsent,
+  resetConsent,
+  resetGeminiRoutingConsent,
+  setGeminiRoutingConsent,
+} from "./ai-consent.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { handleAiPersonaCommand } from "./ai-personas.js";
 import { handleOneTimeApologyCommand } from "./one-time-apology.js";
@@ -104,8 +110,39 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
       if (subcommand === "reset") {
         await resetConsent(message.author.id);
         await message.reply(responseLang === "fr"
-          ? "♻️ Ton choix IA a été réinitialisé. La prochaine commande IA te redemandera ton accord."
-          : "♻️ Your AI preference has been reset. The next AI command will ask for consent again.");
+          ? "♻️ Tes choix IA, y compris Gemini, ont été réinitialisés. La prochaine commande IA te redemandera ton accord."
+          : "♻️ Your AI choices, including Gemini, have been reset. The next AI command will ask for consent again.");
+        return true;
+      }
+
+      if (subcommand === "gemini") {
+        const choice = args.shift()?.toLowerCase();
+        if (choice === "on" || choice === "yes") {
+          await setGeminiRoutingConsent(message.author.id, "accepted");
+          await message.reply(responseLang === "fr"
+            ? "✅ Gemini est autorisé uniquement pour séparer les demandes mélangées difficiles. Groq reste chargé de la réponse."
+            : "✅ Gemini is allowed only to split difficult mixed requests. Groq still writes the answer.");
+        } else if (choice === "off" || choice === "no") {
+          await setGeminiRoutingConsent(message.author.id, "declined");
+          await message.reply(responseLang === "fr"
+            ? "✅ Gemini est désactivé pour ton compte. Le bot gardera le découpage local et Groq."
+            : "✅ Gemini is disabled for your account. The bot will use local routing and Groq.");
+        } else if (choice === "reset") {
+          await resetGeminiRoutingConsent(message.author.id);
+          await message.reply(responseLang === "fr"
+            ? "♻️ Ton choix Gemini est réinitialisé. Le bot te le proposera lors d’une prochaine demande mélangée difficile."
+            : "♻️ Your Gemini choice is reset. The bot will ask again on a future difficult mixed request.");
+        } else {
+          const status = await getGeminiRoutingConsent(message.author.id);
+          const description = status === "accepted"
+            ? responseLang === "fr" ? "Gemini est autorisé." : "Gemini is allowed."
+            : status === "declined"
+              ? responseLang === "fr" ? "Gemini est refusé; Groq reste utilisé." : "Gemini is declined; Groq remains in use."
+              : responseLang === "fr" ? "Aucun choix n’a encore été enregistré; Groq est utilisé par défaut." : "No choice is saved yet; Groq is used by default.";
+          await message.reply(responseLang === "fr"
+            ? `${description} Utilise \`${guildPrefix}ai gemini on\`, \`${guildPrefix}ai gemini off\` ou \`${guildPrefix}ai gemini reset\`.`
+            : `${description} Use \`${guildPrefix}ai gemini on\`, \`${guildPrefix}ai gemini off\` or \`${guildPrefix}ai gemini reset\`.`);
+        }
         return true;
       }
 

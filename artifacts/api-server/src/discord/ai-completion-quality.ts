@@ -3,6 +3,7 @@ export interface GeneratedAiReply {
   finishReason: string | null;
   silent?: boolean;
   verifiedCalculations?: unknown[];
+  verifiedFacts?: string[];
 }
 
 /** Retry truncation once, not provider errors or safety refusals. */

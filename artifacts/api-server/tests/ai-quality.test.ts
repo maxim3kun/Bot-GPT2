@@ -112,6 +112,14 @@ test("An improvement question is not mistaken for a creator question", () => {
   assert.notEqual(route.intent, "creator");
 });
 
+test("Advice about not giving up is not mistaken for a Discord ban action", () => {
+  const prompt = "Tu as une copine. J’ai vu que ceux qui ont réussi n’ont pas abandonné avant de réussir. Est-ce que je dois jamais abandonner à chaque fille que je croise ? Donne-moi des conseils stp.";
+  const route = classifyAiMessage(prompt);
+  assert.notEqual(route.intent, "discord_action");
+  assert.equal(route.needsConfirmation, false);
+  assert.equal(classifyAiMessage("Can you ban this member?").intent, "discord_action");
+});
+
 test("Factual uncertainty triggers one web-research retry, not creative or personal replies", () => {
   assert.equal(needsFallbackWebResearch("Je ne sais pas qui a gagné ce match.", "factual"), true);
   assert.equal(needsFallbackWebResearch("I can't verify the latest result.", "general"), true);
@@ -803,6 +811,23 @@ test("Reviewed claims require real source IDs and verbatim fetched quotations", 
     assert.deepEqual(refused.sources, []);
     assert.equal(refused.text.includes(segment), false);
   }
+});
+
+test("Deterministic facts survive research review only when copied exactly and add no web sources", () => {
+  const fact = "À Brasília, il est **12 h 30**. Le Brésil compte plusieurs fuseaux horaires.";
+  const segment = "À Brasília, il est 12 h 30. Le Brésil compte plusieurs fuseaux horaires.";
+  const valid = validateEvidenceReview(JSON.stringify({
+    status: "supported", supported: [{ segment: 1, facts: [1] }],
+  }), [segment], [evidenceSource], "fr", false, [fact]);
+  assert.equal(valid.status, "supported");
+  assert.equal(valid.text, segment);
+  assert.deepEqual(valid.sources, []);
+
+  const paraphrased = validateEvidenceReview(JSON.stringify({
+    status: "supported", supported: [{ segment: 1, facts: [1] }],
+  }), ["Il est 12 h 30 au Brésil."], [evidenceSource], "fr", false, [fact]);
+  assert.equal(paraphrased.status, "insufficient");
+  assert.deepEqual(paraphrased.sources, []);
 });
 
 test("An ungrounded part is removed, with uncertainty instead of an invented completed answer", () => {

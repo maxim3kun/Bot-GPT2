@@ -41,6 +41,7 @@ test("AI consent clearly discloses opt-in voice capture and external transcripti
   for (const description of [french, english]) {
     assert.match(description, /voice chat|chat vocal/i);
     assert.match(description, /Groq/);
+    assert.match(description, /Gemini/);
     assert.match(description, /not kept|n’est pas conservé/i);
     assert.match(description, /voice chat on/);
   }

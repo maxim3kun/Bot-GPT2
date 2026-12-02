@@ -416,7 +416,14 @@ export let logoBrandsCol: Collection<LogoBrandMongoDoc> | null = null;
 export let artistCacheCol: Collection<ArtistCacheDoc> | null = null;
 export let customStationsCol: Collection<CustomStationDoc> | null = null;
 export let foodHistoryCol: Collection<FoodHistoryDoc> | null = null;
-export let aiConsentCol: Collection<{ userId: string; status: "accepted" | "declined" }> | null = null;
+export let aiConsentCol: Collection<{
+  userId: string;
+  status?: "accepted" | "declined";
+  consentVersion?: number;
+  memoryStatus?: "accepted" | "declined";
+  geminiRoutingStatus?: "accepted" | "declined";
+  geminiRoutingPromptedAt?: number;
+}> | null = null;
 export let aiMemoryCol: Collection<AiMemoryDoc> | null = null;
 export let aiPersonasCol: Collection<AiPersonaDoc> | null = null;
 export let aiPersonaSessionsCol: Collection<AiPersonaSessionDoc> | null = null;

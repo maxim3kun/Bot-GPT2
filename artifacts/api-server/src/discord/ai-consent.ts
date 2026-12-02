@@ -13,14 +13,23 @@ async function getCol() {
 }
 
 type ConsentStatus = "accepted" | "declined" | "unknown";
-const AI_CONSENT_VERSION = 5;
+const AI_CONSENT_VERSION = 6;
 type ConsentDoc = {
   userId: string;
   status: ConsentStatus;
   consentVersion?: number;
   memoryStatus?: ConsentStatus;
+  geminiRoutingStatus?: ConsentStatus;
+  geminiRoutingPromptedAt?: number;
 };
 const cache = new Map<string, ConsentStatus>();
+const geminiRoutingCache = new Map<string, ConsentStatus>();
+const geminiRoutingPromptedCache = new Set<string>();
+
+export function geminiRoutingDecision(status: ConsentStatus): "ask" | "gemini" | "groq" {
+  if (status === "accepted") return "gemini";
+  return status === "unknown" ? "ask" : "groq";
+}
 
 export async function getConsent(userId: string): Promise<ConsentStatus> {
   const cached = cache.get(userId);
@@ -77,11 +86,84 @@ export async function setMemoryConsent(userId: string, status: "accepted" | "dec
   }
 }
 
-export async function resetConsent(userId: string): Promise<void> {
-  cache.delete(userId);
+export async function getGeminiRoutingConsent(userId: string): Promise<ConsentStatus> {
+  const cached = geminiRoutingCache.get(userId);
+  if (cached) return cached;
   const col = await getCol();
   if (col) {
-    try { await col.updateOne({ userId }, { $unset: { status: "" } }); } catch { /* ignore */ }
+    try {
+      const doc = await col.findOne({ userId }) as ConsentDoc | null;
+      if (doc?.geminiRoutingStatus === "accepted" || doc?.geminiRoutingStatus === "declined") {
+        geminiRoutingCache.set(userId, doc.geminiRoutingStatus);
+        return doc.geminiRoutingStatus;
+      }
+    } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing consent read failed"); }
+  }
+  return "unknown";
+}
+
+export async function hasGeminiRoutingConsentPrompted(userId: string): Promise<boolean> {
+  if (geminiRoutingPromptedCache.has(userId)) return true;
+  const col = await getCol();
+  if (!col) return false;
+  try {
+    const doc = await col.findOne({ userId }) as ConsentDoc | null;
+    if (doc?.geminiRoutingPromptedAt) {
+      geminiRoutingPromptedCache.add(userId);
+      return true;
+    }
+  } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing prompt read failed"); }
+  return false;
+}
+
+export async function markGeminiRoutingConsentPrompted(userId: string): Promise<void> {
+  geminiRoutingPromptedCache.add(userId);
+  const col = await getCol();
+  if (!col) return;
+  try {
+    await col.updateOne({ userId }, { $set: { userId, geminiRoutingPromptedAt: Date.now() } }, { upsert: true });
+  } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing prompt write failed"); }
+}
+
+export async function setGeminiRoutingConsent(userId: string, status: "accepted" | "declined"): Promise<void> {
+  geminiRoutingCache.set(userId, status);
+  geminiRoutingPromptedCache.delete(userId);
+  const col = await getCol();
+  if (!col) return;
+  try {
+    await col.updateOne(
+      { userId },
+      { $set: { userId, geminiRoutingStatus: status }, $unset: { geminiRoutingPromptedAt: "" } },
+      { upsert: true },
+    );
+  } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing consent write failed"); }
+}
+
+export async function resetGeminiRoutingConsent(userId: string): Promise<void> {
+  geminiRoutingCache.delete(userId);
+  geminiRoutingPromptedCache.delete(userId);
+  const col = await getCol();
+  if (!col) return;
+  try {
+    await col.updateOne(
+      { userId },
+      { $unset: { geminiRoutingStatus: "", geminiRoutingPromptedAt: "" } },
+    );
+  } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing consent reset failed"); }
+}
+
+export async function resetConsent(userId: string): Promise<void> {
+  cache.delete(userId);
+  geminiRoutingCache.delete(userId);
+  geminiRoutingPromptedCache.delete(userId);
+  const col = await getCol();
+  if (col) {
+    try {
+      await col.updateOne(
+        { userId },
+        { $unset: { status: "", geminiRoutingStatus: "", geminiRoutingPromptedAt: "" } },
+      );
+    } catch { /* ignore */ }
   }
 }
 
@@ -92,8 +174,8 @@ export function buildConsentPrompt(language: UserLang = "en"): { embeds: EmbedBu
     .setTitle(isFrench ? "🤖 Fonction IA — consentement" : "🤖 AI Feature — One-time Consent")
     .setDescription(
       isFrench
-        ? "Le texte nécessaire à ta demande sera transmis à **Groq**. Si tu demandes une image, sa description sera transmise à **Cloudflare Workers AI**, ou à **Hugging Face** en secours si configuré. Le chat vocal n’écoute que les membres qui l’activent avec `!voice chat on`; leur extrait audio est envoyé à **Groq** pour transcription et n’est pas conservé par le bot. Si tu actives les réponses vocales, le texte de la réponse peut être envoyé à **Google Traduction** pour la synthèse vocale. Une analyse peut inclure jusqu’à 100 messages récents accessibles à toi et au bot. Les messages bruts ne sont pas conservés. Les profils de persona et leurs fiches visuelles sont conservés chiffrés dans MongoDB. Si tu confirmes séparément l’apprentissage d’un persona, ses résumés de mémoire sont aussi chiffrés.\n\nAcceptes-tu d’utiliser les fonctions IA ?"
-        : "The text needed for your request will be sent to **Groq**. If you request an image, its description will be sent to **Cloudflare Workers AI**, or to **Hugging Face** as a fallback if configured. Voice chat listens only to members who enable it with `!voice chat on`; their audio clips are sent to **Groq** for transcription and are not kept by the bot. If you enable voice replies, reply text may be sent to **Google Translate** for speech synthesis. An analysis may include up to 100 recent messages accessible to you and the bot. Raw messages are not stored. Persona profiles and their visual references are stored encrypted in MongoDB. If you separately confirm persona learning, its memory summaries are encrypted as well.\n\nDo you agree to use AI features?",
+        ? "Le texte nécessaire à ta demande sera transmis à **Groq**. Pour séparer certaines demandes mélangées difficiles, le texte pourra aussi être envoyé à **Google Gemini**, mais uniquement si tu l’autorises séparément; sinon le bot continue avec son découpage local et Groq. Gemini ne reçoit ni tes souvenirs privés ni l’historique des conversations pour ce routage. Si tu demandes une image, sa description sera transmise à **Cloudflare Workers AI**, ou à **Hugging Face** en secours si configuré. Le chat vocal n’écoute que les membres qui l’activent avec `!voice chat on`; leur extrait audio est envoyé à **Groq** pour transcription et n’est pas conservé par le bot. Si tu actives les réponses vocales, le texte de la réponse peut être envoyé à **Google Traduction** pour la synthèse vocale. Une analyse peut inclure jusqu’à 100 messages récents accessibles à toi et au bot. Les messages bruts ne sont pas conservés. Les profils de persona et leurs fiches visuelles sont conservés chiffrés dans MongoDB. Si tu confirmes séparément l’apprentissage d’un persona, ses résumés de mémoire sont aussi chiffrés.\n\nAcceptes-tu d’utiliser les fonctions IA ?"
+        : "The text needed for your request will be sent to **Groq**. To split some difficult mixed requests, the request text may also be sent to **Google Gemini**, but only if you separately allow it; otherwise the bot keeps using local routing and Groq. Gemini does not receive your private memories or conversation history for this routing. If you request an image, its description will be sent to **Cloudflare Workers AI**, or to **Hugging Face** as a fallback if configured. Voice chat listens only to members who enable it with `!voice chat on`; their audio clips are sent to **Groq** for transcription and are not kept by the bot. If you enable voice replies, reply text may be sent to **Google Translate** for speech synthesis. An analysis may include up to 100 recent messages accessible to you and the bot. Raw messages are not stored. Persona profiles and their visual references are stored encrypted in MongoDB. If you separately confirm persona learning, its memory summaries are encrypted as well.\n\nDo you agree to use AI features?",
     )
     .setFooter({ text: isFrench ? "Ton choix est enregistré. Utilise !ai reset pour le modifier." : "Your choice is saved. Use !ai reset to change it later." });
 
@@ -102,6 +184,58 @@ export function buildConsentPrompt(language: UserLang = "en"): { embeds: EmbedBu
     new ButtonBuilder().setCustomId(`ai_consent:no:${language}:${AI_CONSENT_VERSION}`).setLabel(isFrench ? "❌ Non merci" : "❌ No thanks").setStyle(ButtonStyle.Danger),
   );
   return { embeds: [embed], components: [row] };
+}
+
+export function buildGeminiRoutingConsentPrompt(
+  userId: string,
+  language: UserLang = "en",
+): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {
+  const isFrench = language === "fr";
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle(isFrench ? "🔎 Autoriser le routage Gemini ?" : "🔎 Allow Gemini routing?")
+    .setDescription(isFrench
+      ? "Pour les prochaines demandes mélangées difficiles, **seul le texte de ta demande actuelle** pourra être envoyé à Google Gemini afin de séparer les questions. Tes souvenirs privés et l’historique ne seront pas transmis. Cette demande-ci reste traitée avec le découpage local et Groq. Si tu refuses, Gemini ne sera pas utilisé."
+      : "For future difficult mixed requests, **only the text of your current request** may be sent to Google Gemini to split the questions. Private memories and conversation history are not sent. This request will stay with local routing and Groq. If you decline, Gemini will not be used.")
+    .setFooter({ text: isFrench
+      ? "Change ton choix avec la commande « ai gemini on|off » et le préfixe habituel du serveur."
+      : "Change your choice with “ai gemini on|off” using the server's usual prefix." });
+
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`ai_gemini_consent:yes:${language}:${userId}`)
+      .setLabel(isFrench ? "✅ Autoriser Gemini" : "✅ Allow Gemini")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`ai_gemini_consent:no:${language}:${userId}`)
+      .setLabel(isFrench ? "❌ Groq uniquement" : "❌ Groq only")
+      .setStyle(ButtonStyle.Secondary),
+  );
+  return { embeds: [embed], components: [row] };
+}
+
+export async function handleGeminiRoutingConsentButton(interaction: ButtonInteraction): Promise<void> {
+  const [, action, languageTag, requestedBy] = interaction.customId.split(":");
+  if (requestedBy !== interaction.user.id || (action !== "yes" && action !== "no")) {
+    await interaction.reply({ content: "❌ Cette demande de consentement ne t’est pas destinée.", ephemeral: true });
+    return;
+  }
+
+  const allowed = action === "yes";
+  const isFrench = languageTag === "fr";
+  await setGeminiRoutingConsent(interaction.user.id, allowed ? "accepted" : "declined");
+  await interaction.update({
+    embeds: [new EmbedBuilder()
+      .setColor(allowed ? 0x57f287 : 0xed4245)
+      .setDescription(allowed
+        ? isFrench
+          ? "✅ **Gemini est autorisé pour le routage des prochaines demandes mélangées.**"
+          : "✅ **Gemini routing is allowed for future mixed requests.**"
+        : isFrench
+          ? "✅ **Gemini est refusé. Tes demandes resteront sur le découpage local et Groq.**"
+          : "✅ **Gemini is declined. Your requests will stay on local routing and Groq.**")],
+    components: [],
+  });
 }
 
 export function buildMemoryConsentPrompt(userId: string): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {

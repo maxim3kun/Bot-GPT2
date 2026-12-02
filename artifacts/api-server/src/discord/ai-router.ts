@@ -95,6 +95,15 @@ function includesAny(text: string, terms: string[]): boolean {
   return terms.some((term) => text.includes(normalize(term)));
 }
 
+function includesWholeActionTerm(text: string): boolean {
+  return ACTION_TERMS.some((term) => {
+    const escaped = normalize(term)
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\s+/g, "\\s+");
+    return new RegExp(`(?:^|[^\\p{L}\\p{N}_])${escaped}(?=$|[^\\p{L}\\p{N}_])`, "u").test(text);
+  });
+}
+
 function isNamedEntityLookup(text: string): boolean {
   const match = text.match(/\b(?:qu['’]est[- ]ce que|c['’]est quoi|qui est|que signifie|que veut dire|what is|who is|who was|tell me about)\s+(?:(?:le|la|les|un|une|the|a|an)\s+)?([\p{L}][\p{L}\p{M}\d'’.-]*)/iu);
   const firstLetter = match?.[1]?.[0];
@@ -205,7 +214,7 @@ export function classifyAiMessage(text: string): AiRoute {
     return { intent: "time", needsResearch: includesAny(normalized, WEATHER_TERMS), needsConfirmation: false };
   }
 
-  if (includesAny(normalized, ACTION_TERMS)) {
+  if (includesWholeActionTerm(normalized)) {
     return {
       intent: "discord_action",
       needsResearch: false,
@@ -272,6 +281,9 @@ const CITY_TIMEZONES: Record<string, string> = {
   "mexico city": "America/Mexico_City",
   "sao paulo": "America/Sao_Paulo",
   "são paulo": "America/Sao_Paulo",
+  "bresil": "America/Sao_Paulo",
+  "brasil": "America/Sao_Paulo",
+  "brazil": "America/Sao_Paulo",
   "buenos aires": "America/Argentina/Buenos_Aires",
   "reykjavik": "Atlantic/Reykjavik",
   "lisbonne": "Europe/Lisbon",
@@ -375,6 +387,23 @@ export function currentTimeAnswer(
     hour: "2-digit",
     minute: "2-digit",
   }).format(now);
+
+  if (["bresil", "brasil", "brazil"].includes(normalize(place))) {
+    const brazilAnswers: Record<UserLang, (time: string) => string> = {
+      en: (time) => `In Brasília, it is **${time}**. This is the reference time for most of Brazil; the country has several time zones.`,
+      fr: (time) => `À Brasília, il est **${time}**. C’est l’heure de référence de la majeure partie du Brésil; le pays compte plusieurs fuseaux horaires.`,
+      es: (time) => `En Brasilia son las **${time}**. Es la hora de referencia de la mayor parte de Brasil; el país tiene varios husos horarios.`,
+      de: (time) => `In Brasília ist es **${time}**. Das ist die Referenzzeit für den größten Teil Brasiliens; das Land hat mehrere Zeitzonen.`,
+      pt: (time) => `Em Brasília são **${time}**. Este é o horário de referência da maior parte do Brasil; o país tem vários fusos horários.`,
+      it: (time) => `A Brasilia sono le **${time}**. È l’ora di riferimento per la maggior parte del Brasile; il paese ha più fusi orari.`,
+      ja: (time) => `ブラジリアは **${time}** です。ブラジルの大部分の基準時ですが、国内には複数のタイムゾーンがあります。`,
+      nl: (time) => `In Brasília is het **${time}**. Dit is de referentietijd voor het grootste deel van Brazilië; het land heeft meerdere tijdzones.`,
+      ru: (time) => `В Бразилиа **${time}**. Это время для большей части Бразилии; в стране несколько часовых поясов.`,
+      pl: (time) => `W Brasílii jest **${time}**. To czas dla większości Brazylii; kraj ma kilka stref czasowych.`,
+      tr: (time) => `Brasília’da saat **${time}**. Bu, Brezilya’nın büyük bölümü için referans saatidir; ülkede birden fazla saat dilimi vardır.`,
+    };
+    return brazilAnswers[language](formatted);
+  }
 
   const displayPlace = place
     .split(" ")

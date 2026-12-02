@@ -101,6 +101,8 @@ export default function LiveVoice() {
   const speechCandidateFramesRef = useRef(0);
   const silenceStartedAtRef = useRef<number | null>(null);
   const phraseStartedAtRef = useRef<number | null>(null);
+  const lastAudioLevelUpdateAtRef = useRef(0);
+  const lastAudioLevelRef = useRef(0);
   const mountedRef = useRef(true);
 
   const setLiveStatus = useCallback((next: VoiceStatus) => {
@@ -122,6 +124,10 @@ export default function LiveVoice() {
       if (context && context.state !== 'closed') void context.close().catch(() => undefined);
     }
     if (resetVisual && mountedRef.current) setAudioLevel(0);
+    if (resetVisual) {
+      lastAudioLevelRef.current = 0;
+      lastAudioLevelUpdateAtRef.current = 0;
+    }
   }, []);
 
   const releaseAudio = useCallback(() => {
@@ -415,7 +421,16 @@ export default function LiveVoice() {
           energy += amplitude * amplitude;
         }
         const rms = Math.sqrt(energy / samples.length);
-        if (mountedRef.current) setAudioLevel(Math.min(1, Math.max(0, (rms - 0.012) * 6)));
+        const nextLevel = Math.min(1, Math.max(0, (rms - 0.012) * 6));
+        const now = performance.now();
+        const shouldUpdate =
+          now - lastAudioLevelUpdateAtRef.current >= 1000 / 30
+          || (nextLevel === 0 && lastAudioLevelRef.current > 0);
+        if (mountedRef.current && shouldUpdate) {
+          lastAudioLevelUpdateAtRef.current = now;
+          lastAudioLevelRef.current = nextLevel;
+          setAudioLevel(nextLevel);
+        }
         audioFrameRef.current = window.requestAnimationFrame(readAudioLevel);
       };
       audioFrameRef.current = window.requestAnimationFrame(readAudioLevel);

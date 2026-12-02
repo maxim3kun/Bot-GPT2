@@ -9,6 +9,7 @@ import { isLatestNewsRequest } from "./ai-router.js";
 import { researchNotice } from "./ai-research-i18n.js";
 import { isCurrentGameOverviewRequest } from "./ai-router.js";
 import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
+import type { MultiIntentPlan } from "./ai-multi-intent.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchGuidance, travelResearchKind } from "./ai-travel-research.js";
 import { WeatherConversation } from "./weather-conversation.js";
 import { weatherTurn } from "./weather-intent.js";
@@ -38,6 +39,11 @@ export type CompositeWeatherLookup = (
   query: string,
   language: string,
 ) => Promise<CompositeWeatherLookupResult>;
+
+interface CompositeResearchLookupResult {
+  results: WebSearchResult[];
+  status?: string;
+}
 
 const compositeWeatherConversation = new WeatherConversation();
 let compositeWeatherRequestId = 0;
@@ -84,6 +90,36 @@ async function lookupCompositeWeather(
   }
 }
 
+async function lookupCompositeResearch(
+  query: string,
+  language: string,
+  search: typeof searchWeb,
+  now: Date,
+): Promise<CompositeResearchLookupResult> {
+  try {
+    const results = prepareEvidence(
+      await search(query.replace(/<@!?\d+>/g, "[Discord member]"), { verify: true }),
+      now.getTime(),
+      query,
+    ).slice(0, 3);
+    return results.length
+      ? { results }
+      : {
+          results,
+          status: language === "fr"
+            ? "La recherche n’a trouvé aucune source exploitable pour l’un des sujets demandés."
+            : "The search found no usable source for one of the requested topics.",
+        };
+  } catch {
+    return {
+      results: [],
+      status: language === "fr"
+        ? "La recherche web n’a pas répondu pour l’un des sujets demandés."
+        : "Web search did not respond for one of the requested topics.",
+    };
+  }
+}
+
 function unavailableGameResearchReply(language: string): string {
   return language === "fr"
     ? "J’ai essayé de rechercher des informations actuelles sur GTA 6, mais aucune source exploitable n’a été récupérée. Je préfère ne pas ressortir d’anciennes informations comme si elles étaient à jour."
@@ -94,6 +130,7 @@ export async function researchForTurn(
   message: Message, text: string, history: HistoryTurn[], requested: boolean, query: string, language: string,
   search: typeof searchWeb = searchWeb, fetcher: typeof fetch = fetch, clock: () => Date = () => new Date(),
   weatherLookup: CompositeWeatherLookup = lookupCompositeWeather,
+  multiIntentOverride?: MultiIntentPlan | null,
 ): Promise<TurnResearch> {
   let correction: CorrectionContext | undefined;
   if (isFactualCorrection(text)) {
@@ -126,6 +163,43 @@ export async function researchForTurn(
   const checkedOn = new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
     timeZone: "Europe/Paris", dateStyle: "long",
   }).format(now);
+  const multiIntent = multiIntentOverride ?? (requested ? classifyMultiIntentQuestion(correction?.question ?? text) : null);
+  if (multiIntent && !multiIntent.footballQuery) {
+    const weatherPromise: Promise<CompositeWeatherLookupResult> = multiIntent.weatherQuery
+      ? weatherLookup(multiIntent.weatherQuery, language).catch(() => ({
+          status: language === "fr"
+            ? "La source météo n’a pas répondu avec des données vérifiables."
+            : "The weather source did not return verifiable data.",
+        }))
+      : Promise.resolve({});
+    const researchPromises = (multiIntent.researchQueries ?? []).map((researchQuery) =>
+      lookupCompositeResearch(researchQuery, language, search, now));
+    const [weather, researchOutcomes] = await Promise.all([
+      weatherPromise,
+      Promise.all(researchPromises),
+    ]);
+    const statuses = [
+      weather.status ? `${language === "fr" ? "Météo non vérifiée" : "Weather not verified"}: ${weather.status}` : undefined,
+      ...researchOutcomes.map((outcome) => outcome.status),
+    ].filter(Boolean);
+    return {
+      results: [
+        ...researchOutcomes.flatMap((outcome) => outcome.results),
+        ...(weather.evidence ? [weather.evidence] : []),
+      ],
+      correction,
+      guidance: [
+        `Current lookup date in Europe/Paris: ${checkedOn}. Answer every requested topic separately. Copy the deterministic time context verbatim in its own paragraph; it is trusted local data, not a web citation. Use the weather evidence only for weather and each web result only for its matching research topic. If one lookup failed or returned no usable evidence, say that briefly and still answer the other topics. Never fill a missing topic from memory.`,
+        multiIntent.questions?.length
+          ? `The request was split into these independent parts: ${multiIntent.questions.map((part, index) => `${index + 1}. [${part.kind}] ${part.query}`).join(" | ")}. Do not omit a part.`
+          : undefined,
+        multiIntent.transportQuery
+          ? "The transport request is handled separately by the official transport module. Do not invent or repeat route details in this response."
+          : undefined,
+        ...statuses,
+      ].filter(Boolean).join("\n"),
+    };
+  }
   if (liveKind === "currency") {
     const currencyRequest = parseCurrencyRequest(correction?.question ?? text);
     if (!currencyRequest) return {
@@ -158,8 +232,7 @@ export async function researchForTurn(
     }
   }
   if (liveKind === "football") {
-    const multiIntent = classifyMultiIntentQuestion(correction?.question ?? text);
-    if (multiIntent) {
+    if (multiIntent?.footballQuery) {
       const weatherPromise: Promise<CompositeWeatherLookupResult> = multiIntent.weatherQuery
         ? weatherLookup(multiIntent.weatherQuery, language).catch(() => ({
             status: language === "fr"
@@ -167,46 +240,61 @@ export async function researchForTurn(
               : "The weather source did not return verifiable data.",
           }))
         : Promise.resolve({});
-      const [weather, football] = await Promise.all([
-        weatherPromise,
-        (async (): Promise<{ results: WebSearchResult[]; status?: string }> => {
-          try {
-            const results = await fetchFootballEvidence(multiIntent.footballQuery, now, fetcher);
-            if (results?.length) return { results };
-          } catch {
-            // Try the existing web-search fallback before reporting a partial answer.
-          }
-          try {
-            const results = prepareEvidence(
-              await search(multiIntent.footballQuery, { verify: true }),
-              now.getTime(),
-              multiIntent.footballQuery,
-            );
-            if (results.length) return {
-              results,
-              status: "The football evidence is from general web search, not a guaranteed live feed.",
-            };
-          } catch {
-            // Report the missing football result alongside any other successful topic.
-          }
-          return {
-            results: [],
-            status: language === "fr"
-              ? "Le football n’a pas pu être vérifié avec les sources disponibles."
-              : "Football information could not be verified with the available sources.",
+      const researchPromises = (multiIntent.researchQueries ?? []).map((researchQuery) =>
+        lookupCompositeResearch(researchQuery, language, search, now));
+      const footballPromise = (async (): Promise<{ results: WebSearchResult[]; status?: string }> => {
+        try {
+          const results = await fetchFootballEvidence(multiIntent.footballQuery!, now, fetcher);
+          if (results?.length) return { results };
+        } catch {
+          // Try the existing web-search fallback before reporting a partial answer.
+        }
+        try {
+          const results = prepareEvidence(
+            await search(multiIntent.footballQuery!, { verify: true }),
+            now.getTime(),
+            multiIntent.footballQuery!,
+          );
+          if (results.length) return {
+            results,
+            status: "The football evidence is from general web search, not a guaranteed live feed.",
           };
-        })(),
+        } catch {
+          // Report the missing football result alongside any other successful topic.
+        }
+        return {
+          results: [],
+          status: language === "fr"
+            ? "Le football n’a pas pu être vérifié avec les sources disponibles."
+            : "Football information could not be verified with the available sources.",
+        };
+      })();
+      const [weather, football, researchOutcomes] = await Promise.all([
+        weatherPromise,
+        footballPromise,
+        Promise.all(researchPromises),
       ]);
 
       const statuses = [
         football.status,
         weather.status ? `${language === "fr" ? "Météo non vérifiée" : "Weather not verified"}: ${weather.status}` : undefined,
+        ...researchOutcomes.map((outcome) => outcome.status),
       ].filter(Boolean);
       return {
-        results: [...football.results, ...(weather.evidence ? [weather.evidence] : [])],
+        results: [
+          ...football.results,
+          ...researchOutcomes.flatMap((outcome) => outcome.results),
+          ...(weather.evidence ? [weather.evidence] : []),
+        ],
         correction,
         guidance: [
-          "Answer all requested topics together, but keep their facts clearly separated. Use only the verified evidence below and the deterministic time context, if present. If one topic has no verified result, say so briefly and still answer the topics that do have evidence. Do not fill gaps from memory.",
+          `Answer all requested topics together, but keep their facts clearly separated. Copy the deterministic time context verbatim in its own paragraph; it is trusted local data, not a web citation. Use only the verified evidence below for its corresponding topic. If one topic has no verified result, say so briefly and still answer the topics that do have evidence. Do not fill gaps from memory. Lookup date in Europe/Paris: ${checkedOn}.`,
+          multiIntent.questions?.length
+            ? `The request was split into these independent parts: ${multiIntent.questions.map((part, index) => `${index + 1}. [${part.kind}] ${part.query}`).join(" | ")}. Do not omit a part.`
+            : undefined,
+          multiIntent.transportQuery
+            ? "The transport request is handled separately by the official transport module. Do not invent or repeat route details in this response."
+            : undefined,
           liveServiceGuidance("football", checkedOn, language),
           football.status?.startsWith("The football evidence") ? football.status : undefined,
           ...statuses,
