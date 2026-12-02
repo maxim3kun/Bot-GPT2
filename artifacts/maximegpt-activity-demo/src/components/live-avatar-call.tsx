@@ -1,5 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { useEffect } from 'react';
 import {
   AudioLines,
   CircleHelp,
@@ -12,12 +11,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { LiveAvatarModel } from './live-avatar-model';
+import { AvatarCharacter, type AvatarMode } from './avatar-character';
 import './live-avatar-call.css';
-
-const LiveVrmAvatar = lazy(() =>
-  import('./live-vrm-avatar').then((module) => ({ default: module.LiveVrmAvatar })),
-);
 
 export type LiveVoiceStatus = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error';
 
@@ -74,54 +69,9 @@ export function LiveAvatarCall({
   onSelectDevice,
   onDismissError,
 }: LiveAvatarCallProps) {
-  const mode: Exclude<LiveVoiceStatus, 'error'> = status === 'error' ? 'ready' : status;
-  const [blinking, setBlinking] = useState(false);
-  const [avatarStyle, setAvatarStyle] = useState<'vrm' | 'illustration'>('vrm');
+  const mode: AvatarMode = status === 'ready' || status === 'error' ? 'idle' : status;
   const currentLabel = starting ? 'Connexion au micro…' : modeLabel[status];
   const safeLevel = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
-  const mouthStyle = {
-    '--avatar-bob': `${safeLevel * -2.5}px`,
-  } as CSSProperties;
-
-  useEffect(() => {
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let motionAllowed = !reducedMotion.matches;
-    let blinkTimer: number | undefined;
-    let blinkEndTimer: number | undefined;
-
-    const stopTimers = () => {
-      if (blinkTimer !== undefined) window.clearTimeout(blinkTimer);
-      if (blinkEndTimer !== undefined) window.clearTimeout(blinkEndTimer);
-      blinkTimer = undefined;
-      blinkEndTimer = undefined;
-      setBlinking(false);
-    };
-
-    const scheduleBlink = () => {
-      if (!motionAllowed) return;
-      blinkTimer = window.setTimeout(() => {
-        if (document.visibilityState === 'visible') {
-          setBlinking(true);
-          blinkEndTimer = window.setTimeout(() => setBlinking(false), 125);
-        }
-        scheduleBlink();
-      }, 2600 + Math.random() * 2800);
-    };
-
-    const handleMotionPreference = () => {
-      stopTimers();
-      motionAllowed = !reducedMotion.matches;
-      if (motionAllowed) scheduleBlink();
-    };
-
-    reducedMotion.addEventListener('change', handleMotionPreference);
-    scheduleBlink();
-
-    return () => {
-      reducedMotion.removeEventListener('change', handleMotionPreference);
-      stopTimers();
-    };
-  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -185,25 +135,10 @@ export function LiveAvatarCall({
               {currentLabel}
             </span>
           </div>
-          <div className={`live-avatar-scene live-avatar-scene--${mode}`} data-mode={mode} data-style={avatarStyle} style={mouthStyle}>
+          <div className={`live-avatar-scene live-avatar-scene--${mode}`} data-mode={mode}>
             <div className="live-avatar-aura" aria-hidden="true" />
-            <div
-              className="live-avatar-video"
-              data-blinking={blinking && mode !== 'thinking'}
-              data-mode={mode}
-              style={mouthStyle}
-            >
-              {avatarStyle === 'illustration' ? (
-                <LiveAvatarModel mode={mode} audioLevel={safeLevel} blinking={blinking && mode !== 'thinking'} />
-              ) : (
-                <Suspense fallback={<div className="live-vrm-placeholder" role="status"><span className="live-vrm-progress-track"><i /></span><span>Préparation du personnage 3D…</span></div>}>
-                  <LiveVrmAvatar
-                    mode={mode}
-                    audioLevel={safeLevel}
-                    blinking={blinking && mode !== 'thinking'}
-                  />
-                </Suspense>
-              )}
+            <div className="live-avatar-video" data-mode={mode}>
+              <AvatarCharacter mode={mode} audioLevel={safeLevel} accessibleLabel="Maxime" />
             </div>
             <span className="live-avatar-aria" aria-live="polite">
               {mode === 'speaking' && answer ? `Maxime te répond : ${answer}` : currentLabel}
@@ -261,17 +196,6 @@ export function LiveAvatarCall({
         </details>
         <footer className="live-call-footer"><CircleHelp size={14} /> La page n’utilise pas ta caméra et reste séparée de Discord.</footer>
       </div>
-      <button
-        type="button"
-        className="live-avatar-style-toggle"
-        aria-label={avatarStyle === 'vrm' ? 'Afficher le style illustration bleu' : 'Revenir au personnage 3D'}
-        aria-pressed={avatarStyle === 'illustration'}
-        onClick={() => setAvatarStyle((style) => style === 'vrm' ? 'illustration' : 'vrm')}
-        data-testid="button-avatar-style"
-      >
-        <span className="live-avatar-style-dot" aria-hidden="true" />
-        {avatarStyle === 'vrm' ? 'Style illustration' : 'Personnage 3D'}
-      </button>
     </main>
   );
 }

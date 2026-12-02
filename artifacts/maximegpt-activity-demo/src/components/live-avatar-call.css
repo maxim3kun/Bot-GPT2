@@ -332,14 +332,20 @@
 .live-avatar-video {
   position: relative;
   z-index: 1;
+  display: grid;
   width: 100%;
   height: 100%;
+  place-items: center;
   overflow: visible;
   background: transparent;
   transform-origin: center 82%;
   translate: 0 var(--avatar-bob, 0px);
   animation: live-avatar-idle 5.4s ease-in-out infinite;
   transition: translate 60ms linear, filter 220ms ease;
+}
+
+.live-avatar-video .avatar-character {
+  width: min(100%, clamp(14rem, 32vw, 26rem));
 }
 
 .live-vrm-avatar,
@@ -404,15 +410,6 @@
   border-color: #ff92924f;
   color: #ffc3c5;
   border-radius: 12px;
-}
-
-.live-avatar-video::after {
-  position: absolute;
-  z-index: 4;
-  inset: 0;
-  content: "";
-  pointer-events: none;
-  background: linear-gradient(180deg, transparent 73%, #0616241c 100%);
 }
 
 .live-avatar-model {
@@ -979,6 +976,10 @@
     height: 100%;
   }
 
+  .live-avatar-video .avatar-character {
+    width: min(100%, clamp(13rem, 70vw, 18rem));
+  }
+
   .live-avatar-scene--thinking .live-avatar-video {
     width: 100%;
   }
@@ -1180,58 +1181,6 @@
   transition: transform 240ms ease;
 }
 
-.live-avatar-style-toggle {
-  position: fixed;
-  z-index: 30;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border: 1px solid #d9e3e1;
-  border-radius: 999px;
-  color: #39494b;
-  background: #f6f5f0ed;
-  box-shadow: 0 5px 20px #0817222a;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  backdrop-filter: blur(12px);
-  transition: background 160ms ease, transform 160ms ease;
-}
-
-.live-avatar-style-toggle:hover {
-  transform: translateY(-2px);
-  background: #fff;
-}
-
-.live-avatar-style-toggle:active {
-  transform: scale(0.97);
-}
-
-.live-avatar-style-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #17a8bf;
-}
-
-.live-avatar-style-toggle[aria-pressed="true"] .live-avatar-style-dot {
-  background: #6e8c79;
-}
-
-.live-avatar-scene[data-style="vrm"] .live-avatar-video,
-.live-avatar-scene[data-style="vrm"].live-avatar-scene--listening .live-avatar-video,
-.live-avatar-scene[data-style="vrm"].live-avatar-scene--thinking .live-avatar-video,
-.live-avatar-scene[data-style="vrm"].live-avatar-scene--speaking .live-avatar-video {
-  animation: none;
-  translate: 0 0;
-  filter: none;
-}
-
 .live-call-page button:focus-visible {
   outline-color: #126e78;
 }
@@ -1284,15 +1233,6 @@
 
   .live-call-footer {
     margin-top: 5px;
-    padding-right: 150px;
-  }
-
-  .live-avatar-style-toggle {
-    right: max(10px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom));
-    min-height: 33px;
-    padding: 0 10px;
-    font-size: 10px;
   }
 }
 

@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AvatarCharacter, type AvatarMode } from '@/components/avatar-character';
+import LiveVoice from '@/pages/LiveVoice';
 import { Link, Route, Switch } from 'wouter';
 
 type ViewState = 'checking' | 'authorizing' | 'ready' | 'preview' | 'error';
@@ -1053,7 +1054,7 @@ function PublicSiteRedirect() {
 export default function App() {
   return (
     <Switch>
-      <Route path="/live" component={PublicSiteRedirect} />
+      <Route path="/live" component={LiveVoice} />
       <Route path="/activity/:clientId" component={Home} />
       <Route path="/activity/" component={Home} />
       <Route path="/activity" component={Home} />
