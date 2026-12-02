@@ -3,9 +3,69 @@
     {
       "userId": "562005937884233730",
       "userName": "Maxime",
-      "day": 26,
+      "day": 12,
+      "month": 2
+    },
+    {
+      "userId": "262616787101679616",
+      "userName": "Layyy",
+      "day": 13,
+      "month": 4
+    },
+    {
+      "userId": "800804197800083537",
+      "userName": "GON",
+      "day": 10,
+      "month": 9
+    },
+    {
+      "userId": "1543353806597791865",
+      "userName": "Toutcetemps",
+      "day": 23,
+      "month": 6
+    },
+    {
+      "userId": "690521423688499200",
+      "userName": "Sophie",
+      "day": 20,
+      "month": 2
+    },
+    {
+      "userId": "222764641904885760",
+      "userName": "Bradley",
+      "day": 15,
+      "month": 9
+    },
+    {
+      "userId": "736209059711025174",
+      "userName": "jenniiie",
+      "day": 24,
+      "month": 10
+    },
+    {
+      "userId": "878728728367206462",
+      "userName": "bénégoat🌷",
+      "day": 28,
       "month": 8
+    },
+    {
+      "userId": "1492664994398077189",
+      "userName": "Aly",
+      "day": 7,
+      "month": 9
+    },
+    {
+      "userId": "1471241317760634960",
+      "userName": "pablolebg_",
+      "day": 14,
+      "month": 10
+    },
+    {
+      "userId": "255782849687322636",
+      "userName": "Maïa 🌸",
+      "day": 24,
+      "month": 12
     }
   ],
-  "announcementChannelId": null
+  "announcementChannels": {}
 }

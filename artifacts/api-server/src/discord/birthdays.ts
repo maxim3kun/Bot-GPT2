@@ -1,19 +1,18 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import { Client, EmbedBuilder, TextChannel, Message } from "discord.js";
+import { Client, EmbedBuilder, TextChannel, Message, type Guild, type GuildMember } from "discord.js";
 import { logger } from "../lib/logger.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { getLang } from "./lang-store.js";
-import { getPrefix } from "./prefix-store.js";
 import { formatBirthdayDate, getBirthdayCopy } from "./birthday-copy.js";
-import { getGuildBirthdayEntries, type ScopedBirthdayEntry } from "./birthday-scope.js";
-import { scanAllGuildBirthdayHistories } from "./birthday-history-migration.js";
+import { canDeleteBirthday, getGuildBirthdayEntries, type BirthdayEntry } from "./birthday-scope.js";
 import {
   isDbReady,
   upsertGuildDoc,
   getAllGuildDocs,
   getAllUserDocs,
+  patchUserData,
 } from "../lib/db.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -22,61 +21,52 @@ const DATA_FILE = join(DATA_DIR, "birthdays.json");
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type BirthdayEntry = ScopedBirthdayEntry;
-
 interface BirthdayData {
-  guildBirthdays: Record<string, BirthdayEntry[]>;
+  birthdays: BirthdayEntry[];
   announcementChannels: Record<string, string>;
-  legacyBirthdays?: BirthdayEntry[];
-  legacyAnnouncementChannelId?: string | null;
-  migratedLegacyGuilds?: string[];
 }
 
 // ── In-memory store ───────────────────────────────────────────────────────────
 
-const guildBirthdayMap = new Map<string, Map<string, BirthdayEntry>>();
+const birthdayMap = new Map<string, BirthdayEntry>();
 const guildBirthdayChannels = new Map<string, string>(); // guildId → channelId
-const birthdayPersistQueues = new Map<string, Promise<void>>();
-const legacyBirthdayEntries = new Map<string, BirthdayEntry>();
-const migratedLegacyGuilds = new Set<string>();
-const LEGACY_MIGRATION_VERSION = 1;
 
 // ── JSON fallback helpers ─────────────────────────────────────────────────────
 
 function loadFromJson(): BirthdayData {
-  if (!existsSync(DATA_FILE)) return { guildBirthdays: {}, announcementChannels: {} };
+  if (!existsSync(DATA_FILE)) return { birthdays: [], announcementChannels: {} };
   try {
     const raw = JSON.parse(readFileSync(DATA_FILE, "utf-8")) as Partial<BirthdayData> & {
+      guildBirthdays?: Record<string, BirthdayEntry[]>;
+      legacyBirthdays?: BirthdayEntry[];
       birthdays?: BirthdayEntry[];
       announcementChannelId?: string | null;
+      legacyAnnouncementChannelId?: string | null;
     };
+    const birthdayEntries = [
+      ...(raw.birthdays ?? []),
+      ...(raw.legacyBirthdays ?? []),
+      ...Object.values(raw.guildBirthdays ?? {}).flat(),
+    ];
+    const uniqueBirthdays = new Map<string, BirthdayEntry>();
+    for (const entry of birthdayEntries) {
+      if (!uniqueBirthdays.has(entry.userId)) uniqueBirthdays.set(entry.userId, entry);
+    }
     return {
-      guildBirthdays: raw.guildBirthdays ?? {},
+      birthdays: [...uniqueBirthdays.values()],
       announcementChannels: raw.announcementChannels ?? {},
-      // Old records had no server association. Preserve them, but never show or announce
-      // them in every guild; members can register them again in the intended server.
-      legacyBirthdays: raw.legacyBirthdays ?? raw.birthdays ?? [],
-      legacyAnnouncementChannelId: raw.legacyAnnouncementChannelId ?? raw.announcementChannelId ?? null,
-      migratedLegacyGuilds: raw.migratedLegacyGuilds ?? [],
     };
   } catch {
-    return { guildBirthdays: {}, announcementChannels: {} };
+    return { birthdays: [], announcementChannels: {} };
   }
 }
 
 function saveToJson(): void {
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-  const guildBirthdays = Object.fromEntries(
-    [...guildBirthdayMap].map(([guildId, entries]) => [guildId, [...entries.values()]]),
-  );
   const announcementChannels = Object.fromEntries(guildBirthdayChannels);
-  const current = loadFromJson();
   writeFileSync(DATA_FILE, JSON.stringify({
-    guildBirthdays,
+    birthdays: [...birthdayMap.values()],
     announcementChannels,
-    legacyBirthdays: current.legacyBirthdays ?? [],
-    legacyAnnouncementChannelId: current.legacyAnnouncementChannelId ?? null,
-    migratedLegacyGuilds: [...migratedLegacyGuilds],
   }, null, 2), "utf-8");
 }
 
@@ -84,65 +74,62 @@ function saveToJson(): void {
 
 export async function initBirthdayStore(): Promise<void> {
   const data = loadFromJson();
-  for (const entry of data.legacyBirthdays ?? []) legacyBirthdayEntries.set(entry.userId, entry);
+  for (const entry of data.birthdays) birthdayMap.set(entry.userId, entry);
 
   if (!isDbReady()) {
-    for (const [guildId, entries] of Object.entries(data.guildBirthdays)) {
-      guildBirthdayMap.set(guildId, new Map(entries.map(entry => [entry.userId, entry])));
-    }
     for (const [guildId, channelId] of Object.entries(data.announcementChannels)) {
       guildBirthdayChannels.set(guildId, channelId);
     }
-    for (const entry of data.legacyBirthdays ?? []) legacyBirthdayEntries.set(entry.userId, entry);
-    for (const guildId of data.migratedLegacyGuilds ?? []) migratedLegacyGuilds.add(guildId);
     logger.info({
-      guilds: guildBirthdayMap.size,
-      birthdays: [...guildBirthdayMap.values()].reduce((sum, entries) => sum + entries.size, 0),
+      birthdays: birthdayMap.size,
     }, "Birthday store loaded from JSON (no MongoDB)");
     return;
   }
 
   const guilds = await getAllGuildDocs();
   for (const guild of guilds) {
-    if ((guild.birthdayLegacyMigrationVersion ?? 0) >= LEGACY_MIGRATION_VERSION) {
-      migratedLegacyGuilds.add(guild._id);
-    }
     if (guild.birthdayChannelId) {
       guildBirthdayChannels.set(guild._id, guild.birthdayChannelId);
     }
     if (guild.birthdayEntries?.length) {
-      guildBirthdayMap.set(guild._id, new Map(guild.birthdayEntries.map(entry => [entry.userId, entry])));
+      for (const entry of guild.birthdayEntries) {
+        if (!birthdayMap.has(entry.userId)) birthdayMap.set(entry.userId, entry);
+      }
     }
   }
 
   for (const [guildId, channelId] of Object.entries(data.announcementChannels)) {
     if (!guildBirthdayChannels.has(guildId)) guildBirthdayChannels.set(guildId, channelId);
   }
-  for (const [guildId, entries] of Object.entries(data.guildBirthdays)) {
-    const current = guildBirthdayMap.get(guildId) ?? new Map<string, BirthdayEntry>();
-    for (const entry of entries) {
-      if (!current.has(entry.userId)) current.set(entry.userId, entry);
-    }
-    if (current.size) guildBirthdayMap.set(guildId, current);
-  }
 
   const users = await getAllUserDocs();
-  for (const { data } of users) {
-    if (data.birthday && data.discordId) {
-      legacyBirthdayEntries.set(data.discordId, {
-        userId: data.discordId,
-        userName: data.birthday.userName,
-        day: data.birthday.day,
-        month: data.birthday.month,
+  for (const { data: userData } of users) {
+    if (userData.birthday && userData.discordId) {
+      birthdayMap.set(userData.discordId, {
+        userId: userData.discordId,
+        userName: userData.birthday.userName,
+        day: userData.birthday.day,
+        month: userData.birthday.month,
       });
     }
   }
 
+  for (const entry of birthdayMap.values()) {
+    await patchUserData(entry.userId, {
+      birthday: { day: entry.day, month: entry.month, userName: entry.userName },
+    });
+  }
+  for (const guild of guilds) {
+    if (guild.birthdayEntries?.length) {
+      await upsertGuildDoc(guild._id, { birthdayEntries: [] });
+    }
+  }
+  saveToJson();
+
   logger.info({
-    birthdays: [...guildBirthdayMap.values()].reduce((sum, entries) => sum + entries.size, 0),
+    birthdays: birthdayMap.size,
     channels: guildBirthdayChannels.size,
-    legacyCandidates: legacyBirthdayEntries.size,
-  }, "Birthday store loaded from MongoDB");
+  }, "Birthday store loaded from MongoDB (per-user records)");
 }
 
 // ── Persistence helpers ───────────────────────────────────────────────────────
@@ -156,26 +143,39 @@ function persistGuildChannel(guildId: string, channelId: string | null): void {
   }
 }
 
-function persistBirthdayEntries(guildId: string): Promise<void> {
-  if (!isDbReady()) {
-    saveToJson();
-    return Promise.resolve();
-  }
-  const previous = birthdayPersistQueues.get(guildId) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(async () => {
-    const birthdayEntries = getGuildBirthdayEntries(guildBirthdayMap, guildId);
-    await upsertGuildDoc(guildId, {
-      birthdayEntries,
-      ...(migratedLegacyGuilds.has(guildId)
-        ? { birthdayLegacyMigrationVersion: LEGACY_MIGRATION_VERSION }
-        : {}),
+async function persistBirthday(entry: BirthdayEntry): Promise<void> {
+  if (isDbReady()) {
+    await patchUserData(entry.userId, {
+      birthday: { day: entry.day, month: entry.month, userName: entry.userName },
     });
-  });
-  birthdayPersistQueues.set(guildId, next);
-  void next.finally(() => {
-    if (birthdayPersistQueues.get(guildId) === next) birthdayPersistQueues.delete(guildId);
-  }).catch(() => undefined);
-  return next;
+  }
+  saveToJson();
+}
+
+async function deleteBirthday(userId: string): Promise<void> {
+  if (isDbReady()) {
+    await patchUserData(userId, { birthday: undefined });
+  }
+  saveToJson();
+}
+
+async function fetchGuildBirthdayMembers(
+  guild: Guild,
+  entries: readonly BirthdayEntry[],
+): Promise<Map<string, GuildMember> | null> {
+  const members = new Map<string, GuildMember>();
+  const userIds = [...new Set(entries.map(entry => entry.userId))];
+  try {
+    for (let offset = 0; offset < userIds.length; offset += 100) {
+      const batch = userIds.slice(offset, offset + 100);
+      const fetched = await guild.members.fetch({ user: batch });
+      for (const member of fetched.values()) members.set(member.id, member);
+    }
+    return members;
+  } catch (err) {
+    logger.warn({ guildId: guild.id, err }, "Could not check birthday members for server");
+    return null;
+  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -232,10 +232,8 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
       const displayName = member?.displayName ?? target.username;
 
       const entry: BirthdayEntry = { userId: target.id, userName: displayName, day: parsed.day, month: parsed.month };
-      const entries = guildBirthdayMap.get(guildId) ?? new Map<string, BirthdayEntry>();
-      entries.set(target.id, entry);
-      guildBirthdayMap.set(guildId, entries);
-      await persistBirthdayEntries(guildId);
+      birthdayMap.set(target.id, entry);
+      await persistBirthday(entry);
 
       await message.reply(copy.saved(displayName, formatBirthdayDate(parsed.day, parsed.month, language)));
       break;
@@ -247,7 +245,18 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
         await message.reply(copy.serverOnly);
         return;
       }
-      const birthdayEntries = getGuildBirthdayEntries(guildBirthdayMap, guildId);
+      const guild = message.guild;
+      if (!guild) {
+        await message.reply(copy.serverOnly);
+        return;
+      }
+      const members = await fetchGuildBirthdayMembers(guild, [...birthdayMap.values()]);
+      if (!members) {
+        await message.reply(copy.memberLookupFailed);
+        return;
+      }
+      const birthdayEntries = getGuildBirthdayEntries(birthdayMap, new Set(members.keys()))
+        .map(entry => ({ ...entry, userName: members.get(entry.userId)?.displayName ?? entry.userName }));
       if (birthdayEntries.length === 0) {
         await message.reply(copy.empty);
         return;
@@ -297,14 +306,17 @@ export async function handleBirthday(message: Message, args: string[]): Promise<
         return;
       }
       const target = message.mentions.users.first() ?? message.author;
-      const entries = guildBirthdayMap.get(guildId);
-      const entry = entries?.get(target.id);
+      if (!canDeleteBirthday(message.author.id, target.id)) {
+        await message.reply(copy.removeOwnOnly);
+        return;
+      }
+      const entry = birthdayMap.get(target.id);
       if (!entry) {
         await message.reply(copy.notFound);
         return;
       }
-      entries!.delete(target.id);
-      await persistBirthdayEntries(guildId);
+      birthdayMap.delete(target.id);
+      await deleteBirthday(target.id);
       await message.reply(copy.removed(entry.userName));
       break;
     }
@@ -329,10 +341,16 @@ async function checkBirthdays(client: Client): Promise<void> {
 
   for (const [guildId, channelId] of guildBirthdayChannels) {
     const channel = client.channels.cache.get(channelId);
-    if (!channel?.isTextBased()) continue;
+    const guild = client.guilds.cache.get(guildId);
+    if (!channel?.isTextBased() || !guild) continue;
     const copy = getBirthdayCopy(getLang(guildId === "__legacy__" ? null : guildId));
-    const todayBirthdays = getGuildBirthdayEntries(guildBirthdayMap, guildId)
+    const todayCandidates = [...birthdayMap.values()]
       .filter(b => b.day === today.day && b.month === today.month);
+    const members = await fetchGuildBirthdayMembers(guild, todayCandidates);
+    if (!members) continue;
+    const todayBirthdays = getGuildBirthdayEntries(birthdayMap, new Set(members.keys()))
+      .filter(b => b.day === today.day && b.month === today.month)
+      .map(entry => ({ ...entry, userName: members.get(entry.userId)?.displayName ?? entry.userName }));
 
     for (const b of todayBirthdays) {
       const emoji = BIRTHDAY_GIFS[Math.floor(Math.random() * BIRTHDAY_GIFS.length)];
@@ -361,46 +379,5 @@ export function startBirthdayScheduler(client: Client): void {
     logger.info({ nextCheck: next.toISOString() }, "Birthday scheduler started");
   };
   scheduleNextCheck();
-  logger.info({
-    guilds: client.guilds.cache.size,
-    legacyCandidates: legacyBirthdayEntries.size,
-    alreadyChecked: migratedLegacyGuilds.size,
-  }, "Legacy birthday history recovery started");
-  void scanAllGuildBirthdayHistories(
-    client,
-    legacyBirthdayEntries,
-    getPrefix,
-    migratedLegacyGuilds,
-  ).then(async scans => {
-    let totalRecovered = 0;
-    for (const [guildId, scan] of scans) {
-      const entries = guildBirthdayMap.get(guildId) ?? new Map<string, BirthdayEntry>();
-      let recovered = 0;
-      for (const entry of scan.entries) {
-        if (!entries.has(entry.userId)) {
-          entries.set(entry.userId, entry);
-          recovered += 1;
-        }
-      }
-      if (recovered > 0) guildBirthdayMap.set(guildId, entries);
-      totalRecovered += recovered;
-
-      if (scan.complete) migratedLegacyGuilds.add(guildId);
-      if (recovered > 0 || scan.complete) {
-        if (!isDbReady()) saveToJson();
-        else await persistBirthdayEntries(guildId);
-      }
-      logger.info({
-        guildId,
-        scannedMessages: scan.scannedMessages,
-        recovered,
-        inaccessibleChannels: scan.inaccessibleChannels,
-        complete: scan.complete,
-      }, "Legacy birthday server associations checked");
-    }
-    logger.info({
-      serversChecked: scans.size,
-      recovered: totalRecovered,
-    }, "Legacy birthday history recovery finished");
-  }).catch(err => logger.warn({ err }, "Legacy birthday history migration failed"));
+  logger.info({ guilds: client.guilds.cache.size, birthdays: birthdayMap.size }, "Birthday scheduler started");
 }

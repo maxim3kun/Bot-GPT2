@@ -134,7 +134,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!schedule cancel <ID>` / `/schedule cancel id:<ID>` — annuler
 
 ### Anniversaires
-- Les nouvelles inscriptions, listes et annonces sont propres à chaque serveur. Au démarrage, le bot recherche les anciennes commandes d’anniversaire dans l’historique accessible de tous les serveurs actuels et rattache uniquement les correspondances exactes ; une date sans preuve de serveur n’est jamais diffusée.
+- Un anniversaire est enregistré une fois par identifiant Discord. Il apparaît dans la liste et les annonces d’un serveur seulement si la personne en est membre ; une personne membre de plusieurs serveurs y apparaît dans chacun. Seule la personne concernée peut supprimer son anniversaire, ce qui le retire partout. Les anniversaires historiques sont récupérés depuis les données existantes, sans parcourir l’historique des messages.
 
 ### Aide
 - `!help` / `!help fr` / `!help es` — aide paginée
