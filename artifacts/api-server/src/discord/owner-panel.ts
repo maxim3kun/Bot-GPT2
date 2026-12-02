@@ -21,6 +21,7 @@ import { handleAiMemoryCommand } from "./ai-memory.js";
 import { customCommandStore } from "./custom-command-store.js";
 import { handleCustomCommandManagement } from "./custom-commands.js";
 import { getBotGuilds, handleServerAdminDmCommand } from "./server-admin-dm.js";
+import { createOwnerKnowledgePanel } from "./owner-knowledge-panel.js";
 
 type PanelOption = { label: string; value: string; description?: string };
 type ScheduleRepeat = "set" | "daily";
@@ -78,6 +79,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
       { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
       { label: "Réglages serveur", value: "category:servers", description: "Accueil et messages planifiés" },
+      { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses et les préférences IA" },
     ]),
   ));
   const collector = panel.createMessageComponentCollector({ time: 10 * 60_000 });
@@ -88,6 +90,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   const update = async (content: string, row?: ReturnType<typeof selectRow> | ReturnType<typeof buttonRow>) => {
     await panel.edit(menuPayload(content, row)).catch(() => undefined);
   };
+  const knowledgePanel = createOwnerKnowledgePanel({ message, panelId, selectId, update });
   const showHome = async (interaction: MessageComponentInteraction) => {
     selectedGuildId = null;
     pendingSchedule = null;
@@ -98,6 +101,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
         { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
         { label: "Réglages serveur", value: "category:servers", description: "Accueil et messages planifiés" },
+        { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses et les préférences IA" },
       ]),
     ));
   };
@@ -346,6 +350,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     }
     try {
       if (interaction.isButton()) {
+        if (await knowledgePanel.handleButton(interaction)) return;
         if (interaction.customId === `${panelId}:back`) {
           await showHome(interaction);
           return;
@@ -383,11 +388,16 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       if (!interaction.isStringSelectMenu() || interaction.customId !== selectId) return;
       const value = interaction.values[0] ?? "";
       if (value === "back") { await showHome(interaction); return; }
+      if (value.startsWith("knowledge:")) {
+        await knowledgePanel.handleSelect(interaction, value);
+        return;
+      }
       if (value.startsWith("category:")) {
         const category = value.slice("category:".length);
         if (category === "memory") await showMemory(interaction);
         else if (category === "commands") await showCommands(interaction);
         else if (category === "servers") await showServers(interaction);
+        else if (category === "knowledge") await knowledgePanel.open(interaction);
         return;
       }
       if (value === "servers:choose") { await showServers(interaction); return; }

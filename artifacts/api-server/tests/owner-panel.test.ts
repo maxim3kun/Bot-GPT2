@@ -11,7 +11,7 @@ test("owner panel is available only to the configured owner in DMs", () => {
   assert.equal(canOpenOwnerPanel("123456789012345678", true), false);
 });
 
-test("owner panel presents memory, custom commands, and server settings choices", async () => {
+test("owner panel presents memory, custom commands, server settings, and classified answers", async () => {
   const sent: Array<{ content: string; components: Array<{ toJSON: () => { components: Array<{ label?: string }> } }> }> = [];
   const panel = {
     createMessageComponentCollector: () => ({ on: () => undefined }),
@@ -32,7 +32,7 @@ test("owner panel presents memory, custom commands, and server settings choices"
     components: Array<{ options?: Array<{ label: string }> }>;
   };
   const options = row.components[0]?.options?.map((option) => option.label);
-  assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages serveur"]);
+  assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages serveur", "Réponses classées"]);
 });
 
 test("owner panel rejects non-owner DMs before creating a collector", async () => {

@@ -134,10 +134,17 @@ import {
   buildCryptoPaperAutopilotEmbed, cryptoPaperAutopilot, startCryptoPaperAutopilotScheduler,
 } from "./discord/crypto-paper-autopilot.js";
 import { binanceLiveConnection } from "./discord/binance-live-connection.js";
-import { isBotOwner } from "./discord/owner.js";
+import { DISCORD_OWNER_ID, isBotOwner } from "./discord/owner.js";
 import { handleCustomCommandManagement, handleNaturalCustomCommandRequest, runCustomCommand } from "./discord/custom-commands.js";
 import { handleNaturalServerAdminRequest, handleServerAdminDmCommand } from "./discord/server-admin-dm.js";
 import { openOwnerPanel } from "./discord/owner-panel.js";
+import {
+  buildOwnerAiPreferenceGuidance,
+  canUseOwnerKnowledgeForQuestion,
+  deliverOwnerKnowledgeAnswer,
+  findMatchingOwnerKnowledgeEntry,
+  loadOwnerKnowledgeData,
+} from "./discord/ai-owner-knowledge.js";
 
 
 // ── Conversation history ──────────────────────────────────────────────────────
@@ -321,6 +328,7 @@ function buildAiSystemPrompt(
   timeContext = "",
   language: "en" | "fr" | "es" | "de" | "pt" | "it" | "ja" | "nl" | "ru" | "pl" | "tr" = "en",
   prefix = "!",
+  ownerPreferenceGuidance = "",
 ): string {
   const languageGuard = buildLanguageGuardPrompt(language);
   const research = webContext
@@ -329,12 +337,38 @@ function buildAiSystemPrompt(
   const time = timeContext
     ? `\n\nDeterministic time result for this request (use it and do not recalculate it):\n${timeContext}`
     : "";
+  const ownerStyle = ownerPreferenceGuidance ? `\n\n${ownerPreferenceGuidance}` : "";
 
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
 ${FACTUAL_ACCURACY_GUIDANCE}
 ${buildBotCommandContext(userText, language, prefix)}
 You are a friendly, helpful, and cheerful Discord bot. Keep answers concise and conversational. Warm, calm tone. Emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
-Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${research}${time}`;
+Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}`;
+}
+
+async function tryOwnerKnowledgeResponse(
+  message: Message,
+  prompt: string,
+  route: ReturnType<typeof classifyAiMessage>,
+  isMixed: boolean,
+  language: UserLang,
+): Promise<{ handled: boolean; preferenceGuidance: string }> {
+  const stored = await loadOwnerKnowledgeData(DISCORD_OWNER_ID);
+  if (!stored.available) return { handled: false, preferenceGuidance: "" };
+  const preferenceGuidance = buildOwnerAiPreferenceGuidance(stored.data.aiPreferences);
+  const eligible = canUseOwnerKnowledgeForQuestion({
+    routeIntent: route.intent,
+    needsResearch: route.needsResearch,
+    isMixed,
+    isTopList: isTopListQuery(prompt),
+    isWeather: isWeatherRequest(prompt),
+  }) && !commandSafety(prompt) && !isFactualCorrection(prompt);
+  if (!eligible) return { handled: false, preferenceGuidance };
+
+  const entry = findMatchingOwnerKnowledgeEntry(stripMentions(prompt), stored.data.entries);
+  if (!entry) return { handled: false, preferenceGuidance };
+  await deliverOwnerKnowledgeAnswer(message, entry, language);
+  return { handled: true, preferenceGuidance };
 }
 
 // Search results are kept briefly so the public AI answer stays compact. The
@@ -574,6 +608,8 @@ export function startBot(): void {
           transportHandledSeparately = true;
         }
       } else if (!multiIntent && await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
+      const ownerKnowledge = await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang);
+      if (ownerKnowledge.handled) return;
       if (isSendable(message.channel)) await message.channel.sendTyping();
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
@@ -605,7 +641,7 @@ export function startBot(): void {
         return;
       }
       let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-        { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
+        { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
         { role: "system", content: await buildSpeakerContext(message, prompt) },
         { role: "system", content: research.guidance },
         ...getAiHistory(conversationKey(message)),
@@ -656,7 +692,7 @@ export function startBot(): void {
         research = fallbackResearch;
         webResults = research.results;
         messages = [
-          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
+          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
@@ -2070,6 +2106,8 @@ export function startBot(): void {
               : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
           }
         } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
+        const ownerKnowledge = await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
+        if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
@@ -2099,7 +2137,7 @@ export function startBot(): void {
         }
         const webContext = formatSearchContext(webResults);
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-          { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
+          { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
@@ -2239,6 +2277,8 @@ export function startBot(): void {
               : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
           }
         } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
+        const ownerKnowledge = await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
+        if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
@@ -2268,7 +2308,7 @@ export function startBot(): void {
         }
         const webContext = formatSearchContext(webResults);
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-          { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId)) },
+          { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
