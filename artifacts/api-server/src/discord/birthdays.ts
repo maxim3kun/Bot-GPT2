@@ -395,7 +395,6 @@ export function startBirthdayScheduler(client: Client): void {
         scannedMessages: scan.scannedMessages,
         recovered,
         inaccessibleChannels: scan.inaccessibleChannels,
-        reachedLimit: scan.reachedLimit,
         complete: scan.complete,
       }, "Legacy birthday server associations checked");
     }

@@ -8,7 +8,6 @@ import {
 import { logger } from "../lib/logger.js";
 import { parseLegacyBirthdayCommand, type ScopedBirthdayEntry } from "./birthday-scope.js";
 
-const MAX_MESSAGES_PER_GUILD = 25_000;
 const PROGRESS_INTERVAL = 5_000;
 const PAGE_SIZE = 100;
 
@@ -29,7 +28,6 @@ export interface BirthdayHistoryScan {
   entries: ScopedBirthdayEntry[];
   scannedMessages: number;
   inaccessibleChannels: number;
-  reachedLimit: boolean;
   complete: boolean;
 }
 
@@ -63,7 +61,6 @@ export async function scanGuildBirthdayHistory(
     entries: [],
     scannedMessages: 0,
     inaccessibleChannels: 0,
-    reachedLimit: false,
     complete: false,
   };
   if (candidates.size === 0) return result;
@@ -82,14 +79,13 @@ export async function scanGuildBirthdayHistory(
   const matches = new Map<string, ScopedBirthdayEntry>();
 
   while (
-    result.scannedMessages < MAX_MESSAGES_PER_GUILD
-    && matches.size < candidates.size
+    matches.size < candidates.size
     && states.some(state => !state.done)
   ) {
     let fetchedPage = false;
     for (const state of states) {
       if (state.done) continue;
-      const limit = Math.min(PAGE_SIZE, MAX_MESSAGES_PER_GUILD - result.scannedMessages);
+      const limit = PAGE_SIZE;
       let page: { values(): IterableIterator<Message> };
       try {
         page = await state.channel.messages.fetch({
@@ -132,15 +128,13 @@ export async function scanGuildBirthdayHistory(
           candidateCount: candidates.size,
         }, "Birthday history recovery progress");
       }
-      if (result.scannedMessages >= MAX_MESSAGES_PER_GUILD) break;
     }
     if (!fetchedPage) break;
   }
 
   result.entries = [...matches.values()];
-  result.reachedLimit = result.scannedMessages >= MAX_MESSAGES_PER_GUILD && states.some(state => !state.done);
   result.complete = matches.size === candidates.size
-    || (!result.reachedLimit && result.inaccessibleChannels === 0 && states.every(state => state.done) && states.length > 0);
+    || (result.inaccessibleChannels === 0 && states.every(state => state.done) && states.length > 0);
   return result;
 }
 
