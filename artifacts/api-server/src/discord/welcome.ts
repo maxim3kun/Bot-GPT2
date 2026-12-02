@@ -3,6 +3,10 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { logger } from "../lib/logger.js";
+import {
+  isOwnerAuthorizedForGuildSettings,
+  type OwnerGuildSettingsAuthorization,
+} from "./owner.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR  = join(__dirname, "../../data");
@@ -77,7 +81,8 @@ function getStrings(locale: string) {
   return LOCALE_STRINGS["en"]!;
 }
 
-function isAdmin(message: Message): boolean {
+function isAdmin(message: Message, ownerAuthorization?: OwnerGuildSettingsAuthorization): boolean {
+  if (isOwnerAuthorizedForGuildSettings(message.author.id, message.guildId, ownerAuthorization)) return true;
   return (
     message.member?.permissions.has(BigInt(0x8)) ||
     message.member?.permissions.has(BigInt(0x20)) ||
@@ -88,6 +93,7 @@ function isAdmin(message: Message): boolean {
 export async function handleWelcomeCommand(
   message: Message,
   args: string[],
+  ownerAuthorization?: OwnerGuildSettingsAuthorization,
 ): Promise<void> {
   if (!message.guildId) return;
   const guildId = message.guildId;
@@ -96,7 +102,7 @@ export async function handleWelcomeCommand(
   const s = getStrings(locale);
 
   if (sub === "set") {
-    if (!isAdmin(message)) { await message.reply(s.adminOnly); return; }
+    if (!isAdmin(message, ownerAuthorization)) { await message.reply(s.adminOnly); return; }
     const channelMention = args[1];
     if (!channelMention) { await message.reply(s.noChannel); return; }
     const channelId = channelMention.replace(/[<#>]/g, "");
@@ -107,7 +113,7 @@ export async function handleWelcomeCommand(
   }
 
   if (sub === "msg") {
-    if (!isAdmin(message)) { await message.reply(s.adminOnly); return; }
+    if (!isAdmin(message, ownerAuthorization)) { await message.reply(s.adminOnly); return; }
     const text = args.slice(1).join(" ").trim();
     if (!text) { await message.reply(s.customVars); return; }
     _data.messages[guildId] = text;
@@ -117,7 +123,7 @@ export async function handleWelcomeCommand(
   }
 
   if (sub === "clear") {
-    if (!isAdmin(message)) { await message.reply(s.adminOnly); return; }
+    if (!isAdmin(message, ownerAuthorization)) { await message.reply(s.adminOnly); return; }
     delete _data.messages[guildId];
     saveData(_data);
     await message.reply(s.cleared);

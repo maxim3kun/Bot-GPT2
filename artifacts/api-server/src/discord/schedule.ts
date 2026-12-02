@@ -3,6 +3,10 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { logger } from "../lib/logger.js";
+import {
+  isOwnerAuthorizedForGuildSettings,
+  type OwnerGuildSettingsAuthorization,
+} from "./owner.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR  = join(__dirname, "../../data");
@@ -113,7 +117,8 @@ function getStrings(locale: string) {
   return LOCALE_STRINGS["en"]!;
 }
 
-function isAdmin(message: Message): boolean {
+function isAdmin(message: Message, ownerAuthorization?: OwnerGuildSettingsAuthorization): boolean {
+  if (isOwnerAuthorizedForGuildSettings(message.author.id, message.guildId, ownerAuthorization)) return true;
   return (
     message.member?.permissions.has(BigInt(0x8)) ||
     message.member?.permissions.has(BigInt(0x20)) ||
@@ -133,6 +138,7 @@ function parseTime(raw: string): { h: number; m: number } | null {
 export async function handleScheduleCommand(
   message: Message,
   args: string[],
+  ownerAuthorization?: OwnerGuildSettingsAuthorization,
 ): Promise<void> {
   if (!message.guildId) return;
   const guildId = message.guildId;
@@ -141,7 +147,7 @@ export async function handleScheduleCommand(
   const sub = args[0]?.toLowerCase();
 
   if (sub === "set" || sub === "daily") {
-    if (!isAdmin(message)) { await message.reply(s.adminOnly); return; }
+    if (!isAdmin(message, ownerAuthorization)) { await message.reply(s.adminOnly); return; }
     const repeat: "once" | "daily" = sub === "daily" ? "daily" : "once";
 
     const timeRaw = args[1];
@@ -185,7 +191,7 @@ export async function handleScheduleCommand(
   }
 
   if (sub === "cancel") {
-    if (!isAdmin(message)) { await message.reply(s.adminOnly); return; }
+    if (!isAdmin(message, ownerAuthorization)) { await message.reply(s.adminOnly); return; }
     const id = args[1]?.toUpperCase();
     const idx = _data.entries.findIndex((e) => e.id === id && e.guildId === guildId);
     if (idx === -1) { await message.reply(s.cancelNotFound); return; }

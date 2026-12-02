@@ -20,7 +20,7 @@ import { isBotOwner } from "./owner.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { customCommandStore } from "./custom-command-store.js";
 import { handleCustomCommandManagement } from "./custom-commands.js";
-import { getManageableGuilds, handleServerAdminDmCommand } from "./server-admin-dm.js";
+import { getBotGuilds, handleServerAdminDmCommand } from "./server-admin-dm.js";
 
 type PanelOption = { label: string; value: string; description?: string };
 type ScheduleRepeat = "set" | "daily";
@@ -128,10 +128,17 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   };
   const showServers = async (interaction: MessageComponentInteraction) => {
     await interaction.deferUpdate();
-    const guilds = await getManageableGuilds(client);
+    const guilds = await getBotGuilds(client).catch(() => null);
+    if (!guilds) {
+      await update(
+        "⚠️ Je n’arrive pas à actualiser les serveurs du bot. Aucun réglage n’a été modifié.",
+        buttonRow([{ id: `${panelId}:back`, label: "Retour", style: ButtonStyle.Secondary }]),
+      );
+      return;
+    }
     if (!guilds.length) {
       await update(
-        "🏠 Je n’ai trouvé aucun serveur où tu as les droits d’administration et où le bot est présent.",
+        "🏠 Le bot n’est actuellement présent dans aucun serveur accessible.",
         buttonRow([{ id: `${panelId}:back`, label: "Retour", style: ButtonStyle.Secondary }]),
       );
       return;
@@ -146,13 +153,13 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     }
     options.push({ label: "Retour", value: "back" });
     await update(
-      `🏠 **Choisis un serveur**\nLes droits d’administration seront vérifiés à nouveau avant chaque modification.${guilds.length > 23 ? "\nLa liste interactive est limitée; \`!server list\` affiche tous les serveurs." : ""}`,
+      `🏠 **Choisis un serveur**\nLe bot actualise sa présence et vérifie ses permissions avant chaque action.${guilds.length > 23 ? "\nLa liste interactive est limitée; \`!server list\` affiche tous les serveurs." : ""}`,
       selectRow(selectId, "Choisir un serveur", options),
     );
   };
   const showServerActions = async (interaction: MessageComponentInteraction, guild: Guild) => {
     await interaction.update(menuPayload(
-      `🏠 **${guild.name}**\nChoisis le réglage à modifier. Tu dois garder les droits d’administration sur ce serveur.`,
+      `🏠 **${guild.name}**\nChoisis le réglage. Le bot vérifiera son accès au serveur et au salon avant chaque action.`,
       selectRow(selectId, "Choisir un réglage serveur", [
         { label: "Voir la configuration de bienvenue", value: "server:welcome-status" },
         { label: "Choisir le salon de bienvenue", value: "server:welcome-channel" },
@@ -169,7 +176,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   };
   const showChannelOptions = async (interaction: MessageComponentInteraction, guild: Guild, purpose: "welcome" | "schedule") => {
     await interaction.deferUpdate();
-    const botMember = await guild.members.fetchMe().catch(() => null);
+    const botMember = await guild.members.fetchMe({ force: true }).catch(() => null);
     const channels = await guild.channels.fetch().catch(() => null);
     if (!botMember || !channels) {
       await update("⚠️ Je n’arrive pas à vérifier les salons ou mes permissions.");
@@ -177,7 +184,11 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     }
     const options = channels
       .filter((channel): channel is TextChannel => channel instanceof TextChannel)
-      .filter((channel) => channel.permissionsFor(botMember)?.has(PermissionFlagsBits.SendMessages))
+      .filter((channel) => {
+        const permissions = channel.permissionsFor(botMember);
+        return permissions?.has(PermissionFlagsBits.SendMessages)
+          && (purpose !== "welcome" || permissions.has(PermissionFlagsBits.EmbedLinks));
+      })
       .map((channel) => ({
         label: `#${channel.name}`,
         value: channel.id,
@@ -285,16 +296,16 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       await update("Demande de création traitée. Les commandes restent des réponses texte fixes.", await rowForCommands());
     } else if (kind === "welcome:message" && guildId) {
       await handleServerAdminDmCommand(message, client, [guildId, "welcome", "msg", submitted.fields.getTextInputValue("text")]);
-      await update("Message de bienvenue traité; les droits ont été vérifiés.", await rowForServer(guildId));
+      await update("Le résultat a été envoyé dans ce DM. Consulte-le avant de considérer le réglage modifié.", await rowForServer(guildId));
     } else if ((kind === "schedule:once" || kind === "schedule:daily") && guildId && channelId) {
       const repeat = kind === "schedule:daily" ? "daily" : "set";
       const time = submitted.fields.getTextInputValue("time").trim();
       const text = submitted.fields.getTextInputValue("text");
       await handleServerAdminDmCommand(message, client, [guildId, "schedule", repeat, time, `<#${channelId}>`, text]);
-      await update("Message planifié traité; l’heure est en UTC et les mentions automatiques sont bloquées.", await rowForServer(guildId));
+      await update("Le résultat a été envoyé dans ce DM. Consulte-le avant de considérer le message planifié.", await rowForServer(guildId));
     } else if (kind === "schedule:cancel" && guildId) {
       await handleServerAdminDmCommand(message, client, [guildId, "schedule", "cancel", submitted.fields.getTextInputValue("id")]);
-      await update("Demande d’annulation traitée après vérification des droits.", await rowForServer(guildId));
+      await update("Le résultat de l’annulation a été envoyé dans ce DM.", await rowForServer(guildId));
     }
   };
 
@@ -363,7 +374,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
             await update("Ta mémoire personnelle en DM a été supprimée selon les contrôles du stockage.", await rowForMemory());
           } else if (action === "welcome:clear" && selectedGuildId) {
             await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "clear"]);
-            await update("Le texte personnalisé de bienvenue a été réinitialisé.", await rowForServer(selectedGuildId));
+            await update("Le résultat a été envoyé dans ce DM. Consulte-le pour confirmer la réinitialisation.", await rowForServer(selectedGuildId));
           }
           return;
         }
@@ -388,15 +399,17 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       if (value.startsWith("guild:")) {
         selectedGuildId = value.slice("guild:".length);
         await interaction.deferUpdate();
-        const authorization = await getManageableGuilds(client);
-        const guild = authorization.find((candidate) => candidate.id === selectedGuildId);
+        const guilds = await getBotGuilds(client).catch(() => null);
+        const guild = guilds?.find((candidate) => candidate.id === selectedGuildId);
         if (!guild) {
           selectedGuildId = null;
-          await update("🔒 Tes droits de gestion ont changé ou ce serveur n’est plus accessible. Relance le panneau.");
+          await update(guilds
+            ? "🔒 Le bot n’est plus présent sur ce serveur. Relance le panneau."
+            : "⚠️ Je n’arrive pas à actualiser ce serveur; aucun réglage n’a été modifié.");
           return;
         }
         await update(
-          `🏠 **${guild.name}**\nChoisis le réglage à modifier. Tu dois garder les droits d’administration sur ce serveur.`,
+          `🏠 **${guild.name}**\nChoisis le réglage. Le bot vérifiera son accès au serveur et au salon avant chaque action.`,
           await rowForServer(guild.id),
         );
         return;
@@ -406,7 +419,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         if (selectedGuildId) {
           await interaction.deferUpdate();
           await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "set", `<#${channelId}>`]);
-          await update("Salon de bienvenue traité; les droits ont été vérifiés.", await rowForServer(selectedGuildId));
+          await update("Le résultat a été envoyé dans ce DM. Consulte-le avant de considérer le salon modifié.", await rowForServer(selectedGuildId));
         }
         return;
       }
@@ -510,7 +523,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       }
       if (value.startsWith("server:") && selectedGuildId) {
         const action = value.slice("server:".length);
-        const guild = client.guilds.cache.get(selectedGuildId);
+        const guild = await client.guilds.fetch({ guild: selectedGuildId, force: true }).catch(() => null);
         if (!guild) {
           await interaction.update(menuPayload("Le serveur n’est plus accessible. Relance le panneau."));
           return;
@@ -518,7 +531,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         if (action === "welcome-status") {
           await interaction.deferUpdate();
           await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "status"]);
-          await update(`Configuration consultée pour ${guild.name}.`, await rowForServer(selectedGuildId));
+          await update("Le résultat de la consultation a été envoyé dans ce DM.", await rowForServer(selectedGuildId));
         } else if (action === "welcome-channel") {
           await showChannelOptions(interaction, guild, "welcome");
         } else if (action === "welcome-message") {
@@ -528,7 +541,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         } else if (action === "schedule-list") {
           await interaction.deferUpdate();
           await handleServerAdminDmCommand(message, client, [selectedGuildId, "schedule", "list"]);
-          await update(`Liste des messages planifiés demandée pour ${guild.name}.`, await rowForServer(selectedGuildId));
+          await update("Le résultat de la consultation a été envoyé dans ce DM.", await rowForServer(selectedGuildId));
         } else if (action === "schedule-once" || action === "schedule-daily") {
           pendingSchedule = action === "schedule-daily" ? "daily" : "set";
           await showChannelOptions(interaction, guild, "schedule");

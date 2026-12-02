@@ -4,10 +4,9 @@ import {
   TextChannel,
   type Client,
   type Guild,
-  type GuildMember,
   type Message,
 } from "discord.js";
-import { DISCORD_OWNER_ID, isBotOwner } from "./owner.js";
+import { isBotOwner } from "./owner.js";
 import { handleScheduleCommand } from "./schedule.js";
 import { handleWelcomeCommand } from "./welcome.js";
 
@@ -17,6 +16,8 @@ type ParsedNaturalAdminRequest = {
   guildName: string;
   args: string[];
 };
+
+type BotGuildSummary = Pick<Guild, "id" | "name">;
 
 export function parseNaturalServerAdminRequest(text: string): ParsedNaturalAdminRequest | null {
   const match = /^sur le serveur\s+(.+?),\s*(.+)$/iu.exec(text.trim());
@@ -52,16 +53,10 @@ export function parseNaturalServerAdminRequest(text: string): ParsedNaturalAdmin
   return null;
 }
 
-function isGuildAdmin(member: GuildMember): boolean {
-  return member.permissions.has(PermissionFlagsBits.Administrator)
-    || member.permissions.has(PermissionFlagsBits.ManageGuild);
-}
-
-function toGuildMessage(message: Message, guild: Guild, member: GuildMember): Message {
+function toGuildMessage(message: Message, guild: Guild): Message {
   return {
     guildId: guild.id,
     guild,
-    member,
     author: message.author,
     channel: message.channel,
     channelId: message.channelId,
@@ -70,53 +65,76 @@ function toGuildMessage(message: Message, guild: Guild, member: GuildMember): Me
   } as unknown as Message;
 }
 
+export async function getBotGuilds(client: Client): Promise<BotGuildSummary[]> {
+  return [...client.guilds.cache.values()].map(({ id, name }) => ({ id, name }));
+}
+
 async function findGuild(client: Client, reference: string): Promise<Guild | null> {
   if (DISCORD_ID.test(reference)) {
-    return client.guilds.cache.get(reference)
-      ?? await client.guilds.fetch(reference).catch(() => null);
+    return await client.guilds.fetch({ guild: reference, force: true }).catch(() => null);
   }
   const matches = client.guilds.cache.filter((guild) =>
     guild.name.localeCompare(reference, undefined, { sensitivity: "accent" }) === 0,
   );
-  return matches.size === 1 ? matches.first()! : null;
+  if (matches.size !== 1) return null;
+  const refreshed = await client.guilds.fetch({ guild: matches.first()!.id, force: true }).catch(() => null);
+  return refreshed?.name.localeCompare(reference, undefined, { sensitivity: "accent" }) === 0
+    ? refreshed
+    : null;
 }
 
 async function authorizedGuild(
   client: Client,
   reference: string,
-): Promise<{ guild: Guild; member: GuildMember } | { error: string }> {
-  const guild = await findGuild(client, reference);
+  actorId: string,
+): Promise<{ guild: Guild } | { error: string }> {
+  if (!isBotOwner(actorId)) {
+    return { error: "🔒 Cette commande privée est réservée au propriétaire du bot." };
+  }
+
+  let guild: Guild | null;
+  try {
+    guild = await findGuild(client, reference);
+  } catch {
+    return { error: "⚠️ Je n’arrive pas à actualiser l’accès aux serveurs du bot. Aucune action n’a été effectuée." };
+  }
   if (!guild) {
     return { error: "Je ne trouve pas ce serveur parmi ceux auxquels ce bot a accès. Utilise `!server list` pour voir les serveurs disponibles." };
   }
 
-  const member = await guild.members.fetch(DISCORD_OWNER_ID).catch(() => null);
-  if (!member) return { error: "Ton compte n’est pas membre de ce serveur." };
-  if (!isGuildAdmin(member)) {
-    return { error: "🔒 Il faut être administrateur ou avoir **Gérer le serveur** dans ce serveur pour modifier ses réglages." };
+  const botMember = await guild.members.fetchMe({ force: true }).catch(() => null);
+  if (!botMember) {
+    return { error: "🔒 Je ne suis plus membre de ce serveur ou je n’arrive pas à vérifier mes permissions." };
   }
-  return { guild, member };
-}
-
-export async function getManageableGuilds(client: Client): Promise<Guild[]> {
-  const result: Guild[] = [];
-  for (const guild of client.guilds.cache.values()) {
-    const member = await guild.members.fetch(DISCORD_OWNER_ID).catch(() => null);
-    if (member && isGuildAdmin(member)) result.push(guild);
-  }
-  return result;
+  return { guild };
 }
 
 async function listAdminGuilds(message: Message, client: Client): Promise<void> {
-  const entries = (await getManageableGuilds(client))
-    .map((guild) => `• **${guild.name}** — ID \`${guild.id}\``);
-  await message.reply(entries.length
-    ? `🏠 **Serveurs où tu peux gérer les réglages**\n${entries.join("\n")}\n\nUtilise l’ID du serveur avec \`!server <ID> ...\`.`
-    : "Je n’ai trouvé aucun serveur où tu es administrateur et où ce bot est présent.");
+  const guilds = await getBotGuilds(client);
+  if (!guilds.length) {
+    await message.reply("Aucun serveur accessible actuellement pour ce bot.");
+    return;
+  }
+
+  const header = "🏠 **Serveurs où le bot est présent**";
+  const chunks: string[] = [];
+  let current = `${header}\n`;
+  for (const guild of guilds) {
+    const line = `• **${guild.name}** — ID \`${guild.id}\`\n`;
+    if (current.length + line.length > 1800 && current !== `${header}\n`) {
+      chunks.push(current.trimEnd());
+      current = `${header} (suite)\n`;
+    }
+    current += line;
+  }
+  chunks.push(`${current.trimEnd()}\n\nUtilise l’ID avec \`!server <ID> ...\`.`);
+  for (const chunk of chunks) {
+    await message.reply({ content: chunk, allowedMentions: { parse: [] } });
+  }
 }
 
 async function listSendableChannels(guild: Guild, message: Message): Promise<void> {
-  const botMember = await guild.members.fetchMe().catch(() => null);
+  const botMember = await guild.members.fetchMe({ force: true }).catch(() => null);
   if (!botMember) {
     await message.reply("⚠️ Je n’arrive pas à vérifier mes permissions dans ce serveur.");
     return;
@@ -148,12 +166,12 @@ async function validateTargetChannel(
     await message.reply("❓ Utilise l’ID d’un salon indiqué par `!server <ID serveur> channels`.");
     return false;
   }
-  const channel = await guild.channels.fetch(channelId).catch(() => null);
+  const channel = await guild.channels.fetch(channelId, { force: true }).catch(() => null);
   if (!(channel instanceof TextChannel) || channel.guildId !== guild.id) {
     await message.reply("❌ Ce salon textuel n’appartient pas à ce serveur ou n’est pas accessible.");
     return false;
   }
-  const botMember = await guild.members.fetchMe().catch(() => null);
+  const botMember = await guild.members.fetchMe({ force: true }).catch(() => null);
   if (!botMember || !channel.permissionsFor(botMember)?.has(PermissionFlagsBits.SendMessages)) {
     await message.reply("🔒 Je n’ai pas la permission d’écrire dans ce salon.");
     return false;
@@ -166,7 +184,7 @@ async function validateTargetChannel(
 }
 
 async function executeForGuild(message: Message, client: Client, reference: string, args: string[]): Promise<void> {
-  const authorization = await authorizedGuild(client, reference);
+  const authorization = await authorizedGuild(client, reference, message.author.id);
   if ("error" in authorization) {
     await message.reply(authorization.error);
     return;
@@ -180,21 +198,27 @@ async function executeForGuild(message: Message, client: Client, reference: stri
   if (group === "welcome" || group === "bienvenue") {
     const action = rest[0]?.toLowerCase();
     if (action === "set" && !await validateTargetChannel(authorization.guild, rest, "welcome", message)) return;
-    const routed = toGuildMessage(message, authorization.guild, authorization.member);
-    await handleWelcomeCommand(routed, rest);
+    const routed = toGuildMessage(message, authorization.guild);
+    await handleWelcomeCommand(routed, rest, {
+      actorId: message.author.id,
+      guildId: authorization.guild.id,
+    });
     return;
   }
   if (group === "schedule" || group === "sched" || group === "planning") {
     const action = rest[0]?.toLowerCase();
     if ((action === "set" || action === "daily") &&
       !await validateTargetChannel(authorization.guild, rest, "schedule", message)) return;
-    const routed = toGuildMessage(message, authorization.guild, authorization.member);
-    await handleScheduleCommand(routed, rest);
+    const routed = toGuildMessage(message, authorization.guild);
+    await handleScheduleCommand(routed, rest, {
+      actorId: message.author.id,
+      guildId: authorization.guild.id,
+    });
     return;
   }
   await message.reply(
     "❓ **Réglages serveur en DM**\n" +
-    "`!server list` — voir les serveurs où tu es admin\n" +
+    "`!server list` — voir les serveurs où le bot est présent\n" +
     "`!server <ID> channels` — voir les salons accessibles\n" +
     "`!server <ID> welcome status|set #ID|msg texte|clear`\n" +
     "`!server <ID> schedule list|set HH:MM #ID texte|daily HH:MM #ID texte|cancel ID`\n" +
@@ -216,7 +240,7 @@ export async function handleServerAdminDmCommand(message: Message, client: Clien
   if (!first || first === "help" || first === "aide") {
     await message.reply(
       "❓ **Réglages serveur en DM**\n" +
-      "`!server list` — voir les serveurs où tu es admin\n" +
+      "`!server list` — voir les serveurs où le bot est présent\n" +
       "`!server <ID> channels` — voir les salons accessibles\n" +
       "`!server <ID> welcome status|set #ID|msg texte|clear`\n" +
       "`!server <ID> schedule list|set HH:MM #ID texte|daily HH:MM #ID texte|cancel ID`\n" +

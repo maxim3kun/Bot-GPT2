@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ChannelType, Collection, PermissionFlagsBits } from "discord.js";
+import { ChannelType, Collection, PermissionFlagsBits, TextChannel } from "discord.js";
 import type { Client, Guild, Message } from "discord.js";
 import {
+  getBotGuilds,
   handleServerAdminDmCommand,
   parseNaturalServerAdminRequest,
 } from "../src/discord/server-admin-dm.js";
@@ -13,12 +14,66 @@ function fakeMessage(options: { authorId?: string; isDm?: boolean } = {}) {
   const message = {
     author: { id: options.authorId ?? DISCORD_OWNER_ID },
     channel: { type: options.isDm === false ? ChannelType.GuildText : ChannelType.DM, isDMBased: () => options.isDm ?? true },
-    reply: async (content: string) => {
-      replies.push(content);
+    reply: async (content: string | { content?: string }) => {
+      replies.push(typeof content === "string" ? content : content.content ?? "");
       return null;
     },
   };
   return { message: message as unknown as Message, replies };
+}
+
+function fakeGuild(options: {
+  id: string;
+  name?: string;
+  canSend?: boolean;
+  canEmbed?: boolean;
+  onFetchOwner?: () => void;
+}) {
+  const botMember = { id: "999999999999999999" };
+  const channelId = "777777777777777777";
+  const channel = Object.assign(Object.create(TextChannel.prototype), {
+    id: channelId,
+    guildId: options.id,
+    name: "annonces",
+    permissionsFor: () => ({
+      has: (permission: bigint) => permission === PermissionFlagsBits.SendMessages
+        ? options.canSend ?? true
+        : permission === PermissionFlagsBits.EmbedLinks
+          ? options.canEmbed ?? true
+          : false,
+    }),
+  }) as TextChannel;
+  const guild = {
+    id: options.id,
+    name: options.name ?? "Las Nochas",
+    preferredLocale: "fr",
+    members: {
+      fetch: async () => {
+        options.onFetchOwner?.();
+        throw new Error("The owner need not be a guild member");
+      },
+      fetchMe: async () => botMember,
+    },
+    channels: {
+      fetch: async (id?: string) => id
+        ? (id === channelId ? channel : null)
+        : new Collection([[channel.id, channel]]),
+    },
+  } as unknown as Guild;
+  return { guild, channel, channelId, botMember };
+}
+
+function fakeClient(guilds: Guild[]) {
+  const collection = new Collection<string, Guild>(guilds.map((guild) => [guild.id, guild]));
+  return {
+    guilds: {
+      cache: collection,
+      fetch: async (target?: string | { guild?: string }) => {
+        const id = typeof target === "string" ? target : target?.guild;
+        return id ? collection.get(id) ?? null : collection;
+      },
+    },
+  } as unknown as Client;
 }
 
 test("natural DM request accepts an explicit welcome status lookup", () => {
@@ -57,57 +112,117 @@ test("server settings are restricted to the bot owner", async () => {
   assert.match(replies[0] ?? "", /réservée au propriétaire/u);
 });
 
-test("each selected server rechecks the owner's Discord admin permission", async () => {
-  let fetchedOwnerId = "";
-  const guild = {
+test("owner can access a selected server without being a member or admin", async () => {
+  let ownerMemberFetches = 0;
+  let botPresenceChecks = 0;
+  const { guild } = fakeGuild({
     id: "123456789012345678",
-    name: "Las Nochas",
-    members: {
-      fetch: async (userId: string) => {
-        fetchedOwnerId = userId;
-        return { permissions: { has: () => false } };
-      },
-    },
-  } as unknown as Guild;
-  const client = {
-    guilds: {
-      cache: new Collection<string, Guild>([[guild.id, guild]]),
-    },
-  } as unknown as Client;
+    onFetchOwner: () => { ownerMemberFetches += 1; },
+  });
+  guild.members.fetchMe = async () => {
+    botPresenceChecks += 1;
+    return { id: "999999999999999999" } as never;
+  };
+  const client = fakeClient([guild]);
   const { message, replies } = fakeMessage();
 
   await handleServerAdminDmCommand(message, client, [guild.id, "welcome", "status"]);
-  assert.equal(fetchedOwnerId, DISCORD_OWNER_ID);
-  assert.match(replies[0] ?? "", /Gérer le serveur/u);
+  assert.equal(ownerMemberFetches, 0);
+  assert.equal(botPresenceChecks, 1);
+  assert.match(replies[0] ?? "", /Bienvenue/u);
 });
 
-test("an authorized owner may use only the explicitly selected guild", async () => {
-  let permissionChecked = false;
-  const guild = {
-    id: "123456789012345678",
-    name: "Las Nochas",
-    members: {
-      fetch: async (userId: string) => {
-        assert.equal(userId, DISCORD_OWNER_ID);
-        return {
-          permissions: {
-            has: (permission: bigint) => {
-              permissionChecked ||= permission === PermissionFlagsBits.ManageGuild;
-              return permission === PermissionFlagsBits.ManageGuild;
-            },
-          },
-        };
-      },
-    },
-  } as unknown as Guild;
-  const client = {
-    guilds: {
-      cache: new Collection<string, Guild>([[guild.id, guild]]),
-    },
-  } as unknown as Client;
+test("owner listing includes every server fetched for the bot", async () => {
+  const first = fakeGuild({ id: "123456789012345678", name: "Premier" }).guild;
+  const second = fakeGuild({ id: "234567890123456789", name: "Deuxième" }).guild;
+  const client = fakeClient([first, second]);
+  const guilds = await getBotGuilds(client);
+  assert.deepEqual(guilds.map((guild) => guild.id), [first.id, second.id]);
+
+  const { message, replies } = fakeMessage();
+  await handleServerAdminDmCommand(message, client, ["list"]);
+  assert.match(replies[0] ?? "", /Premier/u);
+  assert.match(replies[0] ?? "", /Deuxième/u);
+});
+
+test("owner list includes every server and splits long lists into Discord-safe messages", async () => {
+  const records = Array.from({ length: 401 }, (_, index) => ({
+    id: (123456789012345678n + BigInt(index)).toString(),
+    name: `Serveur ${index + 1}`,
+  })) as Guild[];
+  const client = fakeClient(records);
+
+  const guilds = await getBotGuilds(client);
+  assert.equal(guilds.length, 401);
+  assert.equal(new Set(guilds.map((guild) => guild.id)).size, 401);
+  assert.equal(guilds.at(-1)?.name, "Serveur 401");
+
+  const { message, replies } = fakeMessage();
+  await handleServerAdminDmCommand(message, client, ["list"]);
+  assert.ok(replies.length > 1);
+  assert.ok(replies.every((reply) => reply.length <= 2000));
+  assert.match(replies.at(-1) ?? "", /Serveur 401/u);
+});
+
+test("owner can schedule only where the bot can send and can cancel in that same server", async () => {
+  const { guild, channelId } = fakeGuild({ id: "888888888888888888" });
+  const otherGuild = fakeGuild({ id: "555555555555555555", name: "Autre serveur" }).guild;
+  const client = fakeClient([guild, otherGuild]);
   const { message, replies } = fakeMessage();
 
-  await handleServerAdminDmCommand(message, client, [guild.id, "unknown"]);
-  assert.equal(permissionChecked, true);
-  assert.match(replies[0] ?? "", /Réglages serveur en DM/u);
+  await handleServerAdminDmCommand(message, client, [
+    guild.id, "schedule", "set", "23:59", `<#${channelId}>`, "Test owner schedule",
+  ]);
+  const scheduledId = /ID: `([A-Z0-9]+)`/u.exec(replies[0] ?? "")?.[1];
+  assert.ok(scheduledId, "schedule should be created for the explicitly selected server");
+  assert.match(replies[0] ?? "", /Message planifié/u);
+
+  await handleServerAdminDmCommand(message, client, [otherGuild.id, "schedule", "list"]);
+  assert.match(replies[1] ?? "", /Aucun message planifié/u);
+
+  await handleServerAdminDmCommand(message, client, [guild.id, "schedule", "cancel", scheduledId!]);
+  assert.match(replies[2] ?? "", /annulé/u);
+});
+
+test("bot channel permission failure prevents the owner schedule from being saved", async () => {
+  const { guild, channelId } = fakeGuild({
+    id: "666666666666666666",
+    canSend: false,
+  });
+  const client = fakeClient([guild]);
+  const { message, replies } = fakeMessage();
+
+  await handleServerAdminDmCommand(message, client, [
+    guild.id, "schedule", "set", "23:59", `<#${channelId}>`, "Must not be saved",
+  ]);
+  assert.match(replies[0] ?? "", /permission d’écrire/u);
+  assert.doesNotMatch(replies[0] ?? "", /Message planifié/u);
+
+  await handleServerAdminDmCommand(message, client, [guild.id, "schedule", "list"]);
+  assert.match(replies[1] ?? "", /Aucun message planifié/u);
+});
+
+test("server settings fail closed when the bot is no longer a guild member", async () => {
+  const { guild } = fakeGuild({ id: "444444444444444444" });
+  guild.members.fetchMe = async () => { throw new Error("bot was removed"); };
+  const client = fakeClient([guild]);
+  const { message, replies } = fakeMessage();
+
+  await handleServerAdminDmCommand(message, client, [guild.id, "welcome", "status"]);
+  assert.match(replies[0] ?? "", /ne suis plus membre/u);
+  assert.doesNotMatch(replies[0] ?? "", /Bienvenue/u);
+});
+
+test("regular owner commands still require real Discord server permissions", async () => {
+  const { message, replies } = fakeMessage();
+  const { handleWelcomeCommand } = await import("../src/discord/welcome.js");
+  const routedMessage = {
+    guildId: "123456789012345678",
+    guild: { preferredLocale: "fr" },
+    author: message.author,
+    member: null,
+    reply: async (content: string) => { replies.push(content); },
+  } as unknown as Message;
+  await handleWelcomeCommand(routedMessage, ["msg", "No override"]);
+  assert.match(replies[0] ?? "", /réservée aux administrateurs/u);
 });
