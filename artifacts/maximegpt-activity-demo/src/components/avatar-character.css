@@ -3,7 +3,7 @@
   --avatar-deep: #06233c;
   position: relative;
   isolation: isolate;
-  width: min(100%, 11rem);
+  width: min(100%, 12rem);
   aspect-ratio: 1;
   flex: 0 0 auto;
   border-radius: 50%;
@@ -56,9 +56,38 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 54% 46%;
+  object-position: center;
   transform: scale(1.08);
+  transform-origin: center;
   user-select: none;
+}
+
+.avatar-character__expression {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.08);
+  transform-origin: center;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+}
+
+.avatar-character__expression--blink {
+  clip-path: ellipse(7.2% 2.7% at 60.5% 40%);
+  transition: opacity 55ms ease-out;
+}
+
+.avatar-character__expression--speaking {
+  clip-path: ellipse(var(--avatar-mouth-radius-x, 4.2%) var(--avatar-mouth-radius-y, 2.8%) at 53.2% 50.8%);
+  opacity: var(--avatar-mouth-opacity, 0);
+  transition: opacity 55ms linear, clip-path 65ms ease-out;
+}
+
+.avatar-character[data-blinking='true'] .avatar-character__expression--blink {
+  opacity: 1;
 }
 
 .avatar-character__face-light {
@@ -68,19 +97,6 @@
   background:
     linear-gradient(145deg, rgb(49 228 243 / 10%), transparent 42%),
     linear-gradient(0deg, rgb(1 21 38 / 14%), transparent 39%);
-}
-
-.avatar-character__mouth {
-  position: absolute;
-  top: 43.4%;
-  left: 58%;
-  width: 5.4%;
-  height: 1.35%;
-  border-radius: 0 0 50% 50%;
-  background: #87474c;
-  opacity: .8;
-  transform: translate(-50%, -50%);
-  transform-origin: center;
 }
 
 .avatar-character__orbit {
@@ -204,16 +220,8 @@
   animation: avatar-speak 1.8s ease-in-out infinite;
 }
 
-.avatar-character[data-mode='speaking'] .avatar-character__mouth {
-  height: var(--avatar-mouth-open, 1.4%);
-  width: var(--avatar-mouth-width, 5.5%);
-  border-radius: 42% 42% 50% 50%;
-  opacity: .9;
-  transition: height 65ms linear, width 65ms linear;
-}
-
-.avatar-character[data-mode='speaking'][data-audio-source='voice-status'] .avatar-character__mouth {
-  animation: avatar-mouth-status 280ms ease-in-out infinite alternate;
+.avatar-character[data-mode='speaking'][data-audio-source='voice-status'] .avatar-character__expression--speaking {
+  animation: avatar-mouth-status 300ms ease-in-out infinite alternate;
 }
 
 .avatar-character[data-mode='speaking'] .avatar-character__halo {
@@ -237,11 +245,6 @@
 .avatar-character[data-mode='paused'] .avatar-character__status-dot {
   background: #a8c4ce;
   box-shadow: none;
-}
-
-.avatar-character[data-mode='paused'] .avatar-character__mouth {
-  height: 1%;
-  background: #774a50;
 }
 
 @keyframes avatar-breathe {
@@ -281,18 +284,24 @@
 }
 
 @keyframes avatar-speak {
-  0%, 100% { transform: translateY(0) scale(1); }
-  48% { transform: translateY(-1px) scale(1.006); }
+  0%, 100% { transform: translateY(var(--avatar-bob, 0px)) scale(1); }
+  48% { transform: translateY(calc(var(--avatar-bob, 0px) - 1px)) scale(1.006); }
 }
 
 @keyframes avatar-mouth-status {
-  from { height: 1.5%; width: 5.5%; }
-  to { height: 5.2%; width: 8%; }
+  from {
+    opacity: .22;
+    clip-path: ellipse(3.2% 1.6% at 53.2% 50.8%);
+  }
+  to {
+    opacity: .92;
+    clip-path: ellipse(5% 3.4% at 53.2% 50.8%);
+  }
 }
 
 @media (max-width: 380px) {
   .avatar-character {
-    width: min(100%, 9rem);
+    width: min(100%, 10rem);
   }
 
   .avatar-character__status {

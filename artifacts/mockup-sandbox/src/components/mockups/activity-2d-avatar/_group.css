@@ -1,0 +1,108 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #171923;
+}
+
+html,
+body,
+#root {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+  background: #171923;
+}
+
+.activity-avatar-preview {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 22px;
+  color: #f8f7fb;
+  background:
+    radial-gradient(ellipse at 50% 22%, rgb(51 78 117 / 28%), transparent 48%),
+    #171923;
+}
+
+.activity-avatar-preview__panel {
+  display: grid;
+  width: min(100%, 420px);
+  min-height: 430px;
+  justify-items: center;
+  align-content: center;
+  gap: 24px;
+  padding: 34px 24px 28px;
+  border: 1px solid rgb(255 255 255 / 9%);
+  border-radius: 28px;
+  background: linear-gradient(160deg, rgb(31 35 49 / 96%), rgb(21 24 34 / 96%));
+  box-shadow: 0 28px 80px rgb(0 0 0 / 34%), inset 0 1px rgb(255 255 255 / 4%);
+}
+
+.activity-avatar-preview__heading {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.activity-avatar-preview__heading strong {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+
+.activity-avatar-preview__heading span {
+  color: #a6adbf;
+  font-size: 12px;
+}
+
+.activity-avatar-preview__controls {
+  display: grid;
+  width: min(100%, 330px);
+  gap: 13px;
+}
+
+.activity-avatar-preview__modes {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+}
+
+.activity-avatar-preview__modes button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 999px;
+  color: #d5d9e4;
+  background: #282d3d;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.activity-avatar-preview__modes button[aria-pressed="true"] {
+  border-color: #8b86ff;
+  color: white;
+  background: #554ed0;
+}
+
+.activity-avatar-preview__volume {
+  display: grid;
+  gap: 6px;
+  color: #a6adbf;
+  font-size: 11px;
+}
+
+.activity-avatar-preview__volume input {
+  width: 100%;
+  accent-color: #8b86ff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-avatar-preview *,
+  .activity-avatar-preview *::before,
+  .activity-avatar-preview *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

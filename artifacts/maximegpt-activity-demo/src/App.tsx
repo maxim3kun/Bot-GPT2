@@ -203,7 +203,7 @@ function Home() {
   const [chatError, setChatError] = useState('');
   const [localAvatarMode, setLocalAvatarMode] = useState<AvatarMode>('idle');
   const [remoteAvatarMode, setRemoteAvatarMode] = useState<AvatarMode>('idle');
-  const [remoteAudioLevel, setRemoteAudioLevel] = useState(0);
+  const [remoteAudioLevel, setRemoteAudioLevel] = useState<number | undefined>(undefined);
   const [audioLevel, setAudioLevel] = useState(0);
   const [audioNeedsClick, setAudioNeedsClick] = useState(false);
   const sdkRef = useRef<DiscordSDK | null>(null);
@@ -381,7 +381,7 @@ function Home() {
                 if (parsed.mode && ['idle', 'listening', 'thinking', 'speaking', 'paused'].includes(parsed.mode)) {
                   setRemoteAvatarMode(parsed.mode);
                   if (parsed.mode !== 'speaking' || typeof parsed.mouthLevel !== 'number') {
-                    setRemoteAudioLevel(0);
+                    setRemoteAudioLevel(parsed.mode === 'speaking' ? undefined : 0);
                   }
                 }
                 if (parsed.mode === 'speaking' && typeof parsed.mouthLevel === 'number' && Number.isFinite(parsed.mouthLevel)) {
@@ -498,7 +498,9 @@ function Home() {
       const analyser = audioAnalyserRef.current;
       if (context) await context.resume();
       const samples = analyser ? new Uint8Array(analyser.fftSize) : null;
-      const sampleLevel = () => {
+      let lastVisualUpdateAt = 0;
+      let lastVisualLevel = -1;
+      const sampleLevel = (timestamp: number) => {
         if (audioRef.current !== audio || !analyser || !samples) return;
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           setAudioLevel(0);
@@ -510,13 +512,21 @@ function Home() {
           const normalized = (sample - 128) / 128;
           sum += normalized * normalized;
         }
-        setAudioLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4.2));
+        const level = Math.min(1, Math.sqrt(sum / samples.length) * 4.2);
+        if (
+          timestamp - lastVisualUpdateAt >= 1_000 / 30
+          && (Math.abs(level - lastVisualLevel) >= 0.015 || timestamp - lastVisualUpdateAt >= 100)
+        ) {
+          setAudioLevel(level);
+          lastVisualLevel = level;
+          lastVisualUpdateAt = timestamp;
+        }
         animationFrameRef.current = requestAnimationFrame(sampleLevel);
       };
       audio.onplay = () => {
         if (audioRef.current !== audio) return;
         setLocalAvatarMode('speaking');
-        sampleLevel();
+        sampleLevel(performance.now());
       };
       await audio.play();
       setAudioNeedsClick(false);
