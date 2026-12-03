@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
   buildResearchQuery, isCurrentGameOverviewRequest,
-  needsFallbackWebResearch,
+  isExplicitlyUncertainAnswer, needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
@@ -129,6 +129,8 @@ test("Factual uncertainty triggers one web-research retry, not creative or perso
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "creative"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "personal"), false);
   assert.equal(needsFallbackWebResearch("Le résultat est confirmé.", "factual"), false);
+  assert.equal(isExplicitlyUncertainAnswer("The available evidence is insufficient to verify that."), true);
+  assert.equal(isExplicitlyUncertainAnswer("What do you mean? Could you clarify?"), false);
 });
 
 test("Research follow-ups retain the previous user's named subjects for web search", () => {

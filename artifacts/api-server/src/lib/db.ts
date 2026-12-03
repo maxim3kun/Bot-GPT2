@@ -363,6 +363,10 @@ export function getConversationMemoryCollection<T extends import("mongodb").Docu
 export function getAiOwnerKnowledgeCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("ai_owner_knowledge") ?? null;
 }
+/** Encrypted owner-only improvement questions; documents contain no member messages or Discord IDs. */
+export function getAiOwnerLearningQuestionsCollection<T extends import("mongodb").Document>(): Collection<T> | null {
+  return db?.collection<T>("ai_owner_learning_questions") ?? null;
+}
 /** Only dedicated, metadata-only bot telemetry collections are exposed here. */
 export function getBotTelemetryCollection<T extends import("mongodb").Document>(
   name: "ai_response_feedback" | "ai_response_registry" | "bot_diagnostic_events" | "bot_diagnostic_deliveries",

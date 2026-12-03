@@ -27,6 +27,7 @@ type PanelRow = ActionRowBuilder<StringSelectMenuBuilder> | ActionRowBuilder<But
 
 interface Draft {
   id?: string;
+  sourceQuestionId?: string;
   question: string;
   aliases: string[];
   answer: string;
@@ -40,6 +41,7 @@ interface OwnerKnowledgePanelOptions {
   panelId: string;
   selectId: string;
   update: (content: string, row?: PanelRow) => Promise<void>;
+  markLearningQuestionAnswered?: (questionId: string) => Promise<boolean>;
 }
 
 function selectRow(customId: string, placeholder: string, options: PanelOption[]): ActionRowBuilder<StringSelectMenuBuilder> {
@@ -98,7 +100,7 @@ function entryDescription(entry: OwnerKnowledgeEntry): string {
 }
 
 export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
-  const { message, panelId, selectId, update } = options;
+  const { message, panelId, selectId, update, markLearningQuestionAnswered } = options;
   const ownerId = message.author.id;
   let selectedEntryId: string | null = null;
   let pendingDeleteId: string | null = null;
@@ -225,7 +227,11 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
     else await update(content, row);
   };
 
-  const openEntryModal = async (interaction: MessageComponentInteraction, existing?: OwnerKnowledgeEntry) => {
+  const openEntryModal = async (
+    interaction: MessageComponentInteraction,
+    existing?: OwnerKnowledgeEntry,
+    suggested?: { question: string; questionId: string },
+  ) => {
     const customId = `${panelId}:knowledge-modal:${existing ? "edit" : "add"}`;
     const modal = new ModalBuilder()
       .setCustomId(customId)
@@ -239,7 +245,7 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
           .setMaxLength(200)
-          .setValue(existing?.question ?? ""),
+           .setValue(existing?.question ?? suggested?.question ?? ""),
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
@@ -279,6 +285,7 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
     }
     pendingDraft = {
       ...(existing ? { id: existing.id, createdAt: existing.createdAt } : {}),
+      ...(suggested ? { sourceQuestionId: suggested.questionId } : {}),
       question,
       aliases,
       answer,
@@ -350,9 +357,18 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
       await update("⚠️ L’enregistrement n’a pas pu être confirmé. La fiche n’a pas été annoncée comme créée.", rootRow());
       return;
     }
+    const sourceQuestionId = pendingDraft.sourceQuestionId;
     pendingDraft = null;
     selectedEntryId = nextEntry.id;
-    await showEntry(undefined, "✅ Réponse classée enregistrée.\n\n");
+    const questionMarked = sourceQuestionId
+      ? await markLearningQuestionAnswered?.(sourceQuestionId)
+      : undefined;
+    const prefix = sourceQuestionId
+      ? questionMarked
+        ? "✅ Réponse classée enregistrée; question marquée comme traitée.\n\n"
+        : "✅ Réponse classée enregistrée, mais la question reste dans la file car son statut n’a pas pu être enregistré.\n\n"
+      : "✅ Réponse classée enregistrée.\n\n";
+    await showEntry(undefined, prefix);
   };
 
   const updatePreferences = async (key: "detail" | "tone" | "reset", value?: string) => {
@@ -388,6 +404,14 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
       await showPreferences(interaction);
     },
 
+    async beginFromSuggestedQuestion(
+      interaction: MessageComponentInteraction,
+      question: string,
+      questionId: string,
+    ) {
+      await openEntryModal(interaction, undefined, { question, questionId });
+    },
+
     async handleSelect(interaction: MessageComponentInteraction, value: string): Promise<boolean> {
       if (!value.startsWith("knowledge:")) return false;
       if (value === "knowledge:root") {
@@ -401,6 +425,7 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
             { label: "Ma mémoire", value: "category:memory" },
             { label: "Commandes personnalisées", value: "category:commands" },
               { label: "Réglages IA", value: "category:ai" },
+              { label: "Améliorer le bot", value: "category:learning" },
             { label: "Réglages serveur", value: "category:servers" },
             { label: "Réponses classées", value: "category:knowledge" },
           ]),

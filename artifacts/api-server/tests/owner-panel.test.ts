@@ -4,6 +4,8 @@ import { ChannelType, Collection } from "discord.js";
 import type { Client, Message, MessageComponentInteraction } from "discord.js";
 import { canOpenOwnerPanel, openOwnerPanel } from "../src/discord/owner-panel.js";
 import { createOwnerAiSettingsPanel } from "../src/discord/owner-ai-settings-panel.js";
+import { classifyUnansweredTopic, sanitizeOwnerLearningQuestions } from "../src/discord/ai-owner-learning.js";
+import { createOwnerLearningPanel } from "../src/discord/owner-learning-panel.js";
 import { canUseAdminSettingsCommand } from "../src/discord/admin-message-commands.js";
 import { DISCORD_OWNER_ID } from "../src/discord/owner.js";
 
@@ -19,7 +21,7 @@ test("the bot owner can use the legacy admin command without server admin permis
   assert.equal(canUseAdminSettingsCommand("123456789012345678", true), true);
 });
 
-test("owner panel presents memory, commands, AI, server settings, and classified answers", async () => {
+test("owner panel presents memory, commands, AI, learning, server settings, and classified answers", async () => {
   const sent: Array<{ content: string; components: Array<{ toJSON: () => { components: Array<{ label?: string }> } }> }> = [];
   const panel = {
     createMessageComponentCollector: () => ({ on: () => undefined }),
@@ -40,7 +42,7 @@ test("owner panel presents memory, commands, AI, server settings, and classified
     components: Array<{ options?: Array<{ label: string }> }>;
   };
   const options = row.components[0]?.options?.map((option) => option.label);
-  assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages IA", "Réglages serveur", "Réponses classées"]);
+  assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages IA", "Améliorer le bot", "Réglages serveur", "Réponses classées"]);
 });
 
 test("owner panel rejects non-owner DMs before creating a collector", async () => {
@@ -81,6 +83,68 @@ test("AI settings explain Gemini's scope and expose personal controls", async ()
   assert.ok(labels?.includes("Désactiver Gemini"));
   assert.ok(labels?.includes("Réinitialiser mon choix Gemini"));
   assert.ok(labels?.includes("Préférences de réponse"));
+});
+
+test("uncertainty questions store only generalized, allowlisted topics", () => {
+  assert.equal(classifyUnansweredTopic("Combien de morts et de victimes ont été rapportées ?"), "statistics");
+  assert.equal(classifyUnansweredTopic("Quel temps fera-t-il ?", true), "mixed");
+  const valid = [{
+    id: "123e4567-e89b-12d3-a456-426614174000",
+    templateKey: "general:faq",
+    question: "Quelle question fréquente mérite une réponse préparée et vérifiée ?",
+    source: "general",
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }];
+  assert.ok(sanitizeOwnerLearningQuestions(valid));
+  assert.equal(sanitizeOwnerLearningQuestions([{ ...valid[0], question: "raw member text" }]), null);
+  assert.equal(sanitizeOwnerLearningQuestions([{ ...valid[0], templateKey: "general:unknown" }]), null);
+});
+
+test("owner can select an improvement question and route it to the answer form", async () => {
+  type SerializedMenu = {
+    components: Array<{ options?: Array<{ label?: string; value?: string }> }>;
+  };
+  type TestRow = { toJSON: () => SerializedMenu };
+  const updates: Array<{ content: string; row?: TestRow }> = [];
+  const question = {
+    id: "123e4567-e89b-12d3-a456-426614174001",
+    templateKey: "general:faq",
+    question: "Quelle question fréquente mérite une réponse préparée et vérifiée ?",
+    source: "general" as const,
+    status: "pending" as const,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  let answerRequest: { question: string; questionId: string } | null = null;
+  const panel = createOwnerLearningPanel({
+    ownerId: DISCORD_OWNER_ID,
+    selectId: "learning-select",
+    update: async (content, row) => { updates.push({ content, row }); },
+    beginAnswer: async (_interaction, text, questionId) => {
+      answerRequest = { question: text, questionId };
+    },
+    returnHome: async () => undefined,
+    store: {
+      ensureGeneral: async () => true,
+      list: async () => ({ available: true, questions: [question] }),
+      setStatus: async () => true,
+    },
+  });
+  const interaction = {
+    deferred: false,
+    replied: false,
+    values: [`learning:item:${question.id}`],
+    deferUpdate: async () => undefined,
+  } as unknown as MessageComponentInteraction;
+
+  await panel.open(interaction);
+  assert.match(updates[0]?.content ?? "", /message d’origine et l’identité du membre ne sont pas conservés/u);
+  await panel.handleSelect(interaction, `learning:item:${question.id}`);
+  assert.match(updates.at(-1)?.content ?? "", /Quelle question fréquente/u);
+  await panel.handleSelect(interaction, `learning:answer:${question.id}`);
+  assert.deepEqual(answerRequest, { question: question.question, questionId: question.id });
 });
 
 test("memory menu keeps classified answers separate but one selection away", async () => {

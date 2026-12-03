@@ -77,6 +77,7 @@ import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-co
 import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
 import { registerAiFeedback, trackAiReplies } from "./discord/ai-feedback.js";
+import { classifyUnansweredTopic, recordOwnerLearningGap } from "./discord/ai-owner-learning.js";
 import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
 import { startTechnicianDigest } from "./discord/technician-digest.js";
 import {
@@ -91,7 +92,7 @@ import {
   buildResearchQuery, classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
   directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isWeatherRequest,
-  needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
+  isExplicitlyUncertainAnswer, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
 } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
 import { isPotentialMixedRequest, resolveMixedRequestWithGemini } from "./discord/ai-gemini-multi-intent.js";
@@ -603,6 +604,7 @@ export function startBot(): void {
       if (multiIntent?.transportQuery && !transportHandledSeparately) {
         transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, aiResponseLang);
         if (!transportHandledSeparately) {
+          void recordOwnerLearningGap(classifyUnansweredTopic(prompt, true));
           await message.reply(aiResponseLang === "fr"
             ? "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet."
             : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
@@ -633,6 +635,9 @@ export function startBot(): void {
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       let webResults = research.results;
       if (research.immediateReply) {
+        if (isExplicitlyUncertainAnswer(research.immediateReply)) {
+          void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
+        }
         addToHistory(conversationKey(message), "assistant", research.immediateReply);
         await message.reply({ content: research.immediateReply, allowedMentions: { parse: [] } });
         return;
@@ -675,16 +680,21 @@ export function startBot(): void {
           );
         } catch (error) {
           logger.warn({ err: error }, "Uncertain answer web fallback failed");
+          void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
           await message.reply(aiResponseLang === "fr"
             ? "J’ai essayé de vérifier sur Internet, mais la recherche ne répond pas. Je préfère ne pas inventer la réponse."
             : "I tried to check online, but search is unavailable. I won't invent the answer.");
           return;
         }
         if (fallbackResearch.immediateReply) {
+          if (isExplicitlyUncertainAnswer(fallbackResearch.immediateReply)) {
+            void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
+          }
           await message.reply({ content: fallbackResearch.immediateReply, allowedMentions: { parse: [] } });
           return;
         }
         if (fallbackResearch.results.length === 0) {
+          void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
           await message.reply(aiResponseLang === "fr"
             ? "J’ai vérifié sur Internet, mais je n’ai pas trouvé de source exploitable pour répondre sans risquer de me tromper."
             : "I checked online, but couldn't find usable evidence to answer reliably.");
@@ -713,6 +723,9 @@ export function startBot(): void {
       const verifiedSources = currentGameAnswer?.sources ?? response.reviewedSources ?? webResults;
       const reply = webResults.length
         ? normalizeResearchAnswer(currentGameAnswer?.text ?? rawReply) : rawReply;
+      if (isExplicitlyUncertainAnswer(reply)) {
+        void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
+      }
       addToHistory(conversationKey(message), "assistant", reply);
       await replyWithAiAnswer(message, reply, verifiedSources, prompt, aiResponseLang, {
         openai, messages, prompt, evidence: currentGameAnswer?.sources ?? webResults,

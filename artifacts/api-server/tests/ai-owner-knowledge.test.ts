@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Message } from "discord.js";
+import type { Message, MessageComponentInteraction } from "discord.js";
 import {
   buildOwnerAiPreferenceGuidance,
   canUseOwnerKnowledgeForQuestion,
@@ -11,6 +11,8 @@ import {
   sanitizeOwnerKnowledgeData,
   type OwnerKnowledgeEntry,
 } from "../src/discord/ai-owner-knowledge.js";
+import { createOwnerKnowledgePanel } from "../src/discord/owner-knowledge-panel.js";
+import { DISCORD_OWNER_ID } from "../src/discord/owner.js";
 
 const now = "2026-12-02T00:00:00.000Z";
 const entry: OwnerKnowledgeEntry = {
@@ -30,6 +32,31 @@ test("owner knowledge matches only an exact normalized question or alias", () =>
   assert.equal(findMatchingOwnerKnowledgeEntry("Qui est le créateur de MaximeGPT ?", [entry]), entry);
   assert.equal(findMatchingOwnerKnowledgeEntry("Qui a créé ce bot ?", [entry]), null);
   assert.equal(findMatchingOwnerKnowledgeEntry("MaximeGPT", [entry]), null);
+});
+
+test("an improvement prompt opens the existing classified-answer form", async () => {
+  const panel = createOwnerKnowledgePanel({
+    message: { author: { id: DISCORD_OWNER_ID } } as Message,
+    panelId: "learning-test",
+    selectId: "learning-select",
+    update: async () => undefined,
+  });
+  let modal: ReturnType<import("discord.js").ModalBuilder["toJSON"]> | undefined;
+  const interaction = {
+    showModal: async (value: { toJSON: () => NonNullable<typeof modal> }) => { modal = value.toJSON(); },
+    awaitModalSubmit: async () => null,
+  } as unknown as MessageComponentInteraction;
+
+  await panel.beginFromSuggestedQuestion(
+    interaction,
+    "Quelle information importante sur MaximeGPT devrait-il mieux expliquer ?",
+    "123e4567-e89b-12d3-a456-426614174010",
+  );
+
+  const fields = modal?.components.flatMap((row) => row.components);
+  const questionField = fields?.find((field) => field.custom_id === "question");
+  assert.equal(questionField?.value, "Quelle information importante sur MaximeGPT devrait-il mieux expliquer ?");
+  assert.ok(fields?.some((field) => field.custom_id === "answer"));
 });
 
 test("ambiguous aliases never select one answer", () => {

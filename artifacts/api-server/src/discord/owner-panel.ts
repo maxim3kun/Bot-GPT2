@@ -24,6 +24,7 @@ import { handleCustomCommandManagement } from "./custom-commands.js";
 import { getBotGuilds, handleServerAdminDmCommand } from "./server-admin-dm.js";
 import { createOwnerKnowledgePanel } from "./owner-knowledge-panel.js";
 import { createOwnerAiSettingsPanel } from "./owner-ai-settings-panel.js";
+import { createOwnerLearningPanel } from "./owner-learning-panel.js";
 import { getLang } from "./lang-store.js";
 import { getPrefix } from "./prefix-store.js";
 import { USER_LANGUAGES, USER_LANG_LABELS } from "./user-lang-store.js";
@@ -99,6 +100,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
       { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
       { label: "Réglages IA", value: "category:ai", description: "Gemini et préférences de réponse personnelles" },
+      { label: "Améliorer le bot", value: "category:learning", description: "Répondre à ses questions d’amélioration" },
       { label: "Réglages serveur", value: "category:servers", description: "Langue, préfixe, accueil et outils serveur" },
       { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses du bot" },
     ]),
@@ -113,7 +115,14 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       logger.error({ err: error }, "Owner panel message could not be updated");
     });
   };
-  const knowledgePanel = createOwnerKnowledgePanel({ message, panelId, selectId, update });
+  let learningPanel: ReturnType<typeof createOwnerLearningPanel>;
+  const knowledgePanel = createOwnerKnowledgePanel({
+    message,
+    panelId,
+    selectId,
+    update,
+    markLearningQuestionAnswered: (questionId) => learningPanel.markAnswered(questionId),
+  });
   const showHome = async (interaction: MessageComponentInteraction) => {
     selectedGuildId = null;
     pendingSchedule = null;
@@ -124,6 +133,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
         { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
         { label: "Réglages IA", value: "category:ai", description: "Gemini et préférences de réponse personnelles" },
+        { label: "Améliorer le bot", value: "category:learning", description: "Répondre à ses questions d’amélioration" },
         { label: "Réglages serveur", value: "category:servers", description: "Langue, préfixe, accueil et outils serveur" },
         { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses du bot" },
       ]),
@@ -134,6 +144,14 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     selectId,
     update,
     openStylePreferences: (interaction) => knowledgePanel.openPreferences(interaction),
+    returnHome: showHome,
+  });
+  learningPanel = createOwnerLearningPanel({
+    ownerId: message.author.id,
+    selectId,
+    update,
+    beginAnswer: (interaction, question, questionId) =>
+      knowledgePanel.beginFromSuggestedQuestion(interaction, question, questionId),
     returnHome: showHome,
   });
   const showMemory = async (interaction: MessageComponentInteraction) => {
@@ -498,6 +516,10 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       if (!interaction.isStringSelectMenu() || interaction.customId !== selectId) return;
       const value = interaction.values[0] ?? "";
       if (value === "back") { await showHome(interaction); return; }
+      if (value.startsWith("learning:")) {
+        await learningPanel.handleSelect(interaction, value);
+        return;
+      }
       if (value.startsWith("ai:")) {
         await aiSettingsPanel.handleSelect(interaction, value);
         return;
@@ -511,6 +533,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         if (category === "memory") await showMemory(interaction);
         else if (category === "commands") await showCommands(interaction);
         else if (category === "ai") await aiSettingsPanel.open(interaction);
+        else if (category === "learning") await learningPanel.open(interaction);
         else if (category === "servers") await showServers(interaction);
         else if (category === "knowledge") await knowledgePanel.open(interaction);
         return;
