@@ -19,7 +19,12 @@ import { getPrefix, resetPrefix, setPrefix } from "./prefix-store.js";
 import { getSuggestPref, setSuggestPref } from "./suggest-prefs.js";
 import { getVoicePickerChannels, setVoicePickerChannels } from "./voice-picker-channels.js";
 import { handleTechnicianCommand } from "./module-technician.js";
+import { isBotOwner } from "./owner.js";
 import type { Language } from "./responses.js";
+
+export function canUseAdminSettingsCommand(userId: string, hasServerAdmin: boolean): boolean {
+  return isBotOwner(userId) || hasServerAdmin;
+}
 
 export function isAdminMessageCommand(command: string | undefined): boolean {
   return [
@@ -251,7 +256,7 @@ export async function handleAdminMessageCommand(
     case "admin": {
       const isAdmin = message.member?.permissions.has(PermissionFlagsBits.Administrator)
         || message.member?.permissions.has(PermissionFlagsBits.ManageGuild);
-      if (!isAdmin) {
+      if (!canUseAdminSettingsCommand(message.author.id, Boolean(isAdmin))) {
         await message.reply("🔒 Only admins can use this command.");
         return true;
       }

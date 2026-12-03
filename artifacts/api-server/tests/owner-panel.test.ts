@@ -3,12 +3,19 @@ import test from "node:test";
 import { ChannelType } from "discord.js";
 import type { Client, Message } from "discord.js";
 import { canOpenOwnerPanel, openOwnerPanel } from "../src/discord/owner-panel.js";
+import { canUseAdminSettingsCommand } from "../src/discord/admin-message-commands.js";
 import { DISCORD_OWNER_ID } from "../src/discord/owner.js";
 
 test("owner panel is available only to the configured owner in DMs", () => {
   assert.equal(canOpenOwnerPanel(DISCORD_OWNER_ID, true), true);
   assert.equal(canOpenOwnerPanel(DISCORD_OWNER_ID, false), false);
   assert.equal(canOpenOwnerPanel("123456789012345678", true), false);
+});
+
+test("the bot owner can use the legacy admin command without server admin permissions", () => {
+  assert.equal(canUseAdminSettingsCommand(DISCORD_OWNER_ID, false), true);
+  assert.equal(canUseAdminSettingsCommand("123456789012345678", false), false);
+  assert.equal(canUseAdminSettingsCommand("123456789012345678", true), true);
 });
 
 test("owner panel presents memory, custom commands, server settings, and classified answers", async () => {
