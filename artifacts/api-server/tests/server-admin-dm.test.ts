@@ -112,6 +112,16 @@ test("server settings are restricted to the bot owner", async () => {
   assert.match(replies[0] ?? "", /réservée au propriétaire/u);
 });
 
+test("owner server settings help lists the additional supported tools", async () => {
+  const { message, replies } = fakeMessage();
+  await handleServerAdminDmCommand(message, {} as Client, ["help"]);
+  const help = replies.join("\n");
+  assert.match(help, /language <code>/u);
+  assert.match(help, /prefix <préfixe/u);
+  assert.match(help, /voicechannels/u);
+  assert.match(help, /admin-channel/u);
+});
+
 test("owner can access a selected server without being a member or admin", async () => {
   let ownerMemberFetches = 0;
   let botPresenceChecks = 0;
@@ -130,6 +140,28 @@ test("owner can access a selected server without being a member or admin", async
   assert.equal(ownerMemberFetches, 0);
   assert.equal(botPresenceChecks, 1);
   assert.match(replies[0] ?? "", /Bienvenue/u);
+});
+
+test("owner can inspect the server language without admin membership", async () => {
+  const { guild } = fakeGuild({ id: "333333333333333333" });
+  const client = fakeClient([guild]);
+  const { message, replies } = fakeMessage();
+
+  await handleServerAdminDmCommand(message, client, [guild.id, "language", "status"]);
+
+  assert.match(replies[0] ?? "", /Langue du serveur/u);
+});
+
+test("invalid server language and prefix are rejected before any update", async () => {
+  const { guild } = fakeGuild({ id: "333333333333333333" });
+  const client = fakeClient([guild]);
+  const { message, replies } = fakeMessage();
+
+  await handleServerAdminDmCommand(message, client, [guild.id, "language", "xx"]);
+  await handleServerAdminDmCommand(message, client, [guild.id, "prefix", "trop-long"]);
+
+  assert.match(replies[0] ?? "", /langue prise en charge/u);
+  assert.match(replies[1] ?? "", /1 à 3 caractères/u);
 });
 
 test("owner listing includes every server fetched for the bot", async () => {

@@ -300,15 +300,18 @@ export async function initAdminChannels(): Promise<void> {
   }
 }
 
-export function setAdminChannel(guildId: string, channelId: string | null): void {
+export async function setAdminChannel(guildId: string, channelId: string | null): Promise<boolean> {
+  const previous = adminChannelIds.get(guildId);
   if (channelId === null) {
     adminChannelIds.delete(guildId);
   } else {
     adminChannelIds.set(guildId, channelId);
   }
-  if (isMongoConnected()) {
-    upsertGuildDoc(guildId, { adminChannelId: channelId }).catch(() => null);
-  }
+  const saved = isMongoConnected() && await upsertGuildDoc(guildId, { adminChannelId: channelId });
+  if (saved) return true;
+  if (previous === undefined) adminChannelIds.delete(guildId);
+  else adminChannelIds.set(guildId, previous);
+  return false;
 }
 
 export function getAdminChannelId(guildId: string): string | null {

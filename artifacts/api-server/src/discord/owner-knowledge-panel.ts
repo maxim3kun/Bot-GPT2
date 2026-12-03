@@ -108,7 +108,6 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
   const rootRow = () => selectRow(selectId, "Choisir une action", [
     { label: "Ajouter une réponse", value: "knowledge:add" },
     { label: "Consulter, modifier ou supprimer", value: "knowledge:list" },
-    { label: "Préférences IA", value: "knowledge:preferences" },
     { label: "Retour au panneau", value: "knowledge:back" },
   ]);
 
@@ -147,7 +146,7 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
       { label: "Ton neutre", value: "knowledge:pref:tone:neutral" },
       { label: "Ton léger", value: "knowledge:pref:tone:playful" },
       { label: "Réinitialiser le style", value: "knowledge:pref:reset" },
-      { label: "Retour", value: "knowledge:root" },
+      { label: "Retour aux réglages IA", value: "ai:root" },
     ]);
     const content = `${prefix}⚙️ **Préférences de réponse IA**\n${status}\nCes choix structurés règlent seulement la longueur et le ton. Ils ne changent ni les règles de sécurité, le consentement, la confidentialité, les permissions, les sources ni les standards factuels. Aucun texte libre n’est injecté dans les consignes.${storageWarning}`;
     await update(content, row);
@@ -385,6 +384,10 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
       await showRoot(interaction);
     },
 
+    async openPreferences(interaction: MessageComponentInteraction) {
+      await showPreferences(interaction);
+    },
+
     async handleSelect(interaction: MessageComponentInteraction, value: string): Promise<boolean> {
       if (!value.startsWith("knowledge:")) return false;
       if (value === "knowledge:root") {
@@ -397,6 +400,7 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
           selectRow(selectId, "Choisir une catégorie", [
             { label: "Ma mémoire", value: "category:memory" },
             { label: "Commandes personnalisées", value: "category:commands" },
+              { label: "Réglages IA", value: "category:ai" },
             { label: "Réglages serveur", value: "category:servers" },
             { label: "Réponses classées", value: "category:knowledge" },
           ]),

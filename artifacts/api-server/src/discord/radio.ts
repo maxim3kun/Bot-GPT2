@@ -747,7 +747,7 @@ export async function replyNotInVoice(message: Message, pendingKey?: string): Pr
     return;
   }
 
-  const configuredIds = getVoicePickerChannels(guild.id);
+  const configuredIds = await getVoicePickerChannels(guild.id);
 
   // Ensure the channel cache is populated
   if (guild.channels.cache.size === 0) {

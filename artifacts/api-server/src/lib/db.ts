@@ -1321,16 +1321,18 @@ export async function getGuildDoc(guildId: string): Promise<GuildDoc | null> {
 export async function upsertGuildDoc(
   guildId: string,
   patch: Partial<Omit<GuildDoc, "_id" | "updatedAt">>,
-): Promise<void> {
-  if (!guildsCol) return;
+): Promise<boolean> {
+  if (!guildsCol) return false;
   try {
     await guildsCol.updateOne(
       { _id: guildId },
       { $set: { ...patch, updatedAt: new Date() } },
       { upsert: true },
     );
+    return true;
   } catch (err) {
     logger.error({ err }, "upsertGuildDoc failed");
+    return false;
   }
 }
 

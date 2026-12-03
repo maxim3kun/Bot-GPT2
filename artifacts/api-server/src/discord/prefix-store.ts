@@ -21,12 +21,14 @@ function loadFromJson(): void {
   }
 }
 
-function saveToJson(): void {
+function saveToJson(): boolean {
   try {
     if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), "utf8");
+    return true;
   } catch (err) {
     logger.error({ err }, "Could not save prefixes.json");
+    return false;
   }
 }
 
@@ -54,22 +56,25 @@ export function getPrefix(guildId: string | null | undefined): string {
   return store[guildId] ?? DEFAULT_PREFIX;
 }
 
-export function setPrefix(guildId: string, prefix: string): void {
+export async function setPrefix(guildId: string, prefix: string): Promise<boolean> {
+  const previous = store[guildId];
   store[guildId] = prefix;
-  if (isMongoConnected()) {
-    upsertGuildDoc(guildId, { prefix })
-      .catch(err => logger.error({ err, guildId }, "Failed to persist prefix to MongoDB"));
-  } else {
-    saveToJson();
-  }
+  const saved = isMongoConnected()
+    ? await upsertGuildDoc(guildId, { prefix })
+    : saveToJson();
+  if (saved) return true;
+  if (previous === undefined) delete store[guildId];
+  else store[guildId] = previous;
+  return false;
 }
 
-export function resetPrefix(guildId: string): void {
+export async function resetPrefix(guildId: string): Promise<boolean> {
+  const previous = store[guildId];
   delete store[guildId];
-  if (isMongoConnected()) {
-    upsertGuildDoc(guildId, { prefix: DEFAULT_PREFIX })
-      .catch(err => logger.error({ err, guildId }, "Failed to reset prefix in MongoDB"));
-  } else {
-    saveToJson();
-  }
+  const saved = isMongoConnected()
+    ? await upsertGuildDoc(guildId, { prefix: DEFAULT_PREFIX })
+    : saveToJson();
+  if (saved) return true;
+  if (previous !== undefined) store[guildId] = previous;
+  return false;
 }

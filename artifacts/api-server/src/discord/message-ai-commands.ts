@@ -122,20 +122,20 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
         );
         const choice = args.shift()?.toLowerCase();
         if (choice === "on" || choice === "yes") {
-          await setGeminiRoutingConsent(message.author.id, "accepted");
+          const saved = await setGeminiRoutingConsent(message.author.id, "accepted");
           await message.reply(geminiLanguage === "fr"
-            ? "✅ Gemini est autorisé uniquement pour séparer les demandes mélangées difficiles. Groq reste chargé de la réponse."
-            : "✅ Gemini is allowed only to split difficult mixed requests. Groq still writes the answer.");
+            ? `✅ Gemini est autorisé uniquement pour séparer les demandes mélangées difficiles. Groq reste chargé de la réponse.${saved ? "" : " Ce choix est actif pour cette session, mais n’a pas pu être enregistré."}`
+            : `✅ Gemini is allowed only to split difficult mixed requests. Groq still writes the answer.${saved ? "" : " This choice is active for this session but could not be saved."}`);
         } else if (choice === "off" || choice === "no") {
-          await setGeminiRoutingConsent(message.author.id, "declined");
+          const saved = await setGeminiRoutingConsent(message.author.id, "declined");
           await message.reply(geminiLanguage === "fr"
-            ? "✅ Gemini est désactivé pour ton compte. Le bot gardera le découpage local et Groq."
-            : "✅ Gemini is disabled for your account. The bot will use local routing and Groq.");
+            ? `✅ Gemini est désactivé pour ton compte. Le bot gardera le découpage local et Groq.${saved ? "" : " Ce choix est actif pour cette session, mais n’a pas pu être enregistré."}`
+            : `✅ Gemini is disabled for your account. The bot will use local routing and Groq.${saved ? "" : " This choice is active for this session but could not be saved."}`);
         } else if (choice === "reset") {
-          await resetGeminiRoutingConsent(message.author.id);
+          const saved = await resetGeminiRoutingConsent(message.author.id);
           await message.reply(geminiLanguage === "fr"
-            ? "♻️ Ton choix Gemini est réinitialisé. Le bot te le proposera lors d’une prochaine demande mélangée difficile."
-            : "♻️ Your Gemini choice is reset. The bot will ask again on a future difficult mixed request.");
+            ? `♻️ Ton choix Gemini est réinitialisé. Le bot te le proposera lors d’une prochaine demande mélangée difficile.${saved ? "" : " La réinitialisation n’a pas pu être enregistrée."}`
+            : `♻️ Your Gemini choice is reset. The bot will ask again on a future difficult mixed request.${saved ? "" : " The reset could not be saved."}`);
         } else {
           const status = await getGeminiRoutingConsent(message.author.id);
           const description = status === "accepted"

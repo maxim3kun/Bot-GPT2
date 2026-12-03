@@ -66,8 +66,10 @@ export async function handleAdminMessageCommand(
 
       if (args[0].toLowerCase() === "reset") {
         if (!message.guildId) return true;
-        resetPrefix(message.guildId);
-        await message.reply("✅ Prefix reset to `!` (default).");
+        const saved = await resetPrefix(message.guildId);
+        await message.reply(saved
+          ? "✅ Prefix reset to `!` (default)."
+          : "⚠️ The prefix reset could not be saved. No change is confirmed.");
         return true;
       }
 
@@ -81,7 +83,11 @@ export async function handleAdminMessageCommand(
         return true;
       }
       if (!message.guildId) return true;
-      setPrefix(message.guildId, newPrefix);
+      const saved = await setPrefix(message.guildId, newPrefix);
+      if (!saved) {
+        await message.reply("⚠️ The new prefix could not be saved. No change is confirmed.");
+        return true;
+      }
       await message.reply(
         `✅ Prefix changed to \`${newPrefix}\`\n` +
         `Example: \`${newPrefix}help\`, \`${newPrefix}radio nrj\`, \`${newPrefix}music generator lo-fi\``,
@@ -101,8 +107,10 @@ export async function handleAdminMessageCommand(
       if (!message.guildId) return true;
 
       if (args[0]?.toLowerCase() === "reset") {
-        await setVoicePickerChannels(message.guildId, []);
-        await message.reply("✅ Voice channel picker reset — the first 2 voice channels of the server will be shown.");
+        const saved = await setVoicePickerChannels(message.guildId, []);
+        await message.reply(saved
+          ? "✅ Voice channel picker reset — the first 2 voice channels of the server will be shown."
+          : "⚠️ The voice channel picker reset could not be saved.");
         return true;
       }
 
@@ -110,7 +118,7 @@ export async function handleAdminMessageCommand(
         .filter((channel) => channel.type === ChannelType.GuildVoice)
         .slice(0, 2);
       if (mentionedChannels.length === 0) {
-        const current = getVoicePickerChannels(message.guildId);
+        const current = await getVoicePickerChannels(message.guildId);
         const description = current.length > 0
           ? `Current channels: ${current.map((id) => `<#${id}>`).join(", ")}`
           : "Current channels: first 2 voice channels of the server";
@@ -123,8 +131,10 @@ export async function handleAdminMessageCommand(
       }
 
       const newIds = mentionedChannels.map((channel) => channel.id);
-      await setVoicePickerChannels(message.guildId, newIds);
-      await message.reply(`✅ Voice picker updated! Channels shown: ${newIds.map((id) => `<#${id}>`).join(", ")}`);
+      const saved = await setVoicePickerChannels(message.guildId, newIds);
+      await message.reply(saved
+        ? `✅ Voice picker updated! Channels shown: ${newIds.map((id) => `<#${id}>`).join(", ")}`
+        : "⚠️ The voice picker could not be saved. No change is confirmed.");
       return true;
     }
 
@@ -266,12 +276,16 @@ export async function handleAdminMessageCommand(
         const guildId = message.guildId;
         if (!guildId) return true;
         if ((args[1] ?? "").toLowerCase() === "reset") {
-          setAdminChannel(guildId, null);
-          await message.reply("✅ Admin channel removed. Alerts will be sent in the current channel if needed.");
+          const saved = await setAdminChannel(guildId, null);
+          await message.reply(saved
+            ? "✅ Admin channel removed. Alerts will be sent in the current channel if needed."
+            : "⚠️ The admin channel reset could not be saved. No change is confirmed.");
         } else {
           const channel = message.mentions.channels.first() ?? message.channel;
-          setAdminChannel(guildId, channel.id);
-          await message.reply(`✅ Admin alert channel set to <#${channel.id}>. Anti-troll alerts will be sent there.`);
+          const saved = await setAdminChannel(guildId, channel.id);
+          await message.reply(saved
+            ? `✅ Admin alert channel set to <#${channel.id}>. Anti-troll alerts will be sent there.`
+            : "⚠️ The admin alert channel could not be saved. No change is confirmed.");
         }
       } else {
         const channelId = message.guildId ? getAdminChannelId(message.guildId) : null;

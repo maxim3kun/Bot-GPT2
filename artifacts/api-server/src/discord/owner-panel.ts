@@ -23,6 +23,10 @@ import { customCommandStore } from "./custom-command-store.js";
 import { handleCustomCommandManagement } from "./custom-commands.js";
 import { getBotGuilds, handleServerAdminDmCommand } from "./server-admin-dm.js";
 import { createOwnerKnowledgePanel } from "./owner-knowledge-panel.js";
+import { createOwnerAiSettingsPanel } from "./owner-ai-settings-panel.js";
+import { getLang } from "./lang-store.js";
+import { getPrefix } from "./prefix-store.js";
+import { USER_LANGUAGES, USER_LANG_LABELS } from "./user-lang-store.js";
 
 type PanelOption = { label: string; value: string; description?: string };
 type ScheduleRepeat = "set" | "daily";
@@ -34,6 +38,21 @@ function selectRow(customId: string, placeholder: string, options: PanelOption[]
       .setPlaceholder(placeholder.slice(0, 150))
       .setMinValues(1)
       .setMaxValues(1)
+      .addOptions(options.slice(0, 25).map((option) => ({
+        label: option.label.slice(0, 100),
+        value: option.value.slice(0, 100),
+        ...(option.description ? { description: option.description.slice(0, 100) } : {}),
+      }))),
+  );
+}
+
+function multiSelectRow(customId: string, placeholder: string, options: PanelOption[], maxValues: number) {
+  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(placeholder.slice(0, 150))
+      .setMinValues(1)
+      .setMaxValues(maxValues)
       .addOptions(options.slice(0, 25).map((option) => ({
         label: option.label.slice(0, 100),
         value: option.value.slice(0, 100),
@@ -79,8 +98,9 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     selectRow(selectId, "Choisir une catégorie", [
       { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
       { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
-      { label: "Réglages serveur", value: "category:servers", description: "Accueil et messages planifiés" },
-      { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses et les préférences IA" },
+      { label: "Réglages IA", value: "category:ai", description: "Gemini et préférences de réponse personnelles" },
+      { label: "Réglages serveur", value: "category:servers", description: "Langue, préfixe, accueil et outils serveur" },
+      { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses du bot" },
     ]),
   ));
   const collector = panel.createMessageComponentCollector({ time: 10 * 60_000 });
@@ -103,11 +123,19 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       selectRow(selectId, "Choisir une catégorie", [
         { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
         { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
-        { label: "Réglages serveur", value: "category:servers", description: "Accueil et messages planifiés" },
-        { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses et les préférences IA" },
+        { label: "Réglages IA", value: "category:ai", description: "Gemini et préférences de réponse personnelles" },
+        { label: "Réglages serveur", value: "category:servers", description: "Langue, préfixe, accueil et outils serveur" },
+        { label: "Réponses classées", value: "category:knowledge", description: "Gérer les questions/réponses du bot" },
       ]),
     ));
   };
+  const aiSettingsPanel = createOwnerAiSettingsPanel({
+    ownerId: message.author.id,
+    selectId,
+    update,
+    openStylePreferences: (interaction) => knowledgePanel.openPreferences(interaction),
+    returnHome: showHome,
+  });
   const showMemory = async (interaction: MessageComponentInteraction) => {
     await interaction.update(menuPayload(
       "🧠 **Ma mémoire personnelle**\nLes notes restent privées et les mêmes règles de consentement s’appliquent.",
@@ -117,6 +145,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         { label: "Supprimer une note", value: "memory:delete-one" },
         { label: "Activer les résumés automatiques", value: "memory:auto-on" },
         { label: "Désactiver les résumés automatiques", value: "memory:auto-off" },
+        { label: "Gérer les questions/réponses", value: "memory:knowledge" },
         { label: "Tout supprimer", value: "memory:forget-all" },
         { label: "Retour", value: "back" },
       ]),
@@ -166,8 +195,10 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   };
   const showServerActions = async (interaction: MessageComponentInteraction, guild: Guild) => {
     await interaction.update(menuPayload(
-      `🏠 **${guild.name}**\nChoisis le réglage. Le bot vérifiera son accès au serveur et au salon avant chaque action.`,
+      `🏠 **${guild.name}**\nLangue, préfixe, accueil, annonces planifiées, sélecteur vocal et salon d’alertes. Le bot revérifie sa présence et ses droits avant chaque action.`,
       selectRow(selectId, "Choisir un réglage serveur", [
+        { label: "Langue du serveur", value: "server:language" },
+        { label: "Changer le préfixe", value: "server:prefix" },
         { label: "Voir la configuration de bienvenue", value: "server:welcome-status" },
         { label: "Choisir le salon de bienvenue", value: "server:welcome-channel" },
         { label: "Modifier le message de bienvenue", value: "server:welcome-message" },
@@ -176,17 +207,64 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         { label: "Planifier un message une fois", value: "server:schedule-once" },
         { label: "Planifier un message quotidien", value: "server:schedule-daily" },
         { label: "Annuler un message planifié", value: "server:schedule-cancel" },
+        { label: "Salons du sélecteur vocal", value: "server:voicepicker" },
+        { label: "Salon d’alertes administratives", value: "server:admin-channel" },
         { label: "Choisir un autre serveur", value: "servers:choose" },
         { label: "Retour au menu", value: "back" },
       ]),
     ));
   };
-  const showChannelOptions = async (interaction: MessageComponentInteraction, guild: Guild, purpose: "welcome" | "schedule") => {
+  const showLanguageOptions = async (interaction: MessageComponentInteraction, guild: Guild) => {
+    await interaction.update(menuPayload(
+      `🌐 **Langue du serveur · ${guild.name}**\nLangue actuelle : **${USER_LANG_LABELS[getLang(guild.id)]}**. Les préférences personnelles des membres restent prioritaires.`,
+      selectRow(selectId, "Choisir la langue du serveur", [
+        ...USER_LANGUAGES.map((lang) => ({ label: USER_LANG_LABELS[lang], value: `server:lang:${lang}` })),
+        { label: "Retour aux réglages serveur", value: "server:menu" },
+      ]),
+    ));
+  };
+  const showVoicePickerOptions = async (interaction: MessageComponentInteraction, guild: Guild) => {
+    await interaction.deferUpdate();
+    const [channels, botMember] = await Promise.all([
+      guild.channels.fetch().catch(() => null),
+      guild.members.fetchMe({ force: true }).catch(() => null),
+    ]);
+    if (!channels || !botMember) {
+      await update("⚠️ Je n’arrive pas à charger les salons vocaux.", buttonRow([
+        { id: `${panelId}:back-server`, label: "Retour aux réglages", style: ButtonStyle.Secondary },
+      ]));
+      return;
+    }
+    const options: PanelOption[] = channels
+      .filter((channel): channel is NonNullable<typeof channel> =>
+        channel !== null &&
+        channel.type === ChannelType.GuildVoice &&
+        channel.permissionsFor(botMember)?.has(PermissionFlagsBits.ViewChannel),
+      )
+      .map((channel) => ({ label: `🔊 ${channel.name}`, value: `voice:channel:${channel.id}` }))
+      .slice(0, 23);
+    options.push({ label: "Réinitialiser aux deux premiers salons", value: "voice:reset" });
+    options.push({ label: "Retour", value: "server:menu" });
+    if (options.length === 2) {
+      await update("Aucun salon vocal accessible n’a été trouvé.", buttonRow([
+        { id: `${panelId}:back-server`, label: "Retour aux réglages", style: ButtonStyle.Secondary },
+      ]));
+      return;
+    }
+    await update(
+      `🔊 **Sélecteur vocal · ${guild.name}**\nChoisis un ou deux salons à proposer. Ne sélectionne pas « Réinitialiser » avec un autre salon.`,
+      multiSelectRow(selectId, "Choisir jusqu’à deux salons", options, 2),
+    );
+  };
+  const showChannelOptions = async (interaction: MessageComponentInteraction, guild: Guild, purpose: "welcome" | "schedule" | "admin") => {
     await interaction.deferUpdate();
     const botMember = await guild.members.fetchMe({ force: true }).catch(() => null);
     const channels = await guild.channels.fetch().catch(() => null);
     if (!botMember || !channels) {
-      await update("⚠️ Je n’arrive pas à vérifier les salons ou mes permissions.");
+      await update(
+        "⚠️ Je n’arrive pas à vérifier les salons ou mes permissions.",
+        buttonRow([{ id: `${panelId}:back-server`, label: "Retour aux réglages", style: ButtonStyle.Secondary }]),
+      );
       return;
     }
     const options = channels
@@ -211,9 +289,15 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     await update(
       purpose === "welcome"
         ? "Choisis le salon de bienvenue. Le bot vérifie aussi qu’il peut publier l’embed de bienvenue."
-        : "Choisis d’abord le salon. Je te demanderai ensuite l’heure et le texte du message.",
+        : purpose === "schedule"
+          ? "Choisis d’abord le salon. Je te demanderai ensuite l’heure et le texte du message."
+          : "Choisis le salon textuel où les alertes administratives seront envoyées.",
       selectRow(selectId, "Choisir un salon textuel", [
-        ...options.slice(0, 24).map((option) => ({ ...option, value: `${purpose === "welcome" ? "channel:welcome:" : "channel:schedule:"}${option.value}` })),
+        ...options.slice(0, 23).map((option) => ({
+          ...option,
+          value: `${purpose === "welcome" ? "channel:welcome:" : purpose === "schedule" ? "channel:schedule:" : "channel:admin:"}${option.value}`,
+        })),
+        ...(purpose === "admin" ? [{ label: "Retirer le salon d’alertes", value: "channel:admin:reset" }] : []),
         { label: "Retour", value: "back" },
       ]),
     );
@@ -236,7 +320,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
 
   const showModal = async (
     interaction: MessageComponentInteraction,
-    kind: "memory:add" | "commands:create" | "welcome:message" | "schedule:once" | "schedule:daily" | "schedule:cancel",
+    kind: "memory:add" | "commands:create" | "welcome:message" | "schedule:once" | "schedule:daily" | "schedule:cancel" | "server:prefix",
     guildId?: string,
     channelId?: string,
   ) => {
@@ -266,6 +350,13 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         new TextInputBuilder().setCustomId("text").setLabel("Texte; variables {user}, {server}, {count}")
           .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1900),
       ));
+    } else if (kind === "server:prefix") {
+      modal.setTitle("Changer le préfixe du serveur");
+      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(
+        new TextInputBuilder().setCustomId("prefix").setLabel("Nouveau préfixe (1 à 3 caractères)")
+          .setPlaceholder(`Actuel : ${getPrefix(guildId ?? null)}`)
+          .setStyle(TextInputStyle.Short).setRequired(true).setMinLength(1).setMaxLength(3),
+      ));
     } else if (kind === "schedule:once" || kind === "schedule:daily") {
       modal.setTitle(kind === "schedule:daily" ? "Message quotidien" : "Message ponctuel");
       modal.addComponents(
@@ -291,19 +382,30 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       time: 2 * 60_000,
       filter: (candidate) => candidate.customId === customId && candidate.user.id === message.author.id,
     }).catch(() => null);
-    if (!submitted) return;
+    if (!submitted) {
+      const row = kind === "memory:add"
+        ? await rowForMemory()
+        : kind === "commands:create"
+          ? await rowForCommands()
+          : guildId ? await rowForServer(guildId) : undefined;
+      await update("⌛ Le formulaire a expiré. Aucun changement n’a été appliqué.", row);
+      return;
+    }
     await submitted.deferUpdate().catch(() => undefined);
     if (kind === "memory:add") {
       await handleAiMemoryCommand(message, ["remember", submitted.fields.getTextInputValue("text")]);
-      await update("Souvenir traité par les contrôles habituels de consentement.", await rowForMemory());
+      await update("Lis le résultat du gestionnaire mémoire dans le message précédent avant de considérer le souvenir enregistré.", await rowForMemory());
     } else if (kind === "commands:create") {
       const name = submitted.fields.getTextInputValue("name").trim();
       const response = submitted.fields.getTextInputValue("response");
       await handleCustomCommandManagement(message, ["create", `${name} | ${response}`]);
-      await update("Demande de création traitée. Les commandes restent des réponses texte fixes.", await rowForCommands());
+      await update("Lis le résultat dans le message précédent avant de considérer la commande créée.", await rowForCommands());
     } else if (kind === "welcome:message" && guildId) {
       await handleServerAdminDmCommand(message, client, [guildId, "welcome", "msg", submitted.fields.getTextInputValue("text")]);
       await update("Le résultat a été envoyé dans ce DM. Consulte-le avant de considérer le réglage modifié.", await rowForServer(guildId));
+    } else if (kind === "server:prefix" && guildId) {
+      await handleServerAdminDmCommand(message, client, [guildId, "prefix", submitted.fields.getTextInputValue("prefix").trim()]);
+      await update("Lis le résultat du changement de préfixe dans le message précédent.", await rowForServer(guildId));
     } else if ((kind === "schedule:once" || kind === "schedule:daily") && guildId && channelId) {
       const repeat = kind === "schedule:daily" ? "daily" : "set";
       const time = submitted.fields.getTextInputValue("time").trim();
@@ -322,6 +424,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     { label: "Supprimer une note", value: "memory:delete-one" },
     { label: "Activer les résumés automatiques", value: "memory:auto-on" },
     { label: "Désactiver les résumés automatiques", value: "memory:auto-off" },
+    { label: "Gérer les questions/réponses", value: "memory:knowledge" },
     { label: "Tout supprimer", value: "memory:forget-all" },
     { label: "Retour", value: "back" },
   ]);
@@ -333,6 +436,8 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   ]);
   const rowForServer = async (guildId: string) => {
     return selectRow(selectId, "Choisir un réglage serveur", [
+      { label: "Langue du serveur", value: "server:language" },
+      { label: "Changer le préfixe", value: "server:prefix" },
       { label: "Voir la configuration de bienvenue", value: "server:welcome-status" },
       { label: "Choisir le salon de bienvenue", value: "server:welcome-channel" },
       { label: "Modifier le message de bienvenue", value: "server:welcome-message" },
@@ -341,6 +446,8 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       { label: "Planifier un message une fois", value: "server:schedule-once" },
       { label: "Planifier un message quotidien", value: "server:schedule-daily" },
       { label: "Annuler un message planifié", value: "server:schedule-cancel" },
+      { label: "Salons du sélecteur vocal", value: "server:voicepicker" },
+      { label: "Salon d’alertes administratives", value: "server:admin-channel" },
       { label: "Choisir un autre serveur", value: "servers:choose" },
       { label: "Retour au menu", value: "back" },
     ]);
@@ -379,7 +486,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           await interaction.deferUpdate();
           if (action === "memory:forget-all") {
             await handleAiMemoryCommand(message, ["forget", "all"]);
-            await update("Ta mémoire personnelle en DM a été supprimée selon les contrôles du stockage.", await rowForMemory());
+            await update("Lis le résultat de la suppression dans le message précédent pour vérifier que l’effacement est confirmé.", await rowForMemory());
           } else if (action === "welcome:clear" && selectedGuildId) {
             await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "clear"]);
             await update("Le résultat a été envoyé dans ce DM. Consulte-le pour confirmer la réinitialisation.", await rowForServer(selectedGuildId));
@@ -391,6 +498,10 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       if (!interaction.isStringSelectMenu() || interaction.customId !== selectId) return;
       const value = interaction.values[0] ?? "";
       if (value === "back") { await showHome(interaction); return; }
+      if (value.startsWith("ai:")) {
+        await aiSettingsPanel.handleSelect(interaction, value);
+        return;
+      }
       if (value.startsWith("knowledge:")) {
         await knowledgePanel.handleSelect(interaction, value);
         return;
@@ -399,6 +510,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         const category = value.slice("category:".length);
         if (category === "memory") await showMemory(interaction);
         else if (category === "commands") await showCommands(interaction);
+        else if (category === "ai") await aiSettingsPanel.open(interaction);
         else if (category === "servers") await showServers(interaction);
         else if (category === "knowledge") await knowledgePanel.open(interaction);
         return;
@@ -422,7 +534,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           return;
         }
         await update(
-          `🏠 **${guild.name}**\nChoisis le réglage. Le bot vérifiera son accès au serveur et au salon avant chaque action.`,
+          `🏠 **${guild.name}**\nChoisis le réglage. Le bot revérifie sa présence et ses droits avant chaque action.`,
           await rowForServer(guild.id),
         );
         return;
@@ -433,6 +545,21 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           await interaction.deferUpdate();
           await handleServerAdminDmCommand(message, client, [selectedGuildId, "welcome", "set", `<#${channelId}>`]);
           await update("Le résultat a été envoyé dans ce DM. Consulte-le avant de considérer le salon modifié.", await rowForServer(selectedGuildId));
+        }
+        return;
+      }
+      if (value.startsWith("channel:admin:")) {
+        const channelId = value.slice("channel:admin:".length);
+        if (selectedGuildId) {
+          await interaction.deferUpdate();
+          await handleServerAdminDmCommand(
+            message,
+            client,
+            channelId === "reset"
+              ? [selectedGuildId, "admin-channel", "reset"]
+              : [selectedGuildId, "admin-channel", "set", `<#${channelId}>`],
+          );
+          await update("Le résultat du réglage du salon d’alertes a été envoyé dans ce DM.", await rowForServer(selectedGuildId));
         }
         return;
       }
@@ -453,6 +580,8 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           await update("Je t’ai envoyé ta mémoire personnelle dans ce DM.", await rowForMemory());
         } else if (action === "add") {
           await showModal(interaction, "memory:add");
+        } else if (action === "knowledge") {
+          await knowledgePanel.open(interaction);
         } else if (action === "delete-one") {
           await interaction.deferUpdate();
           const entries = await getAiMemory("direct-message", message.author.id);
@@ -487,10 +616,32 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         } else if (action === "auto-on" || action === "auto-off") {
           await interaction.deferUpdate();
           await handleAiMemoryCommand(message, ["memory", "auto", action === "auto-on" ? "on" : "off"]);
-          await update("Réglage de mémoire automatique traité selon les protections habituelles.", await rowForMemory());
+          await update("Lis le résultat du réglage dans le message précédent avant de considérer le changement confirmé.", await rowForMemory());
         } else if (action === "forget-all") {
           await showConfirm(interaction, "memory:forget-all", "Supprimer toutes tes notes et le résumé automatique de tes DM ?");
         }
+        return;
+      }
+      if (value.startsWith("voice:")) {
+        if (!selectedGuildId) return;
+        const selections = interaction.values;
+        if (selections.includes("voice:reset") && selections.length > 1) {
+          await interaction.update(menuPayload(
+            "Choisis « Réinitialiser » seul, ou sélectionne un ou deux salons vocaux.",
+            buttonRow([{ id: `${panelId}:back-server`, label: "Retour aux réglages", style: ButtonStyle.Secondary }]),
+          ));
+          return;
+        }
+        await interaction.deferUpdate();
+        if (selections.includes("voice:reset")) {
+          await handleServerAdminDmCommand(message, client, [selectedGuildId, "voicechannels", "reset"]);
+        } else {
+          const channelIds = selections
+            .map((selection) => selection.replace(/^voice:channel:/u, ""))
+            .filter((id) => /^\d{17,20}$/u.test(id));
+          await handleServerAdminDmCommand(message, client, [selectedGuildId, "voicechannels", "set", ...channelIds]);
+        }
+        await update("Le résultat du réglage du sélecteur vocal a été envoyé dans ce DM.", await rowForServer(selectedGuildId));
         return;
       }
       if (value.startsWith("commands:")) {
@@ -530,7 +681,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         } else if (action.startsWith("delete:")) {
           await interaction.deferUpdate();
           await handleCustomCommandManagement(message, ["delete", action.slice("delete:".length)]);
-          await update("Demande de suppression traitée.", await rowForCommands());
+          await update("Lis le résultat de suppression dans le message précédent avant de considérer la commande supprimée.", await rowForCommands());
         }
         return;
       }
@@ -547,6 +698,21 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           await update("Le résultat de la consultation a été envoyé dans ce DM.", await rowForServer(selectedGuildId));
         } else if (action === "welcome-channel") {
           await showChannelOptions(interaction, guild, "welcome");
+        } else if (action === "language") {
+          await showLanguageOptions(interaction, guild);
+        } else if (action.startsWith("lang:")) {
+          const language = action.slice("lang:".length);
+          await interaction.deferUpdate();
+          await handleServerAdminDmCommand(message, client, [selectedGuildId, "language", language]);
+          await update("Le résultat du changement de langue a été envoyé dans ce DM.", await rowForServer(selectedGuildId));
+        } else if (action === "menu") {
+          await showServerActions(interaction, guild);
+        } else if (action === "prefix") {
+          await showModal(interaction, "server:prefix", selectedGuildId);
+        } else if (action === "voicepicker") {
+          await showVoicePickerOptions(interaction, guild);
+        } else if (action === "admin-channel") {
+          await showChannelOptions(interaction, guild, "admin");
         } else if (action === "welcome-message") {
           await showModal(interaction, "welcome:message", selectedGuildId);
         } else if (action === "welcome-clear") {

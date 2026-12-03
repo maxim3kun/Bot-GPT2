@@ -125,31 +125,39 @@ export async function markGeminiRoutingConsentPrompted(userId: string): Promise<
   } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing prompt write failed"); }
 }
 
-export async function setGeminiRoutingConsent(userId: string, status: "accepted" | "declined"): Promise<void> {
+export async function setGeminiRoutingConsent(userId: string, status: "accepted" | "declined"): Promise<boolean> {
   geminiRoutingCache.set(userId, status);
   geminiRoutingPromptedCache.delete(userId);
   const col = await getCol();
-  if (!col) return;
+  if (!col) return false;
   try {
     await col.updateOne(
       { userId },
       { $set: { userId, geminiRoutingStatus: status }, $unset: { geminiRoutingPromptedAt: "" } },
       { upsert: true },
     );
-  } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing consent write failed"); }
+    return true;
+  } catch (e) {
+    logger.warn({ e }, "ai-consent: Gemini routing consent write failed");
+    return false;
+  }
 }
 
-export async function resetGeminiRoutingConsent(userId: string): Promise<void> {
+export async function resetGeminiRoutingConsent(userId: string): Promise<boolean> {
   geminiRoutingCache.delete(userId);
   geminiRoutingPromptedCache.delete(userId);
   const col = await getCol();
-  if (!col) return;
+  if (!col) return false;
   try {
     await col.updateOne(
       { userId },
       { $unset: { geminiRoutingStatus: "", geminiRoutingPromptedAt: "" } },
     );
-  } catch (e) { logger.warn({ e }, "ai-consent: Gemini routing consent reset failed"); }
+    return true;
+  } catch (e) {
+    logger.warn({ e }, "ai-consent: Gemini routing consent reset failed");
+    return false;
+  }
 }
 
 export async function resetConsent(userId: string): Promise<void> {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ChannelType } from "discord.js";
+import { ChannelType, Collection } from "discord.js";
 import type { Client, Message, MessageComponentInteraction } from "discord.js";
 import { canOpenOwnerPanel, openOwnerPanel } from "../src/discord/owner-panel.js";
+import { createOwnerAiSettingsPanel } from "../src/discord/owner-ai-settings-panel.js";
 import { canUseAdminSettingsCommand } from "../src/discord/admin-message-commands.js";
 import { DISCORD_OWNER_ID } from "../src/discord/owner.js";
 
@@ -18,7 +19,7 @@ test("the bot owner can use the legacy admin command without server admin permis
   assert.equal(canUseAdminSettingsCommand("123456789012345678", true), true);
 });
 
-test("owner panel presents memory, custom commands, server settings, and classified answers", async () => {
+test("owner panel presents memory, commands, AI, server settings, and classified answers", async () => {
   const sent: Array<{ content: string; components: Array<{ toJSON: () => { components: Array<{ label?: string }> } }> }> = [];
   const panel = {
     createMessageComponentCollector: () => ({ on: () => undefined }),
@@ -39,7 +40,7 @@ test("owner panel presents memory, custom commands, server settings, and classif
     components: Array<{ options?: Array<{ label: string }> }>;
   };
   const options = row.components[0]?.options?.map((option) => option.label);
-  assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages serveur", "Réponses classées"]);
+  assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages IA", "Réglages serveur", "Réponses classées"]);
 });
 
 test("owner panel rejects non-owner DMs before creating a collector", async () => {
@@ -53,6 +54,125 @@ test("owner panel rejects non-owner DMs before creating a collector", async () =
   const handled = await openOwnerPanel(message, {} as Client);
   assert.equal(handled, true);
   assert.match(replies[0] ?? "", /réservé au propriétaire/u);
+});
+
+test("AI settings explain Gemini's scope and expose personal controls", async () => {
+  type SerializedRow = { components: Array<{ options?: Array<{ label?: string }> }> };
+  const updates: Array<{ content: string; row?: { toJSON: () => SerializedRow } }> = [];
+  const panel = createOwnerAiSettingsPanel({
+    ownerId: "100000000000000001",
+    selectId: "ai-settings",
+    update: async (content, row) => { updates.push({ content, row }); },
+    openStylePreferences: async () => undefined,
+    returnHome: async () => undefined,
+  });
+  const interaction = {
+    deferred: false,
+    replied: false,
+    deferUpdate: async () => undefined,
+  } as unknown as MessageComponentInteraction;
+
+  await panel.open(interaction);
+
+  assert.match(updates[0]?.content ?? "", /Gemini ne reçoit que le texte de la demande actuelle/u);
+  assert.match(updates[0]?.content ?? "", /Groq rédige toujours la réponse finale/u);
+  const labels = updates[0]?.row?.toJSON().components[0]?.options?.map((option) => option.label);
+  assert.ok(labels?.includes("Autoriser Gemini"));
+  assert.ok(labels?.includes("Désactiver Gemini"));
+  assert.ok(labels?.includes("Réinitialiser mon choix Gemini"));
+  assert.ok(labels?.includes("Préférences de réponse"));
+});
+
+test("memory menu keeps classified answers separate but one selection away", async () => {
+  type SerializedMenu = {
+    components: Array<{ custom_id?: string; options?: Array<{ label?: string; value?: string }> }>;
+  };
+  type TestRow = { toJSON: () => SerializedMenu };
+  const sent: Array<{ components: TestRow[] }> = [];
+  const edits: Array<{ content: string; components: TestRow[] }> = [];
+  let collect: ((interaction: MessageComponentInteraction) => Promise<void>) | undefined;
+  const panel = {
+    createMessageComponentCollector: () => ({
+      on: (event: string, handler: (interaction: MessageComponentInteraction) => Promise<void>) => {
+        if (event === "collect") collect = handler;
+      },
+    }),
+    edit: async (payload: typeof edits[number]) => { edits.push(payload); return null; },
+  };
+  const message = {
+    author: { id: DISCORD_OWNER_ID },
+    channel: { type: ChannelType.DM, isDMBased: () => true },
+    reply: async (payload: typeof sent[number]) => { sent.push(payload); return panel; },
+  } as unknown as Message;
+  await openOwnerPanel(message, {} as Client);
+  const selectId = sent[0]?.components[0]?.toJSON().components[0]?.custom_id ?? "";
+  const interaction = {
+    user: { id: DISCORD_OWNER_ID },
+    customId: selectId,
+    values: ["category:memory"],
+    isButton: () => false,
+    isStringSelectMenu: () => true,
+    update: async (payload: typeof edits[number]) => { edits.push(payload); },
+  } as unknown as MessageComponentInteraction;
+
+  assert.ok(collect);
+  await collect(interaction);
+  const labels = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.map((option) => option.label);
+  assert.ok(labels?.includes("Gérer les questions/réponses"));
+  assert.ok(labels?.includes("Ajouter un souvenir"));
+});
+
+test("selected server menu exposes its existing configuration tools", async () => {
+  type SerializedMenu = {
+    components: Array<{ custom_id?: string; options?: Array<{ label?: string; value?: string }> }>;
+  };
+  type TestRow = { toJSON: () => SerializedMenu };
+  const sent: Array<{ components: TestRow[] }> = [];
+  const edits: Array<{ content: string; components: TestRow[] }> = [];
+  let collect: ((interaction: MessageComponentInteraction) => Promise<void>) | undefined;
+  const panel = {
+    createMessageComponentCollector: () => ({
+      on: (event: string, handler: (interaction: MessageComponentInteraction) => Promise<void>) => {
+        if (event === "collect") collect = handler;
+      },
+    }),
+    edit: async (payload: typeof edits[number]) => { edits.push(payload); return null; },
+  };
+  const guild = { id: "123456789012345678", name: "Serveur test" };
+  const guilds = new Collection([[guild.id, guild as never]]);
+  const client = {
+    guilds: { cache: guilds, fetch: async () => guilds },
+  } as unknown as Client;
+  const message = {
+    author: { id: DISCORD_OWNER_ID },
+    channel: { type: ChannelType.DM, isDMBased: () => true },
+    reply: async (payload: typeof sent[number]) => { sent.push(payload); return panel; },
+  } as unknown as Message;
+  await openOwnerPanel(message, client);
+  const selectId = sent[0]?.components[0]?.toJSON().components[0]?.custom_id ?? "";
+
+  const interact = (values: string[]) => ({
+    user: { id: DISCORD_OWNER_ID },
+    customId: selectId,
+    values,
+    deferred: false,
+    replied: false,
+    isButton: () => false,
+    isStringSelectMenu: () => true,
+    deferUpdate: async () => undefined,
+    update: async () => undefined,
+  }) as unknown as MessageComponentInteraction;
+
+  assert.ok(collect);
+  await collect(interact(["category:servers"]));
+  const guildOption = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.find((option) => option.value?.startsWith("guild:"));
+  assert.ok(guildOption?.value);
+  await collect(interact([guildOption.value]));
+  const labels = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.map((option) => option.label);
+  assert.ok(labels?.includes("Langue du serveur"));
+  assert.ok(labels?.includes("Changer le préfixe"));
+  assert.ok(labels?.includes("Salons du sélecteur vocal"));
+  assert.ok(labels?.includes("Salon d’alertes administratives"));
 });
 
 test("failed panel actions name the action and keep a recovery button", async () => {

@@ -17,12 +17,14 @@ function loadFromJson(): void {
   }
 }
 
-function saveToJson(): void {
+function saveToJson(): boolean {
   try {
     if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), "utf8");
+    return true;
   } catch (err) {
     logger.error({ err }, "Could not save voice-picker-channels.json");
+    return false;
   }
 }
 
@@ -35,20 +37,22 @@ export async function initVoicePickerChannels(): Promise<void> {
   logger.info("Voice-picker channels store ready (MongoDB)");
 }
 
-export function getVoicePickerChannels(guildId: string): string[] {
+export async function getVoicePickerChannels(guildId: string): Promise<string[]> {
   if (isMongoConnected()) {
-    getGuildDoc(guildId).then(doc => {
-      if (doc?.voicePickerChannelIds) store[guildId] = doc.voicePickerChannelIds;
-    }).catch(() => null);
+    const doc = await getGuildDoc(guildId);
+    if (doc?.voicePickerChannelIds) store[guildId] = doc.voicePickerChannelIds;
   }
-  return store[guildId] ?? [];
+  return [...(store[guildId] ?? [])];
 }
 
-export async function setVoicePickerChannels(guildId: string, channelIds: string[]): Promise<void> {
-  store[guildId] = channelIds;
-  if (isMongoConnected()) {
-    await upsertGuildDoc(guildId, { voicePickerChannelIds: channelIds } as Parameters<typeof upsertGuildDoc>[1]);
-  } else {
-    saveToJson();
-  }
+export async function setVoicePickerChannels(guildId: string, channelIds: string[]): Promise<boolean> {
+  const previous = store[guildId];
+  store[guildId] = [...channelIds];
+  const saved = isMongoConnected()
+    ? await upsertGuildDoc(guildId, { voicePickerChannelIds: channelIds })
+    : saveToJson();
+  if (saved) return true;
+  if (previous === undefined) delete store[guildId];
+  else store[guildId] = previous;
+  return false;
 }

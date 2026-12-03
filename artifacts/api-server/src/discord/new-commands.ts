@@ -51,7 +51,11 @@ async function handleSetLang(message: Message, args: string[], prefix: string): 
     return;
   }
 
-  setLang(guildId, input);
+  const saved = await setLang(guildId, input);
+  if (!saved) {
+    await message.reply("⚠️ The server language could not be saved. No change is confirmed.");
+    return;
+  }
 
   const embed = new EmbedBuilder()
     .setColor(0x57f287)

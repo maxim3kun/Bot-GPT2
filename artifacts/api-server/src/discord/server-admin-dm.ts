@@ -9,6 +9,11 @@ import {
 import { isBotOwner } from "./owner.js";
 import { handleScheduleCommand } from "./schedule.js";
 import { handleWelcomeCommand } from "./welcome.js";
+import { getLang, setLang } from "./lang-store.js";
+import { getPrefix, resetPrefix, setPrefix } from "./prefix-store.js";
+import { getAdminChannelId, setAdminChannel } from "./command-suggest.js";
+import { getVoicePickerChannels, setVoicePickerChannels } from "./voice-picker-channels.js";
+import { isValidUserLang, USER_LANG_LABELS } from "./user-lang-store.js";
 
 const DISCORD_ID = /^\d{17,20}$/u;
 
@@ -195,6 +200,117 @@ async function executeForGuild(message: Message, client: Client, reference: stri
     await listSendableChannels(authorization.guild, message);
     return;
   }
+  if (group === "language" || group === "langue") {
+    const choice = rest[0]?.toLowerCase();
+    if (!choice || choice === "status" || choice === "statut") {
+      const current = getLang(authorization.guild.id);
+      await message.reply(`🌐 Langue du serveur : **${USER_LANG_LABELS[current]}**\nLes préférences personnelles des membres restent prioritaires.`);
+      return;
+    }
+    if (!isValidUserLang(choice)) {
+      await message.reply("❓ Choisis une langue prise en charge : `en`, `fr`, `es`, `de`, `pt`, `it`, `ja`, `nl`, `ru`, `pl` ou `tr`.");
+      return;
+    }
+    const saved = await setLang(authorization.guild.id, choice);
+    await message.reply(saved
+      ? `✅ Langue du serveur réglée sur **${USER_LANG_LABELS[choice]}**. Les préférences personnelles restent prioritaires.`
+      : "⚠️ La langue du serveur n’a pas pu être enregistrée. Aucun changement n’est confirmé.");
+    return;
+  }
+  if (group === "prefix" || group === "préfixe") {
+    const choice = rest[0];
+    if (!choice || choice.toLowerCase() === "status" || choice.toLowerCase() === "statut") {
+      await message.reply(`📌 Préfixe actuel : \`${getPrefix(authorization.guild.id)}\`.`);
+      return;
+    }
+    if (choice.toLowerCase() === "reset" || choice.toLowerCase() === "réinitialiser") {
+      const saved = await resetPrefix(authorization.guild.id);
+      await message.reply(saved
+        ? "✅ Préfixe réinitialisé sur `!`."
+        : "⚠️ La réinitialisation du préfixe n’a pas pu être enregistrée.");
+      return;
+    }
+    if (choice.length > 3 || /\s/u.test(choice)) {
+      await message.reply("❌ Le préfixe doit contenir de 1 à 3 caractères, sans espace.");
+      return;
+    }
+    const saved = await setPrefix(authorization.guild.id, choice);
+    await message.reply(saved
+      ? `✅ Préfixe du serveur réglé sur \`${choice}\`.`
+      : "⚠️ Le préfixe n’a pas pu être enregistré. Aucun changement n’est confirmé.");
+    return;
+  }
+  if (group === "voicechannels" || group === "salonsvocaux") {
+    const action = rest[0]?.toLowerCase();
+    if (action === "reset" || action === "réinitialiser") {
+      const saved = await setVoicePickerChannels(authorization.guild.id, []);
+      await message.reply(saved
+        ? "✅ Sélecteur vocal réinitialisé : les deux premiers salons vocaux seront proposés."
+        : "⚠️ Le sélecteur vocal n’a pas pu être réinitialisé.");
+      return;
+    }
+    const channelIds = rest.slice(action === "set" || action === "définir" ? 1 : 0)
+      .map((value) => value.replace(/[<#>]/gu, ""))
+      .filter((value) => DISCORD_ID.test(value));
+    if (!channelIds.length || channelIds.length > 2) {
+      const current = await getVoicePickerChannels(authorization.guild.id);
+      await message.reply(
+        `${current.length ? `Salons configurés : ${current.map((id) => `<#${id}>`).join(", ")}` : "Configuration actuelle : les deux premiers salons vocaux du serveur."}\n` +
+        "Choisis un ou deux salons vocaux dans le panneau propriétaire, ou utilise `!server <ID> voicechannels reset`.",
+      );
+      return;
+    }
+    const [channels, botMember] = await Promise.all([
+      Promise.all(channelIds.map((id) => authorization.guild.channels.fetch(id, { force: true }).catch(() => null))),
+      authorization.guild.members.fetchMe({ force: true }).catch(() => null),
+    ]);
+    if (!botMember || channels.some((channel) =>
+      !channel ||
+      channel.type !== ChannelType.GuildVoice ||
+      channel.guildId !== authorization.guild.id ||
+      !channel.permissionsFor(botMember)?.has(PermissionFlagsBits.ViewChannel),
+    )) {
+      await message.reply("❌ Chaque choix doit être un salon vocal accessible de ce serveur.");
+      return;
+    }
+    const saved = await setVoicePickerChannels(authorization.guild.id, channelIds);
+    await message.reply(saved
+      ? `✅ Salons proposés dans le sélecteur vocal : ${channelIds.map((id) => `<#${id}>`).join(", ")}.`
+      : "⚠️ Les salons du sélecteur vocal n’ont pas pu être enregistrés.");
+    return;
+  }
+  if (group === "admin-channel" || group === "salon-admin") {
+    const action = rest[0]?.toLowerCase();
+    if (!action || action === "status" || action === "statut") {
+      const current = getAdminChannelId(authorization.guild.id);
+      await message.reply(current
+        ? `📢 Salon d’alertes administratives : <#${current}>.`
+        : "📢 Aucun salon d’alertes dédié; les alertes utilisent le comportement par défaut.");
+      return;
+    }
+    if (action === "reset" || action === "réinitialiser") {
+      const saved = await setAdminChannel(authorization.guild.id, null);
+      await message.reply(saved
+        ? "✅ Salon d’alertes dédié retiré."
+        : "⚠️ Le retrait du salon d’alertes n’a pas pu être enregistré.");
+      return;
+    }
+    const channelId = rest[1]?.replace(/[<#>]/gu, "") ?? "";
+    const channel = DISCORD_ID.test(channelId)
+      ? await authorization.guild.channels.fetch(channelId, { force: true }).catch(() => null)
+      : null;
+    const botMember = await authorization.guild.members.fetchMe({ force: true }).catch(() => null);
+    if (!(channel instanceof TextChannel) || channel.guildId !== authorization.guild.id ||
+      !botMember || !channel.permissionsFor(botMember)?.has(PermissionFlagsBits.SendMessages)) {
+      await message.reply("🔒 Choisis un salon textuel de ce serveur où le bot peut envoyer des messages.");
+      return;
+    }
+    const saved = await setAdminChannel(authorization.guild.id, channel.id);
+    await message.reply(saved
+      ? `✅ Salon d’alertes administratives réglé sur <#${channel.id}>.`
+      : "⚠️ Le salon d’alertes n’a pas pu être enregistré.");
+    return;
+  }
   if (group === "welcome" || group === "bienvenue") {
     const action = rest[0]?.toLowerCase();
     if (action === "set" && !await validateTargetChannel(authorization.guild, rest, "welcome", message)) return;
@@ -220,6 +336,10 @@ async function executeForGuild(message: Message, client: Client, reference: stri
     "❓ **Réglages serveur en DM**\n" +
     "`!server list` — voir les serveurs où le bot est présent\n" +
     "`!server <ID> channels` — voir les salons accessibles\n" +
+    "`!server <ID> language <code>` — définir la langue par défaut\n" +
+    "`!server <ID> prefix <préfixe|reset>` — changer le préfixe\n" +
+    "`!server <ID> voicechannels <ID1> [ID2]|reset` — régler le sélecteur vocal\n" +
+    "`!server <ID> admin-channel <ID|reset>` — régler le salon d’alertes admin\n" +
     "`!server <ID> welcome status|set #ID|msg texte|clear`\n" +
     "`!server <ID> schedule list|set HH:MM #ID texte|daily HH:MM #ID texte|cancel ID`\n" +
     "Ou en langage naturel : « Sur le serveur Las Nochas, affiche la configuration de bienvenue ».",
@@ -242,6 +362,10 @@ export async function handleServerAdminDmCommand(message: Message, client: Clien
       "❓ **Réglages serveur en DM**\n" +
       "`!server list` — voir les serveurs où le bot est présent\n" +
       "`!server <ID> channels` — voir les salons accessibles\n" +
+      "`!server <ID> language <code>` — définir la langue par défaut\n" +
+      "`!server <ID> prefix <préfixe|reset>` — changer le préfixe\n" +
+      "`!server <ID> voicechannels <ID1> [ID2]|reset` — régler le sélecteur vocal\n" +
+      "`!server <ID> admin-channel <ID|reset>` — régler le salon d’alertes admin\n" +
       "`!server <ID> welcome status|set #ID|msg texte|clear`\n" +
       "`!server <ID> schedule list|set HH:MM #ID texte|daily HH:MM #ID texte|cancel ID`\n" +
       "Ou en langage naturel : « Sur le serveur Las Nochas, affiche la configuration de bienvenue ».",

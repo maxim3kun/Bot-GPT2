@@ -29,12 +29,14 @@ function loadFromJson(): void {
   }
 }
 
-function saveToJson(): void {
+function saveToJson(): boolean {
   try {
     if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), "utf8");
+    return true;
   } catch (err) {
     logger.error({ err }, "Could not save langs.json");
+    return false;
   }
 }
 
@@ -62,12 +64,14 @@ export function getLang(guildId: string | null | undefined): GuildLang {
   return store[guildId] ?? DEFAULT_LANG;
 }
 
-export function setLang(guildId: string, lang: GuildLang): void {
+export async function setLang(guildId: string, lang: GuildLang): Promise<boolean> {
+  const previous = store[guildId];
   store[guildId] = lang;
-  if (isMongoConnected()) {
-    upsertGuildDoc(guildId, { lang })
-      .catch(err => logger.error({ err, guildId }, "Failed to persist lang to MongoDB"));
-  } else {
-    saveToJson();
-  }
+  const saved = isMongoConnected()
+    ? await upsertGuildDoc(guildId, { lang })
+    : saveToJson();
+  if (saved) return true;
+  if (previous === undefined) delete store[guildId];
+  else store[guildId] = previous;
+  return false;
 }

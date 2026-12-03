@@ -3961,7 +3961,11 @@ export function startBot(): void {
               await message.reply(botText(responseLang, "serverLanguageAlready", GUILD_LANG_LABELS[langArg]));
               break;
             }
-            setLang(guildId, langArg);
+            const saved = await setLang(guildId, langArg);
+            if (!saved) {
+              await message.reply("⚠️ The server language could not be saved. No change is confirmed.");
+              break;
+            }
             await message.reply(botText(responseLang, "serverLanguageChanged", GUILD_LANG_LABELS[langArg]));
           } else {
             await message.reply(`❓ Unknown server command. Try \`${guildPrefix}server language [en|fr|es|de|pt|it|ja|nl|ru|pl|tr]\`.`);
