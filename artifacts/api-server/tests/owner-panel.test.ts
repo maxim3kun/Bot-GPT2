@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ChannelType } from "discord.js";
-import type { Client, Message } from "discord.js";
+import type { Client, Message, MessageComponentInteraction } from "discord.js";
 import { canOpenOwnerPanel, openOwnerPanel } from "../src/discord/owner-panel.js";
 import { canUseAdminSettingsCommand } from "../src/discord/admin-message-commands.js";
 import { DISCORD_OWNER_ID } from "../src/discord/owner.js";
@@ -53,4 +53,48 @@ test("owner panel rejects non-owner DMs before creating a collector", async () =
   const handled = await openOwnerPanel(message, {} as Client);
   assert.equal(handled, true);
   assert.match(replies[0] ?? "", /réservé au propriétaire/u);
+});
+
+test("failed panel actions name the action and keep a recovery button", async () => {
+  const sent: Array<{ content: string; components: Array<{ toJSON: () => { components: Array<{ custom_id?: string }> } }> }> = [];
+  const edits: Array<{ content: string; components: Array<{ toJSON: () => { components: Array<{ label?: string }> } }> }> = [];
+  let collect: ((interaction: MessageComponentInteraction) => Promise<void>) | undefined;
+  const panel = {
+    createMessageComponentCollector: () => ({
+      on: (event: string, handler: (interaction: MessageComponentInteraction) => Promise<void>) => {
+        if (event === "collect") collect = handler;
+      },
+    }),
+    edit: async (payload: typeof edits[number]) => { edits.push(payload); return null; },
+  };
+  const message = {
+    author: { id: DISCORD_OWNER_ID },
+    channel: { type: ChannelType.DM, isDMBased: () => true },
+    reply: async (payload: typeof sent[number]) => { sent.push(payload); return panel; },
+  } as unknown as Message;
+
+  await openOwnerPanel(message, {} as Client);
+  assert.ok(collect);
+  const menu = sent[0]?.components[0]?.toJSON();
+  const customId = menu?.components[0]?.custom_id;
+  assert.ok(customId?.endsWith(":select"));
+  const panelId = customId.slice(0, -":select".length);
+  let deferred = false;
+  const interaction = {
+    user: { id: DISCORD_OWNER_ID },
+    customId: `${panelId}:back`,
+    deferred: false,
+    replied: false,
+    isButton: () => true,
+    isStringSelectMenu: () => false,
+    update: async () => { throw new Error("simulated panel update failure"); },
+    deferUpdate: async () => { deferred = true; },
+  } as unknown as MessageComponentInteraction;
+
+  await collect(interaction);
+
+  assert.equal(deferred, true);
+  const fallback = edits.at(-1);
+  assert.match(fallback?.content ?? "", /« back » a échoué/u);
+  assert.equal(fallback?.components.length, 1);
 });

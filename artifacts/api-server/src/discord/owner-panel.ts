@@ -16,6 +16,7 @@ import {
   type MessageComponentInteraction,
 } from "discord.js";
 import { getAiMemory, saveAiMemory } from "../lib/db.js";
+import { logger } from "../lib/logger.js";
 import { isBotOwner } from "./owner.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { customCommandStore } from "./custom-command-store.js";
@@ -88,7 +89,9 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   let pendingConfirmation: "memory:forget-all" | "welcome:clear" | null = null;
 
   const update = async (content: string, row?: ReturnType<typeof selectRow> | ReturnType<typeof buttonRow>) => {
-    await panel.edit(menuPayload(content, row)).catch(() => undefined);
+    await panel.edit(menuPayload(content, row)).catch((error) => {
+      logger.error({ err: error }, "Owner panel message could not be updated");
+    });
   };
   const knowledgePanel = createOwnerKnowledgePanel({ message, panelId, selectId, update });
   const showHome = async (interaction: MessageComponentInteraction) => {
@@ -561,7 +564,22 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         return;
       }
     } catch (error) {
-      await update("⚠️ L’action n’a pas pu être terminée. Aucune réussite n’est annoncée.");
+      const action = interaction.isStringSelectMenu()
+        ? (interaction.values[0] ?? "sélection")
+        : interaction.customId.startsWith(`${panelId}:`)
+          ? interaction.customId.slice(panelId.length + 1, panelId.length + 81)
+          : "bouton";
+      logger.error({ err: error, action }, "Owner panel action failed");
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferUpdate().catch(() => undefined);
+      }
+      const recovery = selectedGuildId
+        ? buttonRow([{ id: `${panelId}:back-server`, label: "Retour aux réglages", style: ButtonStyle.Secondary }])
+        : buttonRow([{ id: `${panelId}:back`, label: "Retour au panneau", style: ButtonStyle.Secondary }]);
+      await update(
+        `⚠️ L’action « ${action} » a échoué. Aucun changement n’est confirmé. Le détail a été enregistré pour diagnostic.`,
+        recovery,
+      );
     }
   });
 

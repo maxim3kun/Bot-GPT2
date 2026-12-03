@@ -245,7 +245,7 @@ export function createOwnerKnowledgePanel(options: OwnerKnowledgePanelOptions) {
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId("aliases")
-          .setLabel("Autres formulations (une par ligne, facultatif)")
+          .setLabel("Autres formulations (une par ligne)")
           .setPlaceholder("Chaque formulation doit être distincte")
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(false)
