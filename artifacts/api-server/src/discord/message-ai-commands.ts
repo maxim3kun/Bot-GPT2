@@ -14,10 +14,13 @@ import { handleAiPersonaCommand } from "./ai-personas.js";
 import { handleOneTimeApologyCommand } from "./one-time-apology.js";
 import { handleAiCustomCommand } from "./custom-commands.js";
 import { isSendable } from "./message-utils.js";
-import { USER_LANG_NAMES } from "./user-lang-store.js";
+import { getUserLangOverride, USER_LANG_NAMES } from "./user-lang-store.js";
 import type { Language } from "./responses.js";
 import { moduleFallbackMessage } from "./module-fallback.js";
 import { reportModuleFailure } from "./module-technician.js";
+import { resolvePersonalCommandLanguage } from "./message-ai-command-routing.js";
+
+export { isMessageAiCommand } from "./message-ai-command-routing.js";
 
 type AnswerAiQuestion = (
   message: Message,
@@ -36,10 +39,6 @@ interface MessageAiCommandContext {
   client: Client;
   client2: Client | null;
   answerAiQuestion: AnswerAiQuestion;
-}
-
-export function isMessageAiCommand(command: string | undefined): boolean {
-  return ["conspiracy", "ai", "persona", "ask", "ia"].includes(command ?? "");
 }
 
 export async function handleMessageAiCommand(context: MessageAiCommandContext): Promise<boolean> {
@@ -86,11 +85,12 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
       return true;
     }
 
+    case "gemini":
     case "ai": {
-      const memoryHandled = await handleAiMemoryCommand(message, args);
+      const memoryHandled = command === "ai" ? await handleAiMemoryCommand(message, args) : false;
       if (memoryHandled) return true;
-      if (await handleAiCustomCommand(message, args)) return true;
-      const subcommand = args.shift()?.toLowerCase();
+      if (command === "ai" && await handleAiCustomCommand(message, args)) return true;
+      const subcommand = command === "gemini" ? "gemini" : args.shift()?.toLowerCase();
 
       if (subcommand === "apologize" || subcommand === "excuse") {
         await handleOneTimeApologyCommand(message);
@@ -116,32 +116,36 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
       }
 
       if (subcommand === "gemini") {
+        const geminiLanguage = resolvePersonalCommandLanguage(
+          getUserLangOverride(message.author.id),
+          responseLang,
+        );
         const choice = args.shift()?.toLowerCase();
         if (choice === "on" || choice === "yes") {
           await setGeminiRoutingConsent(message.author.id, "accepted");
-          await message.reply(responseLang === "fr"
+          await message.reply(geminiLanguage === "fr"
             ? "✅ Gemini est autorisé uniquement pour séparer les demandes mélangées difficiles. Groq reste chargé de la réponse."
             : "✅ Gemini is allowed only to split difficult mixed requests. Groq still writes the answer.");
         } else if (choice === "off" || choice === "no") {
           await setGeminiRoutingConsent(message.author.id, "declined");
-          await message.reply(responseLang === "fr"
+          await message.reply(geminiLanguage === "fr"
             ? "✅ Gemini est désactivé pour ton compte. Le bot gardera le découpage local et Groq."
             : "✅ Gemini is disabled for your account. The bot will use local routing and Groq.");
         } else if (choice === "reset") {
           await resetGeminiRoutingConsent(message.author.id);
-          await message.reply(responseLang === "fr"
+          await message.reply(geminiLanguage === "fr"
             ? "♻️ Ton choix Gemini est réinitialisé. Le bot te le proposera lors d’une prochaine demande mélangée difficile."
             : "♻️ Your Gemini choice is reset. The bot will ask again on a future difficult mixed request.");
         } else {
           const status = await getGeminiRoutingConsent(message.author.id);
           const description = status === "accepted"
-            ? responseLang === "fr" ? "Gemini est autorisé." : "Gemini is allowed."
+            ? geminiLanguage === "fr" ? "Gemini est autorisé." : "Gemini is allowed."
             : status === "declined"
-              ? responseLang === "fr" ? "Gemini est refusé; Groq reste utilisé." : "Gemini is declined; Groq remains in use."
-              : responseLang === "fr" ? "Aucun choix n’a encore été enregistré; Groq est utilisé par défaut." : "No choice is saved yet; Groq is used by default.";
-          await message.reply(responseLang === "fr"
-            ? `${description} Utilise \`${guildPrefix}ai gemini on\`, \`${guildPrefix}ai gemini off\` ou \`${guildPrefix}ai gemini reset\`.`
-            : `${description} Use \`${guildPrefix}ai gemini on\`, \`${guildPrefix}ai gemini off\` or \`${guildPrefix}ai gemini reset\`.`);
+              ? geminiLanguage === "fr" ? "Gemini est refusé; Groq reste utilisé." : "Gemini is declined; Groq remains in use."
+              : geminiLanguage === "fr" ? "Aucun choix n’a encore été enregistré; Groq est utilisé par défaut." : "No choice is saved yet; Groq is used by default.";
+          await message.reply(geminiLanguage === "fr"
+            ? `${description} Utilise \`${guildPrefix}gemini on\`, \`${guildPrefix}gemini off\` ou \`${guildPrefix}gemini reset\`.`
+            : `${description} Use \`${guildPrefix}gemini on\`, \`${guildPrefix}gemini off\` or \`${guildPrefix}gemini reset\`.`);
         }
         return true;
       }

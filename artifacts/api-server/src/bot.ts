@@ -115,7 +115,8 @@ import { registerGuildEvents } from "./discord/guild-events.js";
 import { handleGameMessageCommand, isGameMessageCommand } from "./discord/message-game-commands.js";
 import { handleDataExportCommand, isDataExportCommand } from "./discord/data-export.js";
 import { isSendable } from "./discord/message-utils.js";
-import { handleMessageAiCommand, isMessageAiCommand } from "./discord/message-ai-commands.js";
+import { handleMessageAiCommand } from "./discord/message-ai-commands.js";
+import { isMessageAiCommand } from "./discord/message-ai-command-routing.js";
 import { handleAdminMessageCommand, isAdminMessageCommand } from "./discord/admin-message-commands.js";
 import { handleTranslationButton, handleTranslationCommand, isTranslationCommand, translationInteractionError } from "./discord/translation-command.js";
 import { handleMemeCommand, isMemeCommand } from "./discord/meme-command.js";
@@ -3913,7 +3914,7 @@ export function startBot(): void {
             break;
           }
           if (input === personalOverride) {
-            await message.reply(botText(currentLang, "languageAlready", USER_LANG_LABELS[input]));
+            await message.reply(botText(input, "languageAlready", USER_LANG_LABELS[input]));
             break;
           }
           setUserLang(message.author.id, input);

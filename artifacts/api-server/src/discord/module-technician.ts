@@ -8,6 +8,7 @@ import { logger } from "../lib/logger.js";
 import { getAdminChannelId } from "./command-suggest.js";
 import { getPrefix } from "./prefix-store.js";
 import { recordDiagnosticMetadata } from "./ai-observability-store.js";
+import { isMessageAiCommand } from "./message-ai-command-routing.js";
 
 export type TechnicianModuleName = "ai" | "image" | "games" | "admin" | "music" | "help" | "other" | `feature:${string}`;
 export type TechnicianDependencyName = "groq" | "suno" | "huggingface" | "cloudflare";
@@ -207,7 +208,7 @@ export function moduleForMessageCommand(command: string | undefined): Technician
   if (!command) return "other";
   if (["help", "aide", "guide"].includes(command)) return "help";
   if (command === "image") return "image";
-  if (["conspiracy", "ai", "persona", "ask", "ia"].includes(command)) return "ai";
+  if (isMessageAiCommand(command)) return "ai";
   if ([
     "minesweeper", "mine", "geo", "trivia", "tierlist", "tier", "blindtest", "musicquiz",
     "milliongame", "million", "guessnumber", "guess", "connect4", "guessthelogo",

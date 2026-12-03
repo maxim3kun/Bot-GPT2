@@ -7,6 +7,20 @@ import {
 } from "../src/discord/ai-gemini-multi-intent.js";
 import { buildGeminiRoutingConsentPrompt, geminiRoutingDecision } from "../src/discord/ai-consent.js";
 import { classifyMultiIntentQuestion } from "../src/discord/ai-multi-intent.js";
+import { isMessageAiCommand, resolvePersonalCommandLanguage } from "../src/discord/message-ai-command-routing.js";
+import { botText } from "../src/discord/bot-i18n.js";
+import { USER_LANG_LABELS } from "../src/discord/user-lang-store.js";
+
+test("Gemini settings have a dedicated prefix-command alias", () => {
+  assert.equal(isMessageAiCommand("gemini"), true);
+  assert.equal(isMessageAiCommand("ai"), true);
+});
+
+test("Gemini settings use the personal language before the server fallback", () => {
+  assert.equal(resolvePersonalCommandLanguage("fr", "en"), "fr");
+  assert.equal(resolvePersonalCommandLanguage(undefined, "fr"), "fr");
+  assert.match(botText("fr", "languageAlready", USER_LANG_LABELS.fr), /Ta langue est déjà réglée/u);
+});
 
 test("a high-confidence mixed plan keeps time, weather, route, and research separate", () => {
   const result = parseGeminiMultiIntentResponse(JSON.stringify({
