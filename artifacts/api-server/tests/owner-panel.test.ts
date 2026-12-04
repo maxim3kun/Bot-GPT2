@@ -205,7 +205,11 @@ test("selected server menu exposes its existing configuration tools", async () =
   const guild = { id: "123456789012345678", name: "Serveur test" };
   const guilds = new Collection([[guild.id, guild as never]]);
   const client = {
-    guilds: { cache: guilds, fetch: async () => guilds },
+    guilds: {
+      cache: guilds,
+      fetch: async (target?: string | { guild?: string }) =>
+        typeof target === "object" ? guild as never : guilds,
+    },
   } as unknown as Client;
   const message = {
     author: { id: DISCORD_OWNER_ID },
@@ -224,7 +228,9 @@ test("selected server menu exposes its existing configuration tools", async () =
     isButton: () => false,
     isStringSelectMenu: () => true,
     deferUpdate: async () => undefined,
-    update: async () => undefined,
+    update: async (payload: { components: typeof edits[number]["components"] }) => {
+      edits.push({ components: payload.components });
+    },
   }) as unknown as MessageComponentInteraction;
 
   assert.ok(collect);
@@ -237,6 +243,10 @@ test("selected server menu exposes its existing configuration tools", async () =
   assert.ok(labels?.includes("Changer le préfixe"));
   assert.ok(labels?.includes("Salons du sélecteur vocal"));
   assert.ok(labels?.includes("Salon d’alertes administratives"));
+
+  await collect(interact(["server:language"]));
+  const languageOptions = edits.at(-1)?.components[0]?.toJSON().components[0]?.options;
+  assert.ok(languageOptions?.some((option) => option.value === "server:lang:fr"));
 });
 
 test("failed panel actions name the action and keep a recovery button", async () => {

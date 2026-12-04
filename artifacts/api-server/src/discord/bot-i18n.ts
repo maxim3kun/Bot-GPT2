@@ -377,6 +377,70 @@ const COPY: Record<UserLang, CopyEntry> = {
   },
 };
 
+type LanguageStoreError = "personal-save" | "personal-reset" | "server-save";
+
+const LANGUAGE_STORE_ERRORS: Record<UserLang, Record<LanguageStoreError, string>> = {
+  en: {
+    "personal-save": "⚠️ Your language preference could not be saved. No change is confirmed.",
+    "personal-reset": "⚠️ Your personal language preference could not be removed. No change is confirmed.",
+    "server-save": "⚠️ The server language could not be saved. No change is confirmed.",
+  },
+  fr: {
+    "personal-save": "⚠️ Ta préférence de langue n’a pas pu être enregistrée. Aucun changement n’est confirmé.",
+    "personal-reset": "⚠️ Ta préférence personnelle n’a pas pu être supprimée. Aucun changement n’est confirmé.",
+    "server-save": "⚠️ La langue du serveur n’a pas pu être enregistrée. Aucun changement n’est confirmé.",
+  },
+  es: {
+    "personal-save": "⚠️ No se pudo guardar tu preferencia de idioma. No se confirma ningún cambio.",
+    "personal-reset": "⚠️ No se pudo eliminar tu preferencia personal de idioma. No se confirma ningún cambio.",
+    "server-save": "⚠️ No se pudo guardar el idioma del servidor. No se confirma ningún cambio.",
+  },
+  de: {
+    "personal-save": "⚠️ Deine Spracheinstellung konnte nicht gespeichert werden. Es wird keine Änderung bestätigt.",
+    "personal-reset": "⚠️ Deine persönliche Spracheinstellung konnte nicht entfernt werden. Es wird keine Änderung bestätigt.",
+    "server-save": "⚠️ Die Serversprache konnte nicht gespeichert werden. Es wird keine Änderung bestätigt.",
+  },
+  pt: {
+    "personal-save": "⚠️ Não foi possível salvar sua preferência de idioma. Nenhuma alteração foi confirmada.",
+    "personal-reset": "⚠️ Não foi possível remover sua preferência pessoal de idioma. Nenhuma alteração foi confirmada.",
+    "server-save": "⚠️ Não foi possível salvar o idioma do servidor. Nenhuma alteração foi confirmada.",
+  },
+  it: {
+    "personal-save": "⚠️ Non è stato possibile salvare la tua preferenza linguistica. Nessuna modifica è confermata.",
+    "personal-reset": "⚠️ Non è stato possibile rimuovere la tua preferenza linguistica personale. Nessuna modifica è confermata.",
+    "server-save": "⚠️ Non è stato possibile salvare la lingua del server. Nessuna modifica è confermata.",
+  },
+  ja: {
+    "personal-save": "⚠️ 言語設定を保存できませんでした。変更は確定していません。",
+    "personal-reset": "⚠️ 個人の言語設定を解除できませんでした。変更は確定していません。",
+    "server-save": "⚠️ サーバーの言語を保存できませんでした。変更は確定していません。",
+  },
+  nl: {
+    "personal-save": "⚠️ Je taalvoorkeur kon niet worden opgeslagen. Er is geen wijziging bevestigd.",
+    "personal-reset": "⚠️ Je persoonlijke taalvoorkeur kon niet worden verwijderd. Er is geen wijziging bevestigd.",
+    "server-save": "⚠️ De servertaal kon niet worden opgeslagen. Er is geen wijziging bevestigd.",
+  },
+  ru: {
+    "personal-save": "⚠️ Не удалось сохранить личную языковую настройку. Изменение не подтверждено.",
+    "personal-reset": "⚠️ Не удалось удалить личную языковую настройку. Изменение не подтверждено.",
+    "server-save": "⚠️ Не удалось сохранить язык сервера. Изменение не подтверждено.",
+  },
+  pl: {
+    "personal-save": "⚠️ Nie udało się zapisać preferencji językowych. Zmiana nie została potwierdzona.",
+    "personal-reset": "⚠️ Nie udało się usunąć osobistych preferencji językowych. Zmiana nie została potwierdzona.",
+    "server-save": "⚠️ Nie udało się zapisać języka serwera. Zmiana nie została potwierdzona.",
+  },
+  tr: {
+    "personal-save": "⚠️ Dil tercihin kaydedilemedi. Değişiklik onaylanmadı.",
+    "personal-reset": "⚠️ Kişisel dil tercihin kaldırılamadı. Değişiklik onaylanmadı.",
+    "server-save": "⚠️ Sunucu dili kaydedilemedi. Değişiklik onaylanmadı.",
+  },
+};
+
+export function languageStoreErrorText(language: UserLang, error: LanguageStoreError): string {
+  return LANGUAGE_STORE_ERRORS[language][error];
+}
+
 export function botText(
   language: UserLang,
   key: CopyKey,

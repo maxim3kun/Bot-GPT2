@@ -83,6 +83,7 @@ export interface LikedTrack {
 
 export interface UserData {
   discordId?: string;
+  userLang?: string;
   questProfile?: Record<string, unknown>;
   suggestPref?: boolean;
   birthday?: { day: number; month: number; userName: string };
@@ -1221,8 +1222,8 @@ export async function getUserData(discordId: string): Promise<UserData | null> {
   }
 }
 
-export async function upsertUserData(discordId: string, data: UserData): Promise<void> {
-  if (!usersCol || !encKey) return;
+export async function upsertUserData(discordId: string, data: UserData): Promise<boolean> {
+  if (!usersCol || !encKey) return false;
   try {
     const hash          = hashUserId(discordId);
     const dataWithId: UserData = { ...data, discordId };
@@ -1240,8 +1241,10 @@ export async function upsertUserData(discordId: string, data: UserData): Promise
         { upsert: true },
       );
     }
+    return true;
   } catch (err) {
     logger.error({ err }, "upsertUserData failed");
+    return false;
   }
 }
 
@@ -1250,26 +1253,55 @@ export async function upsertUserData(discordId: string, data: UserData): Promise
  * Bug 3 fix: per-user mutex (Promise chain) so concurrent writes for the same user
  * are serialized instead of overwriting each other.
  */
-const _patchLocks = new Map<string, Promise<void>>();
+const _patchLocks = new Map<string, Promise<boolean>>();
 
-export async function patchUserData(discordId: string, patch: Partial<UserData>): Promise<void> {
-  if (!usersCol || !encKey) return;
+export async function patchUserData(discordId: string, patch: Partial<UserData>): Promise<boolean> {
+  if (!usersCol || !encKey) return false;
   const key = hashUserId(discordId);
-  const prev = _patchLocks.get(key) ?? Promise.resolve();
+  const prev = _patchLocks.get(key) ?? Promise.resolve(true);
   const next = prev.then(async () => {
     try {
       const existing = (await getUserData(discordId)) ?? {};
       const merged: UserData = { ...existing, ...patch };
-      await upsertUserData(discordId, merged);
+      return await upsertUserData(discordId, merged);
     } catch (err) {
       logger.error({ err }, "patchUserData failed");
+      return false;
     }
   });
   _patchLocks.set(key, next);
   next.finally(() => {
     if (_patchLocks.get(key) === next) _patchLocks.delete(key);
   }).catch(() => null);
-  await next;
+  return await next;
+}
+
+/** Returns only the language preference from encrypted user records. */
+export async function getAllUserLangPreferences(): Promise<Array<{ userId: string; lang: string }> | null> {
+  if (!usersCol || !encKey) return null;
+  try {
+    const docs = await usersCol.find({}).toArray();
+    const preferences: Array<{ userId: string; lang: string }> = [];
+    for (const doc of docs) {
+      try {
+        const data = JSON.parse(decrypt(doc.encryptedData)) as UserData;
+        if (typeof data.discordId === "string" && typeof data.userLang === "string") {
+          preferences.push({ userId: data.discordId, lang: data.userLang });
+        }
+      } catch (err) {
+        logger.error({ hash: doc._id, err }, "Failed to read user language preference");
+      }
+    }
+    return preferences;
+  } catch (err) {
+    logger.error({ err }, "getAllUserLangPreferences failed");
+    return null;
+  }
+}
+
+/** Stores or removes a language preference without replacing the user's other data. */
+export async function saveUserLangPreference(userId: string, lang: string | null): Promise<boolean> {
+  return patchUserData(userId, { userLang: lang ?? undefined });
 }
 
 export async function getAllUserDocs(): Promise<Array<{ hash: string; data: UserData }>> {

@@ -19,9 +19,10 @@ import { getPrefix } from "./discord/prefix-store";
 import { getLang, setLang } from "./discord/lang-store";
 import { getUserLangOverride, setUserLang, clearUserLang, isValidUserLang, USER_LANG_LABELS } from "./discord/user-lang-store";
 import { getEffectiveLanguage } from "./discord/effective-language.js";
+import { handleSetLanguageCommand } from "./discord/server-language-command.js";
 import { handleVoiceCommand } from "./discord/voice-commands.js";
 import { handleAdminUnlockTrigger, registerAdminUnlockInteractions } from "./discord/admin-unlock.js";
-import { botText } from "./discord/bot-i18n.js";
+import { botText, languageStoreErrorText } from "./discord/bot-i18n.js";
 import { commandSuggestText } from "./discord/command-suggest-i18n.js";
 import { handleNewCommand } from "./discord/new-commands";
 import { handleFood, handleFoodRate, handleFoodVisionButton } from "./discord/food";
@@ -3927,7 +3928,11 @@ export function startBot(): void {
             break;
           }
           if (input === "reset" || input === "server" || input === "default") {
-            clearUserLang(message.author.id);
+            const cleared = await clearUserLang(message.author.id);
+            if (!cleared) {
+              await message.reply(languageStoreErrorText(responseLang, "personal-reset"));
+              break;
+            }
             const inheritedLang = getEffectiveLanguage(message.guildId, message.author.id);
             await message.reply(botText(inheritedLang, "languageReset", USER_LANG_LABELS[inheritedLang]));
             break;
@@ -3940,8 +3945,16 @@ export function startBot(): void {
             await message.reply(botText(input, "languageAlready", USER_LANG_LABELS[input]));
             break;
           }
-          setUserLang(message.author.id, input);
-          await message.reply(botText(input, "languageChanged", USER_LANG_LABELS[input]));
+          const saved = await setUserLang(message.author.id, input);
+          await message.reply(saved
+            ? botText(input, "languageChanged", USER_LANG_LABELS[input])
+            : languageStoreErrorText(responseLang, "personal-save"));
+          break;
+        }
+
+        // ── Explicit server language shortcut ───────────────────────────────────
+        case "set": {
+          await handleSetLanguageCommand(message, args, guildPrefix, responseLang);
           break;
         }
 
