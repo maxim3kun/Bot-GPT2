@@ -244,6 +244,102 @@ async function addEvent(
   });
 }
 
+export async function getPrivateAgendaTimezone(
+  userId: string,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<string> {
+  return (await readAgenda(userId, dependencies)).timezone;
+}
+
+export type ConversationReminderResult =
+  | { ok: true; eventId: string; confirmation: string }
+  | { ok: false; message: string };
+
+async function createConversationAgendaEntry(
+  userId: string,
+  dueAtMs: number,
+  title: string,
+  reminderLeadMs: number,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<ConversationReminderResult> {
+  const cleanTitle = title.replace(/\s+/g, " ").trim();
+  if (!cleanTitle || cleanTitle.length > 120 || /[\r\n]/.test(title)) {
+    return { ok: false, message: french ? "Le titre du rappel doit faire entre 1 et 120 caractères." : "The reminder title must be between 1 and 120 characters." };
+  }
+
+  try {
+    const result = await withAgendaLock<ConversationReminderResult>(userId, dependencies, (agenda) => {
+      const now = dependencies.now();
+      if (!Number.isFinite(dueAtMs) || dueAtMs < now + 10_000) {
+        return { changed: false, value: { ok: false as const, message: french ? "Choisis un moment dans le futur." : "Choose a time in the future." } };
+      }
+      if (!isValidTimeZone(agenda.timezone)) {
+        return { changed: false, value: { ok: false as const, message: french ? "Le fuseau horaire de ton agenda est invalide." : "Your agenda time zone is invalid." } };
+      }
+      const timestamp = new Date(dueAtMs).toISOString();
+      const reminderTimestamp = new Date(dueAtMs - reminderLeadMs).toISOString();
+      const event: PrivateAgendaEvent = {
+        id: freshId(agenda.events),
+        kind: "event",
+        title: cleanTitle,
+        startsAt: timestamp,
+        reminderAt: reminderTimestamp,
+        reminderLeadMs,
+        reminderStatus: "pending",
+        createdAt: new Date(now).toISOString(),
+        updatedAt: new Date(now).toISOString(),
+      };
+      agenda.events.push(event);
+      const when = formatAgendaTime(dueAtMs, agenda.timezone, french);
+      const reminder = formatAgendaTime(dueAtMs - reminderLeadMs, agenda.timezone, french);
+      return {
+        changed: true,
+        value: {
+          ok: true as const,
+          eventId: event.id,
+          confirmation: reminderLeadMs === 0
+            ? french
+              ? `✅ Rappel enregistré · \`${event.id}\`\n${cleanTitle}\n${when}`
+              : `✅ Reminder saved · \`${event.id}\`\n${cleanTitle}\n${when}`
+            : french
+              ? `✅ Événement ajouté · \`${event.id}\`\n${cleanTitle}\n${when}\nRappel : ${reminder}`
+              : `✅ Event added · \`${event.id}\`\n${cleanTitle}\n${when}\nReminder: ${reminder}`,
+        },
+      };
+    });
+    return result;
+  } catch (error) {
+    logger.error({ error, ownerKey: hashUserId(userId) }, "Could not save a conversation reminder");
+    return {
+      ok: false,
+      message: french
+        ? "🔒 Je n’ai pas pu enregistrer ce rappel. Rien n’a été ajouté."
+        : "🔒 I couldn't save this reminder. Nothing was added.",
+    };
+  }
+}
+
+export function createConversationReminder(
+  userId: string,
+  dueAtMs: number,
+  title: string,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<ConversationReminderResult> {
+  return createConversationAgendaEntry(userId, dueAtMs, title, 0, french, dependencies);
+}
+
+export function createConversationAgendaEvent(
+  userId: string,
+  startsAtMs: number,
+  title: string,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<ConversationReminderResult> {
+  return createConversationAgendaEntry(userId, startsAtMs, title, DEFAULT_REMINDER_LEAD_MS, french, dependencies);
+}
+
 async function editEvent(
   userId: string,
   id: string,

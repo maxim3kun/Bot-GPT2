@@ -50,6 +50,9 @@ import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
 import { handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
+import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
+import { handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
+import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
 import { openSoundboard, handleSoundboardButton, addCustomSound, removeCustomSound, getCustomSounds, loadCustomSounds, buildSoundboardEmbed, buildSoundboardRows, type SoundPad } from "./discord/soundboard.js";
 import {
@@ -2000,6 +2003,8 @@ export function startBot(): void {
     const guildPrefix = getPrefix(message.guildId);
     const responseLang = getEffectiveLanguage(message.guildId, message.author.id);
 
+    if (await handlePendingConversationAgendaClarification(message, responseLang)) return;
+    if (await handleBotReplyDeletionRequest(message, botId, guildPrefix, responseLang)) return;
     if (await handleDirectMessageRequest(message, guildPrefix, botId, responseLang)) return;
 
     // --- Image generation ---
@@ -2015,6 +2020,12 @@ export function startBot(): void {
       const addressedToBot = isDm || (botId.length > 0 && isBotMentioned(message, botId));
       const cleanedContent = stripMentions(content);
       if (addressedToBot && shouldSkipConversation(cleanedContent)) return;
+      if (addressedToBot && await handleExplicitMemberMention(message, botId, responseLang)) return;
+      if (addressedToBot && await handleExplicitConversationReminder(
+        message,
+        cleanedContent,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
+      )) return;
       if (addressedToBot && await clarifyMentionedRecipient(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       if (addressedToBot && await handleChannelRecallRequest(
@@ -2071,9 +2082,9 @@ export function startBot(): void {
     if (isDm && !content.startsWith(guildPrefix)) {
       const userText = content.trim();
       if (!userText) { await message.reply("Hey! 👋 Send me a message and I'll do my best to help!"); return; }
+      const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleNaturalServerAdminRequest(message, client, userText)) return;
       if (await handleNaturalCustomCommandRequest(message, userText)) return;
-      const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
       if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
@@ -2214,6 +2225,7 @@ export function startBot(): void {
           verifiedCalculations: response.verifiedCalculations ?? [],
           verifiedFacts: timeContext ? [timeContext] : [],
         });
+        void offerConversationReminder(message, userText, aiResponseLang);
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
       } catch (err) {
@@ -2361,6 +2373,7 @@ export function startBot(): void {
           return;
         }
         if (!research.correction && await replyWithLatestNews(message, userText, webResults, aiResponseLang)) {
+          void offerConversationReminder(message, userText, aiResponseLang);
           rememberConversationTurn(message, userText, openai);
           return;
         }
@@ -2395,6 +2408,7 @@ export function startBot(): void {
           verifiedCalculations: response.verifiedCalculations ?? [],
           verifiedFacts: timeContext ? [timeContext] : [],
         }, reportedTargetId ?? undefined);
+        void offerConversationReminder(message, userText, aiResponseLang);
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
         rememberCollectiveTurn(message, userText, openai, botId);
