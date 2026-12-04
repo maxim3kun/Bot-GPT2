@@ -15,6 +15,7 @@ import {
   setGeminiRoutingConsent,
 } from "./ai-consent.js";
 import { answerDirectlyWithGemini } from "./ai-gemini-multi-intent.js";
+import { formatSearchSources } from "../lib/web-search.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { handleAiPersonaCommand } from "./ai-personas.js";
 import { handleOneTimeApologyCommand } from "./one-time-apology.js";
@@ -180,6 +181,16 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
           const formattedAnswer = `💎 **Gemini**\n${result.answer}`;
           for (const chunk of splitDiscordMessage(formattedAnswer)) {
             await message.reply({ content: chunk, allowedMentions: { parse: [] } });
+          }
+          if (result.searched) {
+            const researchFollowUp = result.sources.length
+              ? formatSearchSources(result.sources, aiResponseLanguage)
+              : aiResponseLanguage === "fr"
+                ? "🔎 **Recherche web** : aucune source exploitable n’a été récupérée."
+                : "🔎 **Web search**: no usable source was retrieved.";
+            for (const chunk of splitDiscordMessage(researchFollowUp)) {
+              await message.reply({ content: chunk, allowedMentions: { parse: [] } });
+            }
           }
           return true;
         }

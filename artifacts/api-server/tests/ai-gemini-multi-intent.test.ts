@@ -45,8 +45,9 @@ test("Gemini command parsing keeps settings and free-form questions distinct", (
   });
 });
 
-test("direct Gemini requests send one user message with the current question and requested Discord context", async () => {
+test("direct Gemini answers ordinary questions without unnecessary web search", async () => {
   let sentMessages: unknown;
+  let searchCalled = false;
   const fakeClient = {
     chat: {
       completions: {
@@ -63,11 +64,103 @@ test("direct Gemini requests send one user message with the current question and
     "Comment tu vas ?",
     { authorName: "Maxime", createdAt: new Date("2026-12-04T08:41:00.000Z") },
     fakeClient,
+    async () => {
+      searchCalled = true;
+      return [];
+    },
   );
-  assert.deepEqual(result, { ok: true, answer: "Ça va bien, merci !" });
-  assert.deepEqual(sentMessages, [
-    { role: "user", content: "[Discord message context: author=Maxime; sent_at=2026-12-04T08:41:00.000Z]\n\nComment tu vas ?" },
-  ]);
+  assert.deepEqual(result, { ok: true, answer: "Ça va bien, merci !", sources: [], searched: false });
+  assert.equal(searchCalled, false);
+  assert.equal(Array.isArray(sentMessages) && sentMessages.length, 1);
+  const sentContent = Array.isArray(sentMessages)
+    ? (sentMessages[0] as { content: string }).content
+    : "";
+  assert.match(sentContent, /author=Maxime; sent_at=2026-12-04T08:41:00\.000Z/);
+  assert.match(sentContent, /Comment tu vas \?/);
+  assert.match(sentContent, /Answer every independent part/);
+});
+
+test("direct Gemini searches current facts, passes evidence to Gemini, and returns source links", async () => {
+  let searchedQuery = "";
+  let sentContent = "";
+  const source = {
+    title: "Prix officiel",
+    url: "https://example.com/prix",
+    snippet: "Le prix actuel est publié ici.",
+    content: "Prix annoncé par le fabricant.",
+  };
+  const fakeClient = {
+    chat: {
+      completions: {
+        create: async (request: { messages: Array<{ content: string }> }) => {
+          sentContent = request.messages[0]?.content ?? "";
+          return { choices: [{ message: { content: "Le prix est indiqué dans la source." } }] };
+        },
+      },
+    },
+  } as unknown as OpenAI;
+
+  const result = await answerDirectlyWithGemini(
+    "Quel est le prix actuel de ce produit ?",
+    { authorName: "Maxime", createdAt: new Date("2026-12-04T08:41:00.000Z") },
+    fakeClient,
+    async (query, options) => {
+      searchedQuery = query;
+      assert.deepEqual(options, { verify: true });
+      return [source];
+    },
+  );
+
+  assert.deepEqual(result, { ok: true, answer: "Le prix est indiqué dans la source.", sources: [source], searched: true });
+  assert.equal(searchedQuery, "Quel est le prix actuel de ce produit ?");
+  assert.match(sentContent, /Web research results/);
+  assert.match(sentContent, /https:\/\/example\.com\/prix/);
+  assert.match(sentContent, /Prix annoncé par le fabricant/);
+});
+
+test("direct Gemini says current facts were not verified when search returns nothing", async () => {
+  let sentContent = "";
+  const fakeClient = {
+    chat: {
+      completions: {
+        create: async (request: { messages: Array<{ content: string }> }) => {
+          sentContent = request.messages[0]?.content ?? "";
+          return { choices: [{ message: { content: "Je ne peux pas le confirmer." } }] };
+        },
+      },
+    },
+  } as unknown as OpenAI;
+
+  const result = await answerDirectlyWithGemini(
+    "Quel est le prix actuel de ce produit ?",
+    { authorName: "Maxime", createdAt: new Date() },
+    fakeClient,
+    async () => [],
+  );
+  assert.deepEqual(result, { ok: true, answer: "Je ne peux pas le confirmer.", sources: [], searched: true });
+  assert.match(sentContent, /no usable sources were returned/);
+});
+
+test("direct Gemini does not send personal-history questions to web search", async () => {
+  let searchCalled = false;
+  const fakeClient = {
+    chat: {
+      completions: {
+        create: async () => ({ choices: [{ message: { content: "Tu l’avais indiqué dans ton message." } }] }),
+      },
+    },
+  } as unknown as OpenAI;
+  const result = await answerDirectlyWithGemini(
+    "Comment tu sais que je suis née en 2003 ?",
+    { authorName: "Maxime", createdAt: new Date() },
+    fakeClient,
+    async () => {
+      searchCalled = true;
+      return [];
+    },
+  );
+  assert.equal(searchCalled, false);
+  assert.equal(result.ok && result.searched, false);
 });
 
 test("long Gemini replies split below Discord's content limit without losing text", () => {
@@ -167,8 +260,9 @@ test("Gemini routing consent prompt binds its choices to the requester and keeps
 test("direct Gemini consent is separate and does not send the current question before approval", () => {
   const prompt = buildGeminiDirectConsentPrompt("user-42", "fr");
   assert.match(prompt.embeds[0]?.data.description ?? "", /nom affiché sur Discord/);
-  assert.match(prompt.embeds[0]?.data.description ?? "", /heure d’envoi du message \(UTC\)/);
-  assert.match(prompt.embeds[0]?.data.description ?? "", /ne sera pas envoyée/);
+  assert.match(prompt.embeds[0]?.data.description ?? "", /heure d’envoi \(UTC\)/);
+  assert.match(prompt.embeds[0]?.data.description ?? "", /moteur de recherche web/);
+  assert.match(prompt.embeds[0]?.data.description ?? "", /Rien ne sera envoyé avant ton accord/);
   const buttons = prompt.components[0]?.toJSON().components ?? [];
   assert.equal(buttons[0]?.custom_id, "ai_gemini_direct_consent:yes:fr:user-42");
   assert.equal(buttons[1]?.custom_id, "ai_gemini_direct_consent:no:fr:user-42");

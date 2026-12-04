@@ -1,6 +1,8 @@
 import OpenAI from "openai";
 import type { Message } from "discord.js";
 import { logger } from "../lib/logger.js";
+import { formatSearchContext, searchWeb, type WebSearchResult } from "../lib/web-search.js";
+import { classifyAiMessage } from "./ai-router.js";
 import { travelTurn } from "./transport-intent.js";
 import { weatherTurn } from "./weather-intent.js";
 import { authorizeTransport } from "./transport-dialogue.js";
@@ -21,7 +23,7 @@ let cachedKey: string | undefined;
 let cachedClient: OpenAI | null = null;
 
 export type GeminiDirectAnswerResult =
-  | { ok: true; answer: string }
+  | { ok: true; answer: string; sources: WebSearchResult[]; searched: boolean }
   | { ok: false; reason: "not_configured" | "empty_response" | "provider_error" };
 
 export interface GeminiDirectMessageContext {
@@ -44,16 +46,44 @@ function getGeminiClient(): OpenAI | null {
   return cachedClient;
 }
 
+function shouldSearchDirectGemini(text: string): boolean {
+  const normalized = normalize(text);
+  if (/\b(?:mon anniversaire|ma date de naissance|mon age|mes messages|ma memoire|mon adresse|mon numero|ma sante|comment tu sais que je)\b/.test(normalized)) {
+    return false;
+  }
+  const route = classifyAiMessage(text);
+  return route.needsResearch || route.intent === "factual";
+}
+
 export async function answerDirectlyWithGemini(
   question: string,
   context: GeminiDirectMessageContext,
   client: OpenAI | null = getGeminiClient(),
+  search: typeof searchWeb = searchWeb,
 ): Promise<GeminiDirectAnswerResult> {
   if (!client) return { ok: false, reason: "not_configured" };
   const prompt = question.trim();
   if (!prompt) return { ok: false, reason: "empty_response" };
   const authorName = context.authorName.replace(/[\r\n]+/g, " ").trim().slice(0, 100);
-  const userMessage = `[Discord message context: author=${authorName}; sent_at=${context.createdAt.toISOString()}]\n\n${prompt.slice(0, 4_000)}`;
+  const searched = shouldSearchDirectGemini(prompt);
+  let sources: WebSearchResult[] = [];
+  if (searched) {
+    try {
+      sources = await search(prompt, { verify: true });
+    } catch (error) {
+      logger.warn({ error, queryLength: prompt.length }, "Gemini direct web search failed");
+    }
+  }
+  const researchContext = searched
+    ? sources.length
+      ? `\n\nWeb research results (use only for the matching parts of the request; do not invent sources):\n${formatSearchContext(sources)}`
+      : "\n\nA web search was attempted, but no usable sources were returned. Do not claim that current facts were verified; say the search could not confirm them and distinguish any general knowledge from verified information."
+    : "";
+  const userMessage =
+    `[Discord message context: author=${authorName}; sent_at=${context.createdAt.toISOString()}]\n\n` +
+    "Answer every independent part of the user's request. If it contains several questions, handle them separately and do not skip any. " +
+    "Do not claim to have searched the web unless web research results are included. Do not invent facts, sources, or links.\n\n" +
+    `${prompt.slice(0, 4_000)}${researchContext}`;
 
   try {
     // Direct Gemini receives one user message: the question and the explicitly requested Discord metadata.
@@ -64,7 +94,7 @@ export async function answerDirectlyWithGemini(
     }, { timeout: 30_000 });
     const answer = response.choices[0]?.message?.content?.trim();
     if (!answer) return { ok: false, reason: "empty_response" };
-    return { ok: true, answer };
+    return { ok: true, answer, sources, searched };
   } catch (error) {
     const providerError = error as { status?: unknown; code?: unknown; name?: unknown };
     logger.warn({
