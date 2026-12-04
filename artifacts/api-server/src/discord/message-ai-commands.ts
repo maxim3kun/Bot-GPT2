@@ -3,12 +3,18 @@ import type OpenAI from "openai";
 import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { activeBattles, runAiBattle, stoppedBattles } from "./ai-battle.js";
 import {
+  buildGeminiDirectConsentPrompt,
+  geminiDirectDecision,
+  getGeminiDirectConsent,
   getGeminiRoutingConsent,
+  resetGeminiDirectConsent,
   requireConsent,
   resetConsent,
   resetGeminiRoutingConsent,
+  setGeminiDirectConsent,
   setGeminiRoutingConsent,
 } from "./ai-consent.js";
+import { answerDirectlyWithGemini } from "./ai-gemini-multi-intent.js";
 import { handleAiMemoryCommand } from "./ai-memory.js";
 import { handleAiPersonaCommand } from "./ai-personas.js";
 import { handleOneTimeApologyCommand } from "./one-time-apology.js";
@@ -18,7 +24,9 @@ import { getUserLangOverride, USER_LANG_NAMES } from "./user-lang-store.js";
 import type { Language } from "./responses.js";
 import { moduleFallbackMessage } from "./module-fallback.js";
 import { reportModuleFailure } from "./module-technician.js";
-import { resolvePersonalCommandLanguage } from "./message-ai-command-routing.js";
+import { parseGeminiCommandInput, resolvePersonalCommandLanguage } from "./message-ai-command-routing.js";
+import { resolveAiResponseLanguage } from "./ai-language-guard.js";
+import { isBotOwner } from "./owner.js";
 
 export { isMessageAiCommand } from "./message-ai-command-routing.js";
 
@@ -120,29 +128,93 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
           getUserLangOverride(message.author.id),
           responseLang,
         );
-        const choice = args.shift()?.toLowerCase();
-        if (choice === "on" || choice === "yes") {
-          const saved = await setGeminiRoutingConsent(message.author.id, "accepted");
+        const input = parseGeminiCommandInput(args);
+        if (input.type === "question") {
+          if (!isBotOwner(message.author.id)) {
+            await message.reply(geminiLanguage === "fr"
+              ? "❌ La question directe à Gemini est réservée au propriétaire du bot."
+              : "❌ Direct Gemini questions are reserved for the bot owner.");
+            return true;
+          }
+
+          const aiResponseLanguage = resolveAiResponseLanguage(
+            input.text,
+            getUserLangOverride(message.author.id),
+            geminiLanguage,
+          );
+          if (!await requireConsent(message, aiResponseLanguage)) return true;
+
+          const directDecision = geminiDirectDecision(await getGeminiDirectConsent(message.author.id));
+          if (directDecision === "blocked") {
+            await message.reply(aiResponseLanguage === "fr"
+              ? `🚫 Gemini est désactivé. Utilise \`${guildPrefix}gemini on\` si tu veux l’autoriser.`
+              : `🚫 Gemini is disabled. Use \`${guildPrefix}gemini on\` if you want to allow it.`);
+            return true;
+          }
+          if (directDecision === "ask") {
+            await message.reply(buildGeminiDirectConsentPrompt(
+              message.author.id,
+              aiResponseLanguage,
+            ));
+            return true;
+          }
+
+          const result = await answerDirectlyWithGemini(
+            input.text,
+            USER_LANG_NAMES[aiResponseLanguage],
+          );
+          if (!result.ok) {
+            const failure = result.reason === "not_configured"
+              ? aiResponseLanguage === "fr"
+                ? "❌ Gemini n’est pas configuré. Aucune réponse n’a été générée."
+                : "❌ Gemini is not configured. No answer was generated."
+              : aiResponseLanguage === "fr"
+                ? "❌ Gemini n’a pas pu répondre. Aucune autre IA n’a été utilisée."
+                : "❌ Gemini could not answer. No other AI provider was used.";
+            await message.reply(failure);
+            return true;
+          }
+          const answerChunks = result.answer.match(/[\s\S]{1,2000}/g) ?? [result.answer];
+          for (const chunk of answerChunks) {
+            await message.reply({ content: chunk, allowedMentions: { parse: [] } });
+          }
+          return true;
+        }
+
+        if (input.value === "on") {
+          const routingSaved = await setGeminiRoutingConsent(message.author.id, "accepted");
+          const directSaved = await setGeminiDirectConsent(message.author.id, "accepted");
+          const saved = routingSaved && directSaved;
           await message.reply(geminiLanguage === "fr"
-            ? `✅ Gemini est autorisé uniquement pour séparer les demandes mélangées difficiles. Groq reste chargé de la réponse.${saved ? "" : " Ce choix est actif pour cette session, mais n’a pas pu être enregistré."}`
-            : `✅ Gemini is allowed only to split difficult mixed requests. Groq still writes the answer.${saved ? "" : " This choice is active for this session but could not be saved."}`);
-        } else if (choice === "off" || choice === "no") {
-          const saved = await setGeminiRoutingConsent(message.author.id, "declined");
+            ? `✅ Gemini est autorisé pour les questions directes \`${guildPrefix}gemini <question>\` et pour séparer les demandes mélangées difficiles.${saved ? "" : " Ce choix est actif pour cette session, mais n’a pas pu être enregistré."}`
+            : `✅ Gemini is allowed for direct \`${guildPrefix}gemini <question>\` questions and to split difficult mixed requests.${saved ? "" : " This choice is active for this session but could not be saved."}`);
+        } else if (input.value === "off") {
+          const routingSaved = await setGeminiRoutingConsent(message.author.id, "declined");
+          const directSaved = await setGeminiDirectConsent(message.author.id, "declined");
+          const saved = routingSaved && directSaved;
           await message.reply(geminiLanguage === "fr"
-            ? `✅ Gemini est désactivé pour ton compte. Le bot gardera le découpage local et Groq.${saved ? "" : " Ce choix est actif pour cette session, mais n’a pas pu être enregistré."}`
-            : `✅ Gemini is disabled for your account. The bot will use local routing and Groq.${saved ? "" : " This choice is active for this session but could not be saved."}`);
-        } else if (choice === "reset") {
-          const saved = await resetGeminiRoutingConsent(message.author.id);
+            ? `✅ Gemini est désactivé pour ton compte. Il ne sera pas utilisé pour les questions directes ni le routage mélangé.${saved ? "" : " Ce choix est actif pour cette session, mais n’a pas pu être enregistré."}`
+            : `✅ Gemini is disabled for your account. It won't be used for direct questions or mixed-request routing.${saved ? "" : " This choice is active for this session but could not be saved."}`);
+        } else if (input.value === "reset") {
+          const routingSaved = await resetGeminiRoutingConsent(message.author.id);
+          const directSaved = await resetGeminiDirectConsent(message.author.id);
+          const saved = routingSaved && directSaved;
           await message.reply(geminiLanguage === "fr"
-            ? `♻️ Ton choix Gemini est réinitialisé. Le bot te le proposera lors d’une prochaine demande mélangée difficile.${saved ? "" : " La réinitialisation n’a pas pu être enregistrée."}`
-            : `♻️ Your Gemini choice is reset. The bot will ask again on a future difficult mixed request.${saved ? "" : " The reset could not be saved."}`);
+            ? `♻️ Ton choix Gemini est réinitialisé. Le bot te redemandera ton accord avant une question directe ou un routage mélangé.${saved ? "" : " La réinitialisation n’a pas pu être enregistrée."}`
+            : `♻️ Your Gemini choice is reset. The bot will ask again before a direct question or mixed-request routing.${saved ? "" : " The reset could not be saved."}`);
         } else {
-          const status = await getGeminiRoutingConsent(message.author.id);
-          const description = status === "accepted"
+          const [routingStatus, directStatus] = await Promise.all([
+            getGeminiRoutingConsent(message.author.id),
+            getGeminiDirectConsent(message.author.id),
+          ]);
+          const statusText = (status: "accepted" | "declined" | "unknown") => status === "accepted"
             ? geminiLanguage === "fr" ? "Gemini est autorisé." : "Gemini is allowed."
             : status === "declined"
-              ? geminiLanguage === "fr" ? "Gemini est refusé; Groq reste utilisé." : "Gemini is declined; Groq remains in use."
-              : geminiLanguage === "fr" ? "Aucun choix n’a encore été enregistré; Groq est utilisé par défaut." : "No choice is saved yet; Groq is used by default.";
+              ? geminiLanguage === "fr" ? "Gemini est refusé." : "Gemini is declined."
+              : geminiLanguage === "fr" ? "Aucun choix enregistré." : "No choice is saved.";
+          const description = geminiLanguage === "fr"
+            ? `Questions directes : ${statusText(directStatus)} Routage mélangé : ${statusText(routingStatus)}`
+            : `Direct questions: ${statusText(directStatus)} Mixed-request routing: ${statusText(routingStatus)}`;
           await message.reply(geminiLanguage === "fr"
             ? `${description} Utilise \`${guildPrefix}gemini on\`, \`${guildPrefix}gemini off\` ou \`${guildPrefix}gemini reset\`.`
             : `${description} Use \`${guildPrefix}gemini on\`, \`${guildPrefix}gemini off\` or \`${guildPrefix}gemini reset\`.`);

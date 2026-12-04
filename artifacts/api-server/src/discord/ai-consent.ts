@@ -21,14 +21,21 @@ type ConsentDoc = {
   memoryStatus?: ConsentStatus;
   geminiRoutingStatus?: ConsentStatus;
   geminiRoutingPromptedAt?: number;
+  geminiDirectStatus?: ConsentStatus;
 };
 const cache = new Map<string, ConsentStatus>();
 const geminiRoutingCache = new Map<string, ConsentStatus>();
+const geminiDirectCache = new Map<string, ConsentStatus>();
 const geminiRoutingPromptedCache = new Set<string>();
 
 export function geminiRoutingDecision(status: ConsentStatus): "ask" | "gemini" | "groq" {
   if (status === "accepted") return "gemini";
   return status === "unknown" ? "ask" : "groq";
+}
+
+export function geminiDirectDecision(status: ConsentStatus): "ask" | "gemini" | "blocked" {
+  if (status === "accepted") return "gemini";
+  return status === "unknown" ? "ask" : "blocked";
 }
 
 export async function getConsent(userId: string): Promise<ConsentStatus> {
@@ -102,6 +109,48 @@ export async function getGeminiRoutingConsent(userId: string): Promise<ConsentSt
   return "unknown";
 }
 
+export async function getGeminiDirectConsent(userId: string): Promise<ConsentStatus> {
+  const cached = geminiDirectCache.get(userId);
+  if (cached) return cached;
+  const col = await getCol();
+  if (col) {
+    try {
+      const doc = await col.findOne({ userId }) as ConsentDoc | null;
+      if (doc?.geminiDirectStatus === "accepted" || doc?.geminiDirectStatus === "declined") {
+        geminiDirectCache.set(userId, doc.geminiDirectStatus);
+        return doc.geminiDirectStatus;
+      }
+    } catch (e) { logger.warn({ e }, "ai-consent: Gemini direct consent read failed"); }
+  }
+  return "unknown";
+}
+
+export async function setGeminiDirectConsent(userId: string, status: "accepted" | "declined"): Promise<boolean> {
+  geminiDirectCache.set(userId, status);
+  const col = await getCol();
+  if (!col) return false;
+  try {
+    await col.updateOne({ userId }, { $set: { userId, geminiDirectStatus: status } }, { upsert: true });
+    return true;
+  } catch (e) {
+    logger.warn({ e }, "ai-consent: Gemini direct consent write failed");
+    return false;
+  }
+}
+
+export async function resetGeminiDirectConsent(userId: string): Promise<boolean> {
+  geminiDirectCache.delete(userId);
+  const col = await getCol();
+  if (!col) return false;
+  try {
+    await col.updateOne({ userId }, { $unset: { geminiDirectStatus: "" } });
+    return true;
+  } catch (e) {
+    logger.warn({ e }, "ai-consent: Gemini direct consent reset failed");
+    return false;
+  }
+}
+
 export async function hasGeminiRoutingConsentPrompted(userId: string): Promise<boolean> {
   if (geminiRoutingPromptedCache.has(userId)) return true;
   const col = await getCol();
@@ -163,13 +212,14 @@ export async function resetGeminiRoutingConsent(userId: string): Promise<boolean
 export async function resetConsent(userId: string): Promise<void> {
   cache.delete(userId);
   geminiRoutingCache.delete(userId);
+  geminiDirectCache.delete(userId);
   geminiRoutingPromptedCache.delete(userId);
   const col = await getCol();
   if (col) {
     try {
       await col.updateOne(
         { userId },
-        { $unset: { status: "", geminiRoutingStatus: "", geminiRoutingPromptedAt: "" } },
+        { $unset: { status: "", geminiRoutingStatus: "", geminiRoutingPromptedAt: "", geminiDirectStatus: "" } },
       );
     } catch { /* ignore */ }
   }
@@ -222,6 +272,34 @@ export function buildGeminiRoutingConsentPrompt(
   return { embeds: [embed], components: [row] };
 }
 
+export function buildGeminiDirectConsentPrompt(
+  userId: string,
+  language: UserLang = "en",
+): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {
+  const isFrench = language === "fr";
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle(isFrench ? "🔎 Autoriser les questions directes à Gemini ?" : "🔎 Allow direct questions to Gemini?")
+    .setDescription(isFrench
+      ? "Si tu l’autorises, **seul le texte de la question actuelle** sera envoyé à Google Gemini pour répondre à ta commande `!gemini`. Tes souvenirs privés et l’historique ne seront pas transmis. Cette question ne sera pas envoyée avant ton accord."
+      : "If you allow it, **only the text of your current question** will be sent to Google Gemini to answer your `!gemini` command. Private memories and conversation history will not be sent. This question will not be sent before you agree.")
+    .setFooter({ text: isFrench
+      ? "Change ton choix avec la commande « ai gemini on|off|reset » et le préfixe habituel du serveur."
+      : "Change your choice with “ai gemini on|off|reset” using the server's usual prefix." });
+
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`ai_gemini_direct_consent:yes:${language}:${userId}`)
+      .setLabel(isFrench ? "✅ Autoriser Gemini" : "✅ Allow Gemini")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`ai_gemini_direct_consent:no:${language}:${userId}`)
+      .setLabel(isFrench ? "❌ Non merci" : "❌ No thanks")
+      .setStyle(ButtonStyle.Secondary),
+  );
+  return { embeds: [embed], components: [row] };
+}
+
 export async function handleGeminiRoutingConsentButton(interaction: ButtonInteraction): Promise<void> {
   const [, action, languageTag, requestedBy] = interaction.customId.split(":");
   if (requestedBy !== interaction.user.id || (action !== "yes" && action !== "no")) {
@@ -242,6 +320,30 @@ export async function handleGeminiRoutingConsentButton(interaction: ButtonIntera
         : isFrench
           ? "✅ **Gemini est refusé. Tes demandes resteront sur le découpage local et Groq.**"
           : "✅ **Gemini is declined. Your requests will stay on local routing and Groq.**")],
+    components: [],
+  });
+}
+
+export async function handleGeminiDirectConsentButton(interaction: ButtonInteraction): Promise<void> {
+  const [, action, languageTag, requestedBy] = interaction.customId.split(":");
+  if (requestedBy !== interaction.user.id || (action !== "yes" && action !== "no")) {
+    await interaction.reply({ content: "❌ Cette demande de consentement ne t’est pas destinée.", ephemeral: true });
+    return;
+  }
+
+  const allowed = action === "yes";
+  await setGeminiDirectConsent(interaction.user.id, allowed ? "accepted" : "declined");
+  const isFrench = languageTag === "fr";
+  await interaction.update({
+    embeds: [new EmbedBuilder()
+      .setColor(allowed ? 0x57f287 : 0xed4245)
+      .setDescription(allowed
+        ? isFrench
+          ? "✅ **Gemini est autorisé pour tes questions directes. Relance ta commande `!gemini`.**"
+          : "✅ **Gemini is allowed for your direct questions. Re-run your `!gemini` command.**"
+        : isFrench
+          ? "✅ **Gemini est refusé pour les questions directes. Ton message ne lui a pas été envoyé.**"
+          : "✅ **Gemini is declined for direct questions. Your message was not sent to it.**")],
     components: [],
   });
 }

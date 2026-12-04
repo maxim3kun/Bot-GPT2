@@ -1,13 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type OpenAI from "openai";
 import {
+  answerDirectlyWithGemini,
   isPotentialMixedRequest,
   needsGeminiRefinement,
   parseGeminiMultiIntentResponse,
 } from "../src/discord/ai-gemini-multi-intent.js";
-import { buildGeminiRoutingConsentPrompt, geminiRoutingDecision } from "../src/discord/ai-consent.js";
+import {
+  buildGeminiDirectConsentPrompt,
+  buildGeminiRoutingConsentPrompt,
+  geminiDirectDecision,
+  geminiRoutingDecision,
+} from "../src/discord/ai-consent.js";
 import { classifyMultiIntentQuestion } from "../src/discord/ai-multi-intent.js";
-import { isMessageAiCommand, resolvePersonalCommandLanguage } from "../src/discord/message-ai-command-routing.js";
+import {
+  isMessageAiCommand,
+  parseGeminiCommandInput,
+  resolvePersonalCommandLanguage,
+} from "../src/discord/message-ai-command-routing.js";
 import { botText } from "../src/discord/bot-i18n.js";
 import { USER_LANG_LABELS } from "../src/discord/user-lang-store.js";
 
@@ -20,6 +31,55 @@ test("Gemini settings use the personal language before the server fallback", () 
   assert.equal(resolvePersonalCommandLanguage("fr", "en"), "fr");
   assert.equal(resolvePersonalCommandLanguage(undefined, "fr"), "fr");
   assert.match(botText("fr", "languageAlready", USER_LANG_LABELS.fr), /Ta langue est déjà réglée/u);
+});
+
+test("Gemini command parsing keeps settings and free-form questions distinct", () => {
+  assert.deepEqual(parseGeminiCommandInput(["on"]), { type: "setting", value: "on" });
+  assert.deepEqual(parseGeminiCommandInput(["off"]), { type: "setting", value: "off" });
+  assert.deepEqual(parseGeminiCommandInput(["status"]), { type: "setting", value: "status" });
+  assert.deepEqual(parseGeminiCommandInput(["reset"]), { type: "setting", value: "reset" });
+  assert.deepEqual(parseGeminiCommandInput(["Comment", "tu", "vas", "?"]), {
+    type: "question",
+    text: "Comment tu vas ?",
+  });
+});
+
+test("direct Gemini requests send only the current question and use the requested language", async () => {
+  let sentMessages: unknown;
+  const fakeClient = {
+    chat: {
+      completions: {
+        create: async (request: { messages: unknown }) => {
+          sentMessages = request.messages;
+          return { choices: [{ message: { content: "Ça va bien, merci !" } }] };
+        },
+      },
+    },
+  } as unknown as OpenAI;
+
+  const result = await answerDirectlyWithGemini("Comment tu vas ?", "French", fakeClient);
+  assert.deepEqual(result, { ok: true, answer: "Ça va bien, merci !" });
+  assert.deepEqual(sentMessages, [
+    {
+      role: "system",
+      content: "Answer the user's current question helpfully and honestly in French. Do not claim to use tools, search the web, or take actions. Do not assume any conversation history or private memory.",
+    },
+    { role: "user", content: "Comment tu vas ?" },
+  ]);
+});
+
+test("direct Gemini requests report missing configuration and provider errors without fallback", async () => {
+  assert.deepEqual(
+    await answerDirectlyWithGemini("Question", "French", null),
+    { ok: false, reason: "not_configured" },
+  );
+  const failingClient = {
+    chat: { completions: { create: async () => { throw new Error("provider unavailable"); } } },
+  } as unknown as OpenAI;
+  assert.deepEqual(
+    await answerDirectlyWithGemini("Question", "French", failingClient),
+    { ok: false, reason: "provider_error" },
+  );
 });
 
 test("a high-confidence mixed plan keeps time, weather, route, and research separate", () => {
@@ -80,10 +140,25 @@ test("Gemini routing requires a separate opt-in; unknown and declined choices st
   assert.equal(geminiRoutingDecision("declined"), "groq");
 });
 
-test("Gemini consent prompt binds its choices to the requester and keeps the current request on Groq", () => {
+test("direct Gemini calls require their own accepted consent", () => {
+  assert.equal(geminiDirectDecision("accepted"), "gemini");
+  assert.equal(geminiDirectDecision("unknown"), "ask");
+  assert.equal(geminiDirectDecision("declined"), "blocked");
+});
+
+test("Gemini routing consent prompt binds its choices to the requester and keeps the current request on Groq", () => {
   const prompt = buildGeminiRoutingConsentPrompt("user-42", "fr");
   assert.match(prompt.embeds[0]?.data.description ?? "", /Cette demande-ci reste traitée avec le découpage local et Groq/);
   const buttons = prompt.components[0]?.toJSON().components ?? [];
   assert.equal(buttons[0]?.custom_id, "ai_gemini_consent:yes:fr:user-42");
   assert.equal(buttons[1]?.custom_id, "ai_gemini_consent:no:fr:user-42");
+});
+
+test("direct Gemini consent is separate and does not send the current question before approval", () => {
+  const prompt = buildGeminiDirectConsentPrompt("user-42", "fr");
+  assert.match(prompt.embeds[0]?.data.description ?? "", /seul le texte de la question actuelle/);
+  assert.match(prompt.embeds[0]?.data.description ?? "", /ne sera pas envoyée/);
+  const buttons = prompt.components[0]?.toJSON().components ?? [];
+  assert.equal(buttons[0]?.custom_id, "ai_gemini_direct_consent:yes:fr:user-42");
+  assert.equal(buttons[1]?.custom_id, "ai_gemini_direct_consent:no:fr:user-42");
 });

@@ -51,7 +51,12 @@ import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
 import { handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
 import { openSoundboard, handleSoundboardButton, addCustomSound, removeCustomSound, getCustomSounds, loadCustomSounds, buildSoundboardEmbed, buildSoundboardRows, type SoundPad } from "./discord/soundboard.js";
-import { handleConsentButton, handleGeminiRoutingConsentButton, handleMemoryConsentButton } from "./discord/ai-consent.js";
+import {
+  handleConsentButton,
+  handleGeminiDirectConsentButton,
+  handleGeminiRoutingConsentButton,
+  handleMemoryConsentButton,
+} from "./discord/ai-consent.js";
 import { getConsent, requireConsent } from "./discord/ai-consent.js";
 import { isFeatureEnabled } from "./bootstrap/feature-flags.js";
 import { getGuildFeatures } from "./lib/features-store.js";
@@ -1693,6 +1698,11 @@ export function startBot(): void {
 
     if (interaction.customId.startsWith("ai_gemini_consent:")) {
       try { await handleGeminiRoutingConsentButton(interaction); } catch (err) { logger.error({ err }, "ai_gemini_consent button error"); }
+      return;
+    }
+
+    if (interaction.customId.startsWith("ai_gemini_direct_consent:")) {
+      try { await handleGeminiDirectConsentButton(interaction); } catch (err) { logger.error({ err }, "ai_gemini_direct_consent button error"); }
       return;
     }
 

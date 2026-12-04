@@ -20,6 +20,10 @@ const ROUTING_MODEL = "gemini-3.1-flash-lite";
 let cachedKey: string | undefined;
 let cachedClient: OpenAI | null = null;
 
+export type GeminiDirectAnswerResult =
+  | { ok: true; answer: string }
+  | { ok: false; reason: "not_configured" | "empty_response" | "provider_error" };
+
 function getGeminiClient(): OpenAI | null {
   const key = process.env["GEMINI_API_KEY"];
   if (!key) return null;
@@ -33,6 +37,37 @@ function getGeminiClient(): OpenAI | null {
     });
   }
   return cachedClient;
+}
+
+export async function answerDirectlyWithGemini(
+  question: string,
+  languageName: string,
+  client: OpenAI | null = getGeminiClient(),
+): Promise<GeminiDirectAnswerResult> {
+  if (!client) return { ok: false, reason: "not_configured" };
+  const prompt = question.trim();
+  if (!prompt) return { ok: false, reason: "empty_response" };
+
+  try {
+    // This explicit provider test receives only the current question.
+    const response = await client.chat.completions.create({
+      model: ROUTING_MODEL,
+      max_tokens: 700,
+      messages: [
+        {
+          role: "system",
+          content: `Answer the user's current question helpfully and honestly in ${languageName}. Do not claim to use tools, search the web, or take actions. Do not assume any conversation history or private memory.`,
+        },
+        { role: "user", content: prompt.slice(0, 4_000) },
+      ],
+    });
+    const answer = response.choices[0]?.message?.content?.trim();
+    if (!answer) return { ok: false, reason: "empty_response" };
+    return { ok: true, answer };
+  } catch (error) {
+    logger.warn({ status: (error as { status?: unknown })?.status }, "Gemini direct request failed");
+    return { ok: false, reason: "provider_error" };
+  }
 }
 
 function normalize(text: string): string {
