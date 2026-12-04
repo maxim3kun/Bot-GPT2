@@ -44,12 +44,13 @@ test("Gemini command parsing keeps settings and free-form questions distinct", (
   });
 });
 
-test("direct Gemini requests send only the current question and use the requested language", async () => {
+test("direct Gemini requests send one user message with the current question and requested Discord context", async () => {
   let sentMessages: unknown;
   const fakeClient = {
     chat: {
       completions: {
-        create: async (request: { messages: unknown }) => {
+        create: async (request: { messages: unknown; model: string }) => {
+          assert.equal(request.model, "gemini-3.1-flash-lite");
           sentMessages = request.messages;
           return { choices: [{ message: { content: "Ça va bien, merci !" } }] };
         },
@@ -57,27 +58,27 @@ test("direct Gemini requests send only the current question and use the requeste
     },
   } as unknown as OpenAI;
 
-  const result = await answerDirectlyWithGemini("Comment tu vas ?", "French", fakeClient);
+  const result = await answerDirectlyWithGemini(
+    "Comment tu vas ?",
+    { authorName: "Maxime", createdAt: new Date("2026-12-04T08:41:00.000Z") },
+    fakeClient,
+  );
   assert.deepEqual(result, { ok: true, answer: "Ça va bien, merci !" });
   assert.deepEqual(sentMessages, [
-    {
-      role: "system",
-      content: "You are Google Gemini, Google's AI assistant. If asked who or what you are, identify yourself clearly as Google Gemini; never say that you are not Gemini or that you have no specific identity. Answer the user's current question helpfully and honestly in French. Do not claim to use tools, search the web, or take actions. Do not assume any conversation history or private memory.",
-    },
-    { role: "user", content: "Comment tu vas ?" },
+    { role: "user", content: "[Discord message context: author=Maxime; sent_at=2026-12-04T08:41:00.000Z]\n\nComment tu vas ?" },
   ]);
 });
 
 test("direct Gemini requests report missing configuration and provider errors without fallback", async () => {
   assert.deepEqual(
-    await answerDirectlyWithGemini("Question", "French", null),
+    await answerDirectlyWithGemini("Question", { authorName: "Maxime", createdAt: new Date() }, null),
     { ok: false, reason: "not_configured" },
   );
   const failingClient = {
     chat: { completions: { create: async () => { throw new Error("provider unavailable"); } } },
   } as unknown as OpenAI;
   assert.deepEqual(
-    await answerDirectlyWithGemini("Question", "French", failingClient),
+    await answerDirectlyWithGemini("Question", { authorName: "Maxime", createdAt: new Date() }, failingClient),
     { ok: false, reason: "provider_error" },
   );
 });
@@ -156,7 +157,8 @@ test("Gemini routing consent prompt binds its choices to the requester and keeps
 
 test("direct Gemini consent is separate and does not send the current question before approval", () => {
   const prompt = buildGeminiDirectConsentPrompt("user-42", "fr");
-  assert.match(prompt.embeds[0]?.data.description ?? "", /seul le texte de la question actuelle/);
+  assert.match(prompt.embeds[0]?.data.description ?? "", /nom affiché sur Discord/);
+  assert.match(prompt.embeds[0]?.data.description ?? "", /heure d’envoi du message \(UTC\)/);
   assert.match(prompt.embeds[0]?.data.description ?? "", /ne sera pas envoyée/);
   const buttons = prompt.components[0]?.toJSON().components ?? [];
   assert.equal(buttons[0]?.custom_id, "ai_gemini_direct_consent:yes:fr:user-42");

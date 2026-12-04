@@ -161,7 +161,10 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
 
           const result = await answerDirectlyWithGemini(
             input.text,
-            USER_LANG_NAMES[aiResponseLanguage],
+            {
+              authorName: message.author.globalName ?? message.author.username,
+              createdAt: message.createdAt,
+            },
           );
           if (!result.ok) {
             const failure = result.reason === "not_configured"

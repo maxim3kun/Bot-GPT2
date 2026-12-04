@@ -24,6 +24,11 @@ export type GeminiDirectAnswerResult =
   | { ok: true; answer: string }
   | { ok: false; reason: "not_configured" | "empty_response" | "provider_error" };
 
+export interface GeminiDirectMessageContext {
+  authorName: string;
+  createdAt: Date;
+}
+
 function getGeminiClient(): OpenAI | null {
   const key = process.env["GEMINI_API_KEY"];
   if (!key) return null;
@@ -41,25 +46,21 @@ function getGeminiClient(): OpenAI | null {
 
 export async function answerDirectlyWithGemini(
   question: string,
-  languageName: string,
+  context: GeminiDirectMessageContext,
   client: OpenAI | null = getGeminiClient(),
 ): Promise<GeminiDirectAnswerResult> {
   if (!client) return { ok: false, reason: "not_configured" };
   const prompt = question.trim();
   if (!prompt) return { ok: false, reason: "empty_response" };
+  const authorName = context.authorName.replace(/[\r\n]+/g, " ").trim().slice(0, 100);
+  const userMessage = `[Discord message context: author=${authorName}; sent_at=${context.createdAt.toISOString()}]\n\n${prompt.slice(0, 4_000)}`;
 
   try {
-    // This explicit provider test receives only the current question.
+    // Direct Gemini receives one user message: the question and the explicitly requested Discord metadata.
     const response = await client.chat.completions.create({
       model: ROUTING_MODEL,
       max_tokens: 700,
-      messages: [
-        {
-          role: "system",
-          content: `You are Google Gemini, Google's AI assistant. If asked who or what you are, identify yourself clearly as Google Gemini; never say that you are not Gemini or that you have no specific identity. Answer the user's current question helpfully and honestly in ${languageName}. Do not claim to use tools, search the web, or take actions. Do not assume any conversation history or private memory.`,
-        },
-        { role: "user", content: prompt.slice(0, 4_000) },
-      ],
+      messages: [{ role: "user", content: userMessage }],
     });
     const answer = response.choices[0]?.message?.content?.trim();
     if (!answer) return { ok: false, reason: "empty_response" };

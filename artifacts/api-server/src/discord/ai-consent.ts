@@ -281,8 +281,8 @@ export function buildGeminiDirectConsentPrompt(
     .setColor(0x5865f2)
     .setTitle(isFrench ? "🔎 Autoriser les questions directes à Gemini ?" : "🔎 Allow direct questions to Gemini?")
     .setDescription(isFrench
-      ? "Si tu l’autorises, **seul le texte de la question actuelle** sera envoyé à Google Gemini pour répondre à ta commande `!gemini`. Tes souvenirs privés et l’historique ne seront pas transmis. Cette question ne sera pas envoyée avant ton accord."
-      : "If you allow it, **only the text of your current question** will be sent to Google Gemini to answer your `!gemini` command. Private memories and conversation history will not be sent. This question will not be sent before you agree.")
+      ? "Si tu l’autorises, le texte de ta question `!gemini`, ton nom affiché sur Discord et l’heure d’envoi du message (UTC) seront transmis à Google Gemini. Tes souvenirs privés et l’historique ne seront pas transmis. La question ne sera pas envoyée avant ton accord."
+      : "If you allow it, your `!gemini` question, your Discord display name, and the message timestamp (UTC) will be sent to Google Gemini. Private memories and conversation history will not be sent. The question will not be sent before you agree.")
     .setFooter({ text: isFrench
       ? "Change ton choix avec la commande « ai gemini on|off|reset » et le préfixe habituel du serveur."
       : "Change your choice with “ai gemini on|off|reset” using the server's usual prefix." });
