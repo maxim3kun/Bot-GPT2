@@ -175,8 +175,11 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
             return true;
           }
           const answerChunks = result.answer.match(/[\s\S]{1,2000}/g) ?? [result.answer];
-          for (const chunk of answerChunks) {
-            await message.reply({ content: chunk, allowedMentions: { parse: [] } });
+          for (const [index, chunk] of answerChunks.entries()) {
+            await message.reply({
+              content: index === 0 ? `💎 **Gemini**\n${chunk}` : chunk,
+              allowedMentions: { parse: [] },
+            });
           }
           return true;
         }

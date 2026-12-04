@@ -56,7 +56,7 @@ export async function answerDirectlyWithGemini(
       messages: [
         {
           role: "system",
-          content: `Answer the user's current question helpfully and honestly in ${languageName}. Do not claim to use tools, search the web, or take actions. Do not assume any conversation history or private memory.`,
+          content: `You are Google Gemini, Google's AI assistant. If asked who or what you are, identify yourself clearly as Google Gemini; never say that you are not Gemini or that you have no specific identity. Answer the user's current question helpfully and honestly in ${languageName}. Do not claim to use tools, search the web, or take actions. Do not assume any conversation history or private memory.`,
         },
         { role: "user", content: prompt.slice(0, 4_000) },
       ],
