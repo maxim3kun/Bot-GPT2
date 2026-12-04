@@ -118,6 +118,7 @@ import { handleMgButton } from "./discord/milliongame.js";
 import { startShellGame, handleShellGameButton, showShellGameStats, handleAnimationTest } from "./discord/shellgame.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
 import { handleMessageLookupConsentReply, handleMessageLookupRequest } from "./discord/ai-message-retrieval.js";
+import { handleDirectMessageRequest } from "./discord/direct-message-request.js";
 import { handleChannelRecallRequest } from "./discord/ai-channel-recall.js";
 import { handlePollCommand } from "./discord/poll.js";
 import { registerVoiceStateEvents } from "./discord/voice-events.js";
@@ -1998,6 +1999,8 @@ export function startBot(): void {
     const content = message.content;
     const guildPrefix = getPrefix(message.guildId);
     const responseLang = getEffectiveLanguage(message.guildId, message.author.id);
+
+    if (await handleDirectMessageRequest(message, guildPrefix, botId, responseLang)) return;
 
     // --- Image generation ---
     if (content === "/image" || content.startsWith("/image ") || content === `${guildPrefix}image` || content.startsWith(`${guildPrefix}image `)) {
