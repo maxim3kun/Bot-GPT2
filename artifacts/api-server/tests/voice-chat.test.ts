@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
-import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceOperationalError, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand } from "../src/discord/voice-audio-policy.js";
+import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand } from "../src/discord/voice-audio-policy.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
 function makeMessage(guildId = "guild") {
@@ -116,6 +116,32 @@ test("Voice controls recognize stop and explicitly requested radio stations", ()
   assert.equal(spokenRadioStationCommand("Mets NRJ", stations), "nrj");
   assert.equal(spokenRadioStationCommand("Mets la radio France Inter s'il te plaît", stations), "franceinter");
   assert.equal(spokenRadioStationCommand("Parle-moi d'énergie", stations), null);
+});
+
+test("Voice input needs a wake phrase or clear direct request", () => {
+  assert.deepEqual(prepareVoiceInput("MaximeGPT, tu peux m'aider ?"), {
+    transcript: "tu peux m'aider ?",
+    wakeWordDetected: true,
+    directlyAddressed: true,
+    shouldProcess: true,
+  });
+  assert.deepEqual(prepareVoiceInput("Maxime G P T, quelle heure est-il ?"), {
+    transcript: "quelle heure est-il ?",
+    wakeWordDetected: true,
+    directlyAddressed: true,
+    shouldProcess: true,
+  });
+  assert.equal(prepareVoiceInput("Hey bot, réponds-moi").shouldProcess, true);
+  assert.equal(prepareVoiceInput("Tu peux me dire l'heure ?").shouldProcess, true);
+  assert.equal(prepareVoiceInput("Can you help me?").shouldProcess, true);
+  assert.equal(prepareVoiceInput("On parlait du match hier").shouldProcess, false);
+  assert.equal(prepareVoiceInput("Maxime était au match").wakeWordDetected, false);
+  assert.deepEqual(prepareVoiceInput("MaximeGPT"), {
+    transcript: "",
+    wakeWordDetected: true,
+    directlyAddressed: true,
+    shouldProcess: true,
+  });
 });
 
 test("Voice chat does not speak warning or AI failure notices over the radio", () => {
@@ -267,4 +293,46 @@ test("A clearly spoken stop interrupts the current reply without sending it to t
     fixture.speechPlaybackMs = 2;
     globalThis.fetch = previousFetch;
   }
+});
+
+test("Speaking over a voice reply stops its playback before transcription ends", async () => {
+  const x = makeMessage("voice-fast-barge-in");
+  fixture.speechPlaybackMs = 5_000;
+  let turns = 0;
+  setVoiceChatTurnHandler(async () => { turns++; return true; });
+  await joinVoice(x.message);
+  assert.equal(await enableVoiceChat(x.message), true);
+
+  const speech = speakText(x.message.guildId, "Une réponse vocale qui devrait s'arrêter vite.", "fr");
+  await nextTick();
+  fixture.connection.receiver.speaking.emit("start", "member");
+  await nextTick();
+  fixture.decoder.emit("data", Buffer.alloc(8_000));
+  assert.equal(fixture.radioSpeechInterruptCalls, 0);
+  fixture.decoder.emit("data", Buffer.alloc(8_000));
+
+  assert.equal(await speech, false);
+  assert.equal(fixture.radioSpeechInterruptCalls, 1);
+  assert.equal(turns, 0);
+  await disableVoiceChat(x.message);
+});
+
+test("An interruption during radio-mix preparation cancels the pending voice handoff", async () => {
+  const x = makeMessage("voice-radio-mix-barge-in");
+  fixture.radioMixWaitsForAbort = true;
+  await joinVoice(x.message);
+  assert.equal(await enableVoiceChat(x.message), true);
+  const radioStopsBefore = fixture.radioStopCalls;
+
+  const speech = speakText(x.message.guildId, "Une réponse préparée sur la radio.", "fr");
+  for (let attempt = 0; attempt < 10 && fixture.radioMixCalls === 0; attempt++) await nextTick();
+  assert.equal(fixture.radioMixCalls, 1);
+  fixture.connection.receiver.speaking.emit("start", "member");
+  await nextTick();
+  fixture.decoder.emit("data", Buffer.alloc(288_000));
+
+  assert.equal(await speech, false);
+  assert.equal(fixture.radioMixAbortSignals, 1);
+  assert.equal(fixture.radioStopCalls, radioStopsBefore);
+  await disableVoiceChat(x.message);
 });

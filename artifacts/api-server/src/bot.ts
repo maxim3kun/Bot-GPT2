@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { logger } from "./lib/logger";
 import { playMinesweeper, playGeoguessr, playTrivia, playGuessNumber, playConnect4, playGuessLogo, stopGuessLogo, isLogoActive, startLogoGameFromButton } from "./games";
 import { joinVoice, leaveVoice, speakText, isInVoice, toggleSubtitles, setVoiceChatTurnHandler, sendVoiceChatResponse, voiceSubtitlesEnabled, interruptVoiceReply } from "./discord/voice";
-import { isSpokenStopCommand, isVoiceOperationalError, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
+import { isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
 import { playRadio, stopRadio, buildRadioListEmbed, langToPage, playYoutube, nowPlaying, RADIO_STATIONS, searchAndQueue, skipYoutube, getQueueEmbed, startVoteSkip, consumePendingVoiceCmd, pauseToggle, skipCurrentTrack, stopForGuild, buildNpButtonRows, buildRadioNpButtonRows, radioStates, consumePendingSearch, navigateSearch, setActivityCallback, setChannelNameCallback, playLive, nextRadioStation, execSwitchRadioStation, addCustomRadio, removeCustomRadio, customStations } from "./discord/radio";
 import { addLike, getLikes, removeLike, isLiked } from "./discord/likes-store";
 import { startKaraoke, stopKaraoke, setGuildKaraokeSource, getGuildKaraokeSource, setKaraokeOffset } from "./discord/karaoke";
@@ -796,9 +796,11 @@ export function startBot(): void {
   };
 
   let voiceTurnSequence = 0;
-  setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage, interruptOnly = false }) => {
+  setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage }) => {
     const language = getEffectiveLanguage(guildId, userId);
     if (!await requireConsent(contextMessage, language) || await getConsent(userId) !== "accepted") return false;
+    const voiceInput = prepareVoiceInput(transcript);
+    const voicePrompt = voiceInput.transcript;
 
     const block = checkCommandBlock(userId);
     if (block.blocked) {
@@ -823,20 +825,20 @@ export function startBot(): void {
       ).catch(() => null);
       return false;
     }
-    if (isSpokenStopCommand(transcript)) {
+    if (isSpokenStopCommand(voicePrompt)) {
       interruptVoiceReply(guildId);
       return true;
     }
-    const requestedStation = spokenRadioStationCommand(transcript, [
+    const requestedStation = spokenRadioStationCommand(voicePrompt, [
       ...Object.entries(RADIO_STATIONS).map(([key, station]) => ({ key, name: station.name })),
       ...Array.from(customStations.entries()).map(([key, station]) => ({ key, name: station.name })),
     ]);
     if (requestedStation) {
-      if (interruptOnly) interruptVoiceReply(guildId);
+      interruptVoiceReply(guildId);
       await playRadio(contextMessage, requestedStation);
       return true;
     }
-    if (interruptOnly) return true;
+    if (!voiceInput.shouldProcess) return true;
 
     if (!openai) {
       await (contextMessage.channel as import("discord.js").TextChannel).send(
@@ -858,7 +860,7 @@ export function startBot(): void {
     });
     const voiceMessage = new Proxy(base, {
       get(target, property, receiver) {
-        if (property === "content") return transcript;
+        if (property === "content") return voicePrompt;
         if (property === "id") return `${target.id}:voice:${Date.now()}:${++voiceTurnSequence}`;
         if (property === "reference") return null;
         if (property === "channel") return voiceChannel;
@@ -883,7 +885,11 @@ export function startBot(): void {
       },
     });
 
-    if (await handleTransportVoiceInput(voiceMessage, transcript)) return true;
+    if (voiceInput.wakeWordDetected && !voicePrompt) {
+      await voiceMessage.reply(language === "fr" ? "Oui, je t’écoute." : "Yes, I'm listening.");
+      return true;
+    }
+    if (await handleTransportVoiceInput(voiceMessage, voicePrompt)) return true;
     const commandOptions: CommandOptions = { voiceInput: true };
     if (voiceRepliesEnabled) {
       commandOptions.voiceReply = async text => {
@@ -891,7 +897,7 @@ export function startBot(): void {
         if (speech) await speakText(guildId, speech, language, client.user?.username, false);
       };
     }
-    await answerAiQuestion(voiceMessage, transcript, language, await getPrefix(guildId), commandOptions);
+    await answerAiQuestion(voiceMessage, voicePrompt, language, await getPrefix(guildId), commandOptions);
     return true;
   });
 

@@ -16,6 +16,35 @@ function normalizeVoiceCommand(text: string): string {
     .trim();
 }
 
+export interface PreparedVoiceInput {
+  transcript: string;
+  wakeWordDetected: boolean;
+  directlyAddressed: boolean;
+  shouldProcess: boolean;
+}
+
+export function prepareVoiceInput(text: string): PreparedVoiceInput {
+  const wakeWordPattern = /(?<![\p{Letter}\p{Number}])maxime[\s.-]*(?:g[\s.-]*p[\s.-]*t)(?![\p{Letter}\p{Number}])/iu;
+  const wakeWordDetected = wakeWordPattern.test(text);
+  const transcript = text
+    .replace(wakeWordPattern, " ")
+    .replace(/\s+([,;:.])/gu, "$1")
+    .replace(/^[\s,;:!?-]+/gu, "")
+    .replace(/[,;:]\s*[!?]+\s*$/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const normalized = normalizeVoiceCommand(transcript);
+  const directAddress = /^(?:(?:hey|hi|he|eh|salut|yo)\s+)?(?:bot|assistant)\b/.test(normalized);
+  const directRequest = /^(?:tu peux|peux tu|tu pourrais|pourrais tu|tu sais|dis moi|explique moi|raconte moi|aide moi|donne moi|cherche moi|can you|could you|would you|will you|do you know|tell me|help me|explain|show me|find me|puedes|podrias|sabes|dime|explicame|ayudame|dame|kannst du|konntest du|weisst du|sag mir|erklar mir|hilf mir|puoi|potresti|sai|dimmi|aiutami|dammi|voce pode|podes|poderia|sabe|diga me|me diga)\b/.test(normalized);
+  const directlyAddressed = wakeWordDetected || directAddress || directRequest;
+  return {
+    transcript,
+    wakeWordDetected,
+    directlyAddressed,
+    shouldProcess: directlyAddressed,
+  };
+}
+
 export function isSpokenStopCommand(text: string): boolean {
   const normalized = normalizeVoiceCommand(text);
   return /^(?:stop|arrete|arrete toi|arrete de parler|tais toi|silence|coupe|coupe le son|stop ca|arrete ca|shut up|stop talking)$/.test(normalized);

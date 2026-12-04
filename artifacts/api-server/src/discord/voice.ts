@@ -78,6 +78,8 @@ export async function textToSpeech(text: string, lang = "en"): Promise<Buffer> {
 }
 
 const speakingGuilds = new Set<string>();
+const INTERRUPTION_PCM_THRESHOLD_BYTES = 16_000;
+const activeVoiceReplies = new Map<string, AbortController>();
 async function speechAudio(text: string, lang: string, voice: string): Promise<Buffer> {
   // The curated local models are French. Preserve existing multilingual speech.
   if (!/^fr(?:[-_]|$)/i.test(lang)) return textToSpeech(text, lang);
@@ -225,7 +227,13 @@ interface GuildVoiceState {
   listeningUsers: Set<string>;
   chatUsers: Set<string>;
   chatMessages: Map<string, Message>;
-  activeCaptures: Map<string, { stream: { destroy(): unknown }; abortController: AbortController | null; interruptOnly: boolean }>;
+  activeCaptures: Map<string, {
+    stream: { destroy(): unknown };
+    abortController: AbortController | null;
+    interruptOnly: boolean;
+    interruptedPlayback: boolean;
+    interruptionPcmBytes: number;
+  }>;
   botName: string;
   speechSequence: number;
   /** True while the bot is playing TTS — suppress self-transcription. */
@@ -389,21 +397,23 @@ async function playAudioBufferInVoice(
   guildId: string,
   audio: Buffer,
   mouthLevels: number[] = [],
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const state = guildStates.get(guildId);
   const connection = getVoiceConnection(guildId);
-  if (!state || !state.active || !connection || !audio.length) return false;
+  if (!state || !state.active || !connection || !audio.length || signal?.aborted) return false;
 
   let stopMouthAnimation: () => void = () => undefined;
   const beginMouthAnimation = () => {
     stopMouthAnimation();
     stopMouthAnimation = startActivityMouthAnimation(guildId, mouthLevels);
   };
-  const mixedWithRadio = await speakOverRadio(guildId, audio, beginMouthAnimation);
+  const mixedWithRadio = await speakOverRadio(guildId, audio, beginMouthAnimation, signal);
   if (mixedWithRadio !== null) {
     stopMouthAnimation();
-    return mixedWithRadio;
+    return mixedWithRadio && !signal?.aborted;
   }
+  if (signal?.aborted) return false;
   const resumeRadio = pauseRadioForSpeech(guildId);
   try {
     connection.subscribe(state.player);
@@ -618,10 +628,13 @@ export async function playVoiceActivationChime(guildId: string): Promise<boolean
 /** Stop only the current spoken reply; keep listening and radio playback enabled. */
 export function interruptVoiceReply(guildId: string): boolean {
   const state = guildStates.get(guildId);
-  if (!state || !speakingGuilds.has(guildId)) return false;
+  const controller = activeVoiceReplies.get(guildId);
+  if (!state || !controller || !speakingGuilds.has(guildId)) return false;
   state.speechSequence++;
   state.botSpeaking = false;
   state.botSpeakingUntil = 0;
+  speakingGuilds.delete(guildId);
+  controller.abort();
   interruptRadioSpeech(guildId);
   state.player.stop(true);
   publishActivityAvatarMode(guildId, state.chatUsers.size ? "listening" : "idle", true);
@@ -685,6 +698,8 @@ function setupReceiverForGuild(
       stream: opusStream,
       abortController: null as AbortController | null,
       interruptOnly: state.botSpeaking || Date.now() < state.botSpeakingUntil,
+      interruptedPlayback: false,
+      interruptionPcmBytes: 0,
     };
     state.activeCaptures.set(userId, capture);
 
@@ -692,7 +707,18 @@ function setupReceiverForGuild(
     const pcmChunks: Buffer[] = [];
 
     opusStream.pipe(decoder);
-    decoder.on("data", (chunk: Buffer) => pcmChunks.push(chunk));
+    decoder.on("data", (chunk: Buffer) => {
+      const current = guildStates.get(guildId);
+      if (current?.botSpeaking) capture.interruptOnly = true;
+      if (capture.interruptOnly && !capture.interruptedPlayback && current?.botSpeaking) {
+        capture.interruptionPcmBytes += chunk.length;
+      }
+      if (capture.interruptionPcmBytes >= INTERRUPTION_PCM_THRESHOLD_BYTES
+        && !capture.interruptedPlayback && current?.botSpeaking) {
+        capture.interruptedPlayback = interruptVoiceReply(guildId);
+      }
+      pcmChunks.push(chunk);
+    });
 
     decoder.on("end", async () => {
       try {
@@ -951,6 +977,8 @@ export async function speakText(
   if (!state || !state.active || speakingGuilds.has(guildId) || !spokenText) return false;
   speakingGuilds.add(guildId);
   const speechSequence = ++state.speechSequence;
+  const controller = new AbortController();
+  activeVoiceReplies.set(guildId, controller);
   state.botSpeaking = true;
   publishActivityAvatarMode(guildId, "thinking");
 
@@ -963,23 +991,27 @@ export async function speakText(
 
     const selected = isVoiceId(voiceId) ? voiceId : await getBotVoice(guildId).catch(() => DEFAULT_VOICE);
     const audio = await speechAudio(spokenText, lang, selected);
-    if (state.speechSequence !== speechSequence || !state.active) return false;
+    if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     const mouthLevels = await decodeSpeechMouthLevels(guildId, audio);
+    if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     publishActivityAvatarMode(guildId, "speaking");
-    const played = await playAudioBufferInVoice(guildId, audio, mouthLevels);
+    const played = await playAudioBufferInVoice(guildId, audio, mouthLevels, controller.signal);
     return played && state.speechSequence === speechSequence;
   } catch (err) {
     logger.error({ err, guildId }, "TTS error");
     return false;
   } finally {
-    // Brief echo guard after either a radio mix or direct voice playback.
-    state.botSpeaking = false;
-    state.botSpeakingUntil = Date.now() + 600;
-    speakingGuilds.delete(guildId);
-    publishActivityAvatarMode(
-      guildId,
-      state.chatUsers.size === 0 ? "idle" : state.active ? "listening" : "paused",
-    );
+    if (activeVoiceReplies.get(guildId) === controller) activeVoiceReplies.delete(guildId);
+    if (state.speechSequence === speechSequence) {
+      // Brief echo guard after either a radio mix or direct voice playback.
+      state.botSpeaking = false;
+      state.botSpeakingUntil = Date.now() + 600;
+      speakingGuilds.delete(guildId);
+      publishActivityAvatarMode(
+        guildId,
+        state.chatUsers.size === 0 ? "idle" : state.active ? "listening" : "paused",
+      );
+    }
   }
 }
 

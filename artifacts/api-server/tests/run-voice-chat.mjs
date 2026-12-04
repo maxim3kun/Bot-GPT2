@@ -60,8 +60,18 @@ const stubs = {
     export const setVoiceCleanupHook = fn => { fixture.voiceCleanupHook = fn; };
     export const stopForGuild = () => { fixture.radioStopCalls += 1; };
     export const radioStates = fixture.radioStates;
-    export const speakOverRadio = async () => { fixture.radioMixCalls += 1; return fixture.radioMixResult; };
-    export const interruptRadioSpeech = () => false;
+    export const speakOverRadio = async (guildId, audio, onSpeechStart, signal) => {
+      fixture.radioMixCalls += 1;
+      if (fixture.radioMixWaitsForAbort) {
+        return await new Promise(resolve => {
+          const onAbort = () => { fixture.radioMixAbortSignals += 1; resolve(false); };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+      return fixture.radioMixResult;
+    };
+    export const interruptRadioSpeech = () => { fixture.radioSpeechInterruptCalls += 1; return false; };
     export const pauseRadioForSpeech = () => { fixture.radioPauseCalls += 1; return () => {}; }`,
   "prism-media": `
     import { EventEmitter } from "node:events";

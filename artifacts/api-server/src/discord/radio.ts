@@ -991,8 +991,12 @@ async function resumeRadioStation(
   }
 }
 
-function waitForFirstAudioChunk(stream: Readable, timeoutMs: number): Promise<boolean> {
+function waitForFirstAudioChunk(stream: Readable, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
     let settled = false;
     const cleanup = () => {
       clearTimeout(timer);
@@ -1000,6 +1004,7 @@ function waitForFirstAudioChunk(stream: Readable, timeoutMs: number): Promise<bo
       stream.off("end", onEnd);
       stream.off("error", onEnd);
       stream.off("close", onEnd);
+      signal?.removeEventListener("abort", onAbort);
     };
     const finish = (ready: boolean) => {
       if (settled) return;
@@ -1011,11 +1016,13 @@ function waitForFirstAudioChunk(stream: Readable, timeoutMs: number): Promise<bo
       if (stream.readableLength > 0) finish(true);
     };
     const onEnd = () => finish(false);
+    const onAbort = () => finish(false);
     const timer = setTimeout(() => finish(false), timeoutMs);
     stream.on("readable", onReadable);
     stream.once("end", onEnd);
     stream.once("error", onEnd);
     stream.once("close", onEnd);
+    signal?.addEventListener("abort", onAbort, { once: true });
     onReadable();
   });
 }
@@ -1029,7 +1036,9 @@ export async function speakOverRadio(
   guildId: string,
   voiceAudio: Buffer,
   onSpeechStart?: () => void,
+  signal?: AbortSignal,
 ): Promise<boolean | null> {
+  if (signal?.aborted) return false;
   const state = radioStates.get(guildId);
   if (!state || !state.stationKey || state.paused || !state.activeResource || state.speechOverlayActive) return null;
   const stationKey = state.stationKey;
@@ -1046,6 +1055,11 @@ export async function speakOverRadio(
   let switchedToMixer = false;
   let prefetchedStream: IncomingMessage | undefined;
   let keepPrefetchedStream = true;
+  const onAbort = () => {
+    if (state.speechInterrupt) state.speechInterrupt();
+    else if (child && child.exitCode === null) child.kill("SIGKILL");
+  };
+  signal?.addEventListener("abort", onAbort);
   try {
     const args = buildRadioSpeechMixArgs(station.url, state.volume);
     child = spawn("ffmpeg", args, { stdio: ["pipe", "pipe", "ignore"] });
@@ -1056,9 +1070,11 @@ export async function speakOverRadio(
     const resource = createAudioResource(stdout, { inputType: StreamType.Raw });
 
     stdin.end(voiceAudio);
-    if (!await waitForFirstAudioChunk(stdout, 5_000)) {
+    if (!await waitForFirstAudioChunk(stdout, 5_000, signal)) {
+      if (signal?.aborted) return false;
       throw new Error("Radio speech mixer produced no audio before handoff");
     }
+    if (signal?.aborted) return false;
     if (radioStates.get(guildId) !== state || state.paused || state.stationKey !== stationKey) {
       throw new Error("Radio playback changed before speech handoff");
     }
@@ -1118,8 +1134,11 @@ export async function speakOverRadio(
       state.player.play(resource);
     });
   } catch (error) {
-    logger.warn({ guildId, errorName: error instanceof Error ? error.name : "Error" }, "Live radio speech mix failed");
+    if (!signal?.aborted) {
+      logger.warn({ guildId, errorName: error instanceof Error ? error.name : "Error" }, "Live radio speech mix failed");
+    }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     if (child && child.exitCode === null) child.kill("SIGKILL");
     keepPrefetchedStream = false;
     if (switchedToMixer && radioStates.get(guildId) === state && state.stationKey === stationKey && !state.paused) {

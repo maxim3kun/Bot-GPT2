@@ -80,6 +80,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!voice stop` — mode sous-titres uniquement
 - `!voice resume` — mode vocal complet
 - `!subtitles` — active/désactive la transcription
+- Après `!voice chat on`, dire « MaximeGPT » appelle directement le bot, même pendant une réponse. Une intervention vocale coupe la lecture en cours; pendant cette interruption, le bot ne répond que si la phrase lui est directement adressée.
 
 ### IA & Bataille
 - `@bot <message>` — chat IA (fonctionne aussi en DM)

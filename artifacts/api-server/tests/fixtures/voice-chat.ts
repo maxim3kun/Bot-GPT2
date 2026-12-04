@@ -13,7 +13,10 @@ export const fixture = {
   subscriptions: 0,
   joinCalls: 0,
   radioStopCalls: 0,
+  radioSpeechInterruptCalls: 0,
   radioMixCalls: 0,
+  radioMixAbortSignals: 0,
+  radioMixWaitsForAbort: false,
   destroyedStreams: 0,
   radioMixResult: null as boolean | null,
   radioPauseCalls: 0,
@@ -33,7 +36,10 @@ export const fixture = {
     this.subscriptions = 0;
     this.joinCalls = 0;
     this.radioStopCalls = 0;
+    this.radioSpeechInterruptCalls = 0;
     this.radioMixCalls = 0;
+    this.radioMixAbortSignals = 0;
+    this.radioMixWaitsForAbort = false;
     this.destroyedStreams = 0;
     this.radioMixResult = null;
     this.radioPauseCalls = 0;
