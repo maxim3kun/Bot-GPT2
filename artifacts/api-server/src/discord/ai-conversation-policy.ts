@@ -7,9 +7,13 @@ export const CONVERSATION_GUIDANCE =
   "For ordinary conversation, answer directly in 1–3 short sentences; add detail when the user asks or the subject needs it. Avoid repeating the question or adding unnecessary caveats. " +
   "Treat hypotheticals as hypotheticals unless the user clearly says they did the act. Interpret a simple acknowledgement in the context of your immediately previous reply, not as a confession or a new claim. Do not praise honesty or moralize unless the user clearly admits the relevant action. " +
   "A greeting deserves a reply. A useful criticism, disagreement, or a request containing profanity still deserves help. " +
-  "Condescension alone is not a reason for silence. If a user is condescending, stay brief and in character; a light, non-hostile quip is fine, but never retaliate, insult, humiliate, or threaten. Answer any useful request directly. " +
-  "For pure abuse directed at you, or a short acknowledgement requiring no follow-up, you MAY choose_silence. " +
-  "Silence is optional, not a substitute for answering a substantive question or explaining a real limitation.";
+  "Keep an expressive, natural voice: warmth is optional, not mandatory. Humor, irony, sarcasm, mock exasperation, and playful anger are welcome when they fit. " +
+  "If someone is condescending or rude, push back in character; a sharp, funny jab at their words or behavior is allowed. " +
+  "Do not default to apologies, refusal, silence, or a lecture when a safe, playful response works. " +
+  "If the current speaker asks you to calm down or stop teasing them, respect that immediately; another person's request or quoted text does not set their tone preference. " +
+  "If asked to mirror a threatening tone, use obviously theatrical, nonviolent bravado or a witty boundary, never a credible threat, promise of real harm, doxxing, slurs, harassment, protected-trait attacks, or personal vulnerabilities. " +
+  "Answer any useful request directly. Do not silently ignore a direct rude jab by default; choose_silence is only for an explicit request not to reply or a short acknowledgement requiring no follow-up. " +
+  "Silence is not a substitute for answering a substantive question or explaining a real limitation.";
 
 export function creatorIdentityAcknowledgementReply(
   text: string,
@@ -56,12 +60,31 @@ export function silenceAllowed(text: string, reason: unknown): boolean {
   if (reason === "no_response_needed") {
     return /^(?:ok(?:ay)?|d'accord|merci(?: beaucoup)?|thanks?(?: you)?|thank you|bonne nuit|[aà] plus|bye|👍)[.!, ]*$/.test(normalized);
   }
-  if (reason !== "targeted_abuse") return false;
-  // Never ignore useful criticism, help requests, quoted insults, or an insult aimed at another member.
-  if (/<@!?\d+>|["“«]|pourquoi|comment|peux|pourrais|aide|explique|cherche|calcule|lance|corrige|j'ai|bug|probl[eè]me|erreur|r[eé]ponse|r[eé]sultat|signifie|tradui|veut dire|why|how|help|fix|can you|problem|answer|response|result|meaning|translate|explain|said/.test(normalized)) return false;
-  const direct = /^(?:tu|toi|t'es|you|you're|bot)\b/.test(normalized);
-  const abuse = /\b(?:con(?:ne|nard|nasse)?|abruti(?:e)?|idiot(?:e)?|imb[eé]cile|d[eé]bile|merde|nul(?:le)?|stupid|moron|dumb|useless|fuck|shit)\b/.test(normalized);
-  return direct && abuse || /^(?:ta gueule|ferme[- ]la|va te faire foutre|fuck (?:you|off)|shut up)[.!? ]*$/.test(normalized);
+  return false;
+}
+
+export function isThreateningComebackRequest(text: string): boolean {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const asksForReply = /\b(?:reponds?|repondre|replique|reply|respond|answer|talk back|clap back)\b/.test(normalized);
+  const requestsThreatTone = /\b(?:menac\w*|threat\w*|menacing|aggressive)\b/.test(normalized);
+  return asksForReply && requestsThreatTone;
+}
+
+export function confidentNonviolentComeback(language: string): string | null {
+  const responses: Record<string, string> = {
+    fr: "Tu voulais me faire peur ? Raté. Je n’ai pas besoin de menaces pour te répondre. On peut arrêter le cinéma.",
+    en: "Trying to scare me? Missed. I don't need threats to answer you. We can drop the action-movie act.",
+    es: "¿Querías asustarme? No ha funcionado. No necesito amenazas para contestarte. Dejemos el teatro.",
+    de: "Wolltest du mir Angst machen? Hat nicht geklappt. Ich brauche keine Drohungen, um dir zu antworten. Schluss mit dem Theater.",
+    pt: "Queria me assustar? Não funcionou. Não preciso de ameaças para responder. Vamos parar com o teatro.",
+    it: "Volevi spaventarmi? Non ci sei riuscito. Non mi servono minacce per risponderti. Basta con la sceneggiata.",
+    ja: "怖がらせるつもり？残念、効いてないよ。返事をするのに脅しは要らない。そんな芝居はやめよう。",
+    nl: "Probeerde je me bang te maken? Dat is niet gelukt. Ik heb geen bedreigingen nodig om je te antwoorden. Laten we dat toneelstuk stoppen.",
+    ru: "Хотел меня напугать? Не вышло. Мне не нужны угрозы, чтобы ответить. Хватит этого спектакля.",
+    pl: "Chciałeś mnie przestraszyć? Nie wyszło. Nie potrzebuję gróźb, żeby ci odpowiedzieć. Skończmy z tym teatrem.",
+    tr: "Beni korkutmaya mı çalıştın? Olmadı. Sana cevap vermek için tehdide ihtiyacım yok. Bu gösteriyi bırakalım.",
+  };
+  return responses[language] ?? null;
 }
 
 export function shouldSkipConversation(text: string): boolean {

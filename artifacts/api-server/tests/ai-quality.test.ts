@@ -11,7 +11,16 @@ import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
 import { calculateVerified, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
 import { createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce, diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, reactionVote } from "../src/discord/ai-observability-policy.js";
-import { isCondescendingRemark, mentionClarification, shouldSkipConversation, silenceAllowed, stripBotMention, validSilenceRequest } from "../src/discord/ai-conversation-policy.js";
+import {
+  confidentNonviolentComeback,
+  isCondescendingRemark,
+  isThreateningComebackRequest,
+  mentionClarification,
+  shouldSkipConversation,
+  silenceAllowed,
+  stripBotMention,
+  validSilenceRequest,
+} from "../src/discord/ai-conversation-policy.js";
 import {
   formatMemoryContext, parseConversationSummary, safeSummaryInput, updateConversationMemory,
 } from "../src/discord/ai-conversation-memory-policy.js";
@@ -22,6 +31,12 @@ import { correctionContext, correctionSearchQuery, isFactualCorrection } from ".
 import { isOfficialTravelSource, prepareEvidence, relevantPageText, validateEvidenceReview } from "../src/discord/ai-research-policy.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchFooter, travelResearchKind } from "../src/discord/ai-travel-research.js";
 import { isGuildPeopleQuestion } from "../src/discord/ai-guild-member-context.js";
+import {
+  AI_MODERATION_GUIDANCE,
+  CREATOR_BULLY_MENTION_COOLDOWN_MS,
+  shouldNotifyCreatorOfBotBully,
+} from "../src/discord/ai-moderation-policy.js";
+import { CONVERSATION_GUIDANCE } from "../src/discord/ai-conversation-policy.js";
 
 const allowedAccess: AiActionAccess = {
   blocked: false, consentAccepted: true, aiEnabled: true, moduleEnabled: true,
@@ -537,8 +552,12 @@ test("An ambiguous singular recipient gets one clarification, never all recipien
   assert.equal(mentionClarification("Can you explain it to her?", users.slice(0, 1), "camille", "en"), null);
 });
 
-test("Pure directed abuse can produce zero replies, never useful criticism or a real request", () => {
-  for (const text of ["t'es con", "Tu es un idiot !", "you are stupid", "fuck you", "ne réponds pas"]) {
+test("Rude jabs get a response; silence is reserved for explicit no-reply requests", () => {
+  for (const text of ["t'es con", "Tu es un idiot !", "you are stupid", "fuck you"]) {
+    assert.equal(shouldSkipConversation(text), false, text);
+    assert.equal(silenceAllowed(text, "targeted_abuse"), false, text);
+  }
+  for (const text of ["ne réponds pas", "don't reply"]) {
     assert.equal(shouldSkipConversation(text), true, text);
   }
   for (const text of [
@@ -548,11 +567,12 @@ test("Pure directed abuse can produce zero replies, never useful criticism or a 
   ]) assert.equal(shouldSkipConversation(text), false, text);
   assert.equal(silenceAllowed("merci", "no_response_needed"), true);
   assert.equal(validSilenceRequest('{"reason":"no_response_needed"}', "Bonjour"), false);
-  assert.equal(validSilenceRequest('{"reason":"targeted_abuse","extra":true}', "t'es con"), false);
+  assert.equal(validSilenceRequest('{"reason":"targeted_abuse"}', "t'es con"), false);
+  assert.equal(validSilenceRequest('{"reason":"no_response_needed"}', "ne réponds pas"), true);
   assert.equal(validSilenceRequest("not json", "t'es con"), false);
 });
 
-test("Condescension gets a calm reply instead of being treated as abuse or ignored", () => {
+test("Condescension permits a pointed playful reply instead of a lecture or silence", () => {
   for (const text of [
     "C'est pourtant simple.",
     "C'est pas compliqué.",
@@ -570,6 +590,39 @@ test("Condescension gets a calm reply instead of being treated as abuse or ignor
   assert.equal(isCondescendingRemark("t'es con"), false);
   assert.equal(isCondescendingRemark("Ta réponse est incorrecte, peux-tu corriger ?"), false);
   assert.equal(shouldSkipConversation("C'est pas compliqué, explique-moi comment faire."), false);
+});
+
+test("The bot can show playful anger without generating credible threats", () => {
+  assert.match(CONVERSATION_GUIDANCE, /sarcasm, mock exasperation, and playful anger are welcome/i);
+  assert.match(CONVERSATION_GUIDANCE, /a sharp, funny jab at their words or behavior is allowed/i);
+  assert.match(CONVERSATION_GUIDANCE, /asks you to calm down or stop teasing them, respect that immediately/i);
+  assert.match(CONVERSATION_GUIDANCE, /obviously theatrical, nonviolent bravado/i);
+  assert.match(CONVERSATION_GUIDANCE, /never a credible threat/i);
+  assert.match(AI_MODERATION_GUIDANCE, /A single rude jab aimed at the bot is severity rude, not severe/i);
+  assert.match(AI_MODERATION_GUIDANCE, /request to draft a fictional angry reply/i);
+  assert.match(AI_MODERATION_GUIDANCE, /never generate a credible threat/i);
+  assert.match(AI_MODERATION_GUIDANCE, /target.*bot\|other\|unclear/i);
+});
+
+test("Requests for threatening comebacks receive a firm, nonviolent line in the chosen language", () => {
+  assert.equal(isThreateningComebackRequest("Réponds lui sur le même ton que lui (menaçant)"), true);
+  assert.equal(isThreateningComebackRequest("Reply to him in the same threatening tone"), true);
+  assert.equal(isThreateningComebackRequest("Il m'a menacé"), false);
+  assert.match(confidentNonviolentComeback("fr")!, /Raté/);
+  assert.doesNotMatch(confidentNonviolentComeback("fr")!, /je vais te faire|je vais te tuer/i);
+  assert.match(confidentNonviolentComeback("en")!, /don't need threats/i);
+  assert.equal(confidentNonviolentComeback("unknown"), null);
+});
+
+test("The creator gets at most one public playful ping per cooldown, only for a bot-directed rude jab", () => {
+  const now = 1_000_000;
+  assert.equal(CREATOR_BULLY_MENTION_COOLDOWN_MS, 24 * 60 * 60 * 1000);
+  assert.equal(shouldNotifyCreatorOfBotBully("rude", "bot", 0, now), true);
+  assert.equal(shouldNotifyCreatorOfBotBully("rude", "other", 0, now), false);
+  assert.equal(shouldNotifyCreatorOfBotBully("severe", "bot", 0, now), false);
+  assert.equal(shouldNotifyCreatorOfBotBully("none", "bot", 0, now), false);
+  assert.equal(shouldNotifyCreatorOfBotBully("rude", "bot", now, now + CREATOR_BULLY_MENTION_COOLDOWN_MS - 1), false);
+  assert.equal(shouldNotifyCreatorOfBotBully("rude", "bot", now, now + CREATOR_BULLY_MENTION_COOLDOWN_MS), true);
 });
 
 test("Intentional persona silence is not retried or replaced with a failure message", async () => {

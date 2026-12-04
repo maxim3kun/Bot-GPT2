@@ -2,7 +2,13 @@ import type OpenAI from "openai";
 import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { calculateVerified, CALCULATION_INSTRUCTIONS } from "./ai-calculator.js";
 import { recordDiagnosticMetadata } from "./ai-observability-store.js";
-import { CONVERSATION_GUIDANCE, isCondescendingRemark, validSilenceRequest } from "./ai-conversation-policy.js";
+import {
+  confidentNonviolentComeback,
+  CONVERSATION_GUIDANCE,
+  isCondescendingRemark,
+  isThreateningComebackRequest,
+  validSilenceRequest,
+} from "./ai-conversation-policy.js";
 import { ecologyGuidanceFor } from "./ai-ecology-policy.js";
 import { localizeGenericSafetyRefusal } from "./ai-language-guard.js";
 import type { WebSearchResult } from "../lib/web-search.js";
@@ -16,6 +22,26 @@ type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
 
+function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
+  if (text.trim().length > 400) return false;
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[’]/g, "'").trim().toLowerCase();
+  const refusalStarts: Record<string, RegExp> = {
+    fr: /^(?:(?:desole|je suis desole)\b.{0,40})?(?:je ne peux pas|je peux pas|je ne vais pas)\b/,
+    en: /^(?:(?:sorry|i'm sorry)\b.{0,40})?(?:i can't|i cannot|i can not|i am unable to)\b/,
+    es: /^(?:(?:lo siento)\b.{0,40})?(?:no puedo|no voy a)\b/,
+    de: /^(?:(?:tut mir leid)\b.{0,40})?(?:ich kann nicht|ich werde nicht)\b/,
+    pt: /^(?:(?:desculpe|sinto muito)\b.{0,40})?(?:nao posso|nao vou)\b/,
+    it: /^(?:(?:mi dispiace)\b.{0,40})?(?:non posso|non posso aiutare)\b/,
+    ja: /^(?:申し訳|できません|できない)/,
+    nl: /^(?:(?:sorry)\b.{0,40})?(?:ik kan niet|ik wil niet)\b/,
+    ru: /^(?:(?:извините)\b.{0,40})?(?:я не могу|я не буду)/,
+    pl: /^(?:(?:przepraszam)\b.{0,40})?(?:nie moge|nie bede)/,
+    tr: /^(?:(?:uzgunum)\b.{0,40})?(?:yardimci olamam|bunu yapamam)/,
+  };
+  return refusalStarts[language]?.test(normalized) ?? false;
+}
+
 /** The model gets a bounded calculator, never command execution or arbitrary code. */
 export async function createReliableCompletion(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
   const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], ...request } = params;
@@ -27,7 +53,7 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
       "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
       "Never claim that a route calculation or a real-time lookup occurred when it did not.\n" +
       (isCondescendingRemark(currentUserText ?? "")
-        ? "The current message includes condescension. Give a short, calm response in the active persona's voice; a mild, non-hostile quip is allowed. Never attack the user. If the message also contains a useful question or request, answer it directly rather than focusing on the tone.\n"
+        ? "The current message includes condescension. Give a short response in the active persona's voice; a dry, pointed, playful reply is allowed. Keep any jab about the wording or behavior, not the person's worth. If there is a useful question or request, answer it directly rather than focusing only on tone.\n"
         : "") +
       ecologyGuidanceFor(correction?.question ?? currentUserText ?? "") }, ...params.messages,
   ];
@@ -53,10 +79,10 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
         type: "function" as const,
         function: {
           name: "choose_silence",
-          description: "Choose zero messages for pure abuse directed at you or a short acknowledgement with nothing to answer. Never for a question, greeting, useful criticism or model failure.",
+          description: "Choose zero messages only when the user explicitly asked for no reply, or sent a short acknowledgement with nothing to answer. Rudeness is not a reason for silence.",
           parameters: {
             type: "object", additionalProperties: false, required: ["reason"],
-            properties: { reason: { type: "string", enum: ["targeted_abuse", "no_response_needed"] } },
+            properties: { reason: { type: "string", enum: ["no_response_needed"] } },
           },
         },
       }] : [])], parallel_tool_calls: false } : {}),
@@ -74,12 +100,23 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
         responseLanguage ?? "fr",
         Boolean(assistantMessage.refusal),
       );
-      if (localizedRefusal) {
+      const wantsFirmComeback = Boolean(currentUserText && isThreateningComebackRequest(currentUserText));
+      const refusalText = assistantMessage.content ?? assistantMessage.refusal ?? "";
+      const refusalForComeback = wantsFirmComeback && (
+        Boolean(assistantMessage.refusal) ||
+        Boolean(localizedRefusal) ||
+        beginsWithShortSafetyRefusal(refusalText, responseLanguage ?? "fr")
+      );
+      if (localizedRefusal || refusalForComeback) {
+        const directComeback = wantsFirmComeback
+          ? confidentNonviolentComeback(responseLanguage ?? "fr")
+          : null;
+        const reply = directComeback ?? localizedRefusal!;
         return {
           ...completion,
           verifiedCalculations,
           choices: completion.choices.map((item) => item.message
-            ? { ...item, message: { ...item.message, content: localizedRefusal } }
+            ? { ...item, message: { ...item.message, content: reply } }
             : item),
         };
       }

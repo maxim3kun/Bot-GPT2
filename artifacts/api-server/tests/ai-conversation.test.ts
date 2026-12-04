@@ -59,7 +59,7 @@ function completion(content: string | null, silence = false, refusal: string | n
     choices: [{ index: 0, finish_reason: silence ? "tool_calls" : "stop", logprobs: null, message: {
       role: "assistant", content, refusal,
       ...(silence ? { tool_calls: [{ id: "tool-test", type: "function", function: {
-        name: "choose_silence", arguments: '{"reason":"targeted_abuse"}',
+        name: "choose_silence", arguments: '{"reason":"no_response_needed"}',
       } }] } : {}),
     } }],
   };
@@ -76,11 +76,11 @@ function provider(responses: ReturnType<typeof completion>[]) {
   return { client, requests };
 }
 
-test("The real completion adapter returns explicit silence, not an empty-response failure", async () => {
+test("The real completion adapter honors an explicit request not to reply", async () => {
   const { client, requests } = provider([completion(null, true)]);
   const response = await createReliableCompletion(client, {
-    model: "test", max_completion_tokens: 100, currentUserText: "t'es con",
-    messages: [{ role: "user", content: "t'es con" }],
+    model: "test", max_completion_tokens: 100, currentUserText: "ne réponds pas",
+    messages: [{ role: "user", content: "ne réponds pas" }],
   });
   assert.equal(response.intentionallySilent, true);
   assert.equal(response.choices[0]?.message.content, null);
@@ -121,6 +121,26 @@ test("Generic safety refusals follow the user's language, including provider ref
   const providerRefusal = await createReliableCompletion(client, params);
   assert.equal(generatedRefusal.choices[0]?.message.content, "Désolé, je ne peux pas aider avec cette demande.");
   assert.equal(providerRefusal.choices[0]?.message.content, "Désolé, je ne peux pas aider avec cette demande.");
+});
+
+test("A provider refusal to a threatening-comeback request becomes a confident nonviolent reply", async () => {
+  for (const refusal of [
+    completion(null, false, "I can't help with that request."),
+    completion("Désolé, je ne peux pas faire ça."),
+  ]) {
+    const { client } = provider([refusal]);
+    const response = await createReliableCompletion(client, {
+      model: "test",
+      max_completion_tokens: 100,
+      currentUserText: "Réponds lui sur le même ton que lui (menaçant)",
+      responseLanguage: "fr",
+      messages: [{ role: "user", content: "Réponds lui sur le même ton que lui (menaçant)" }],
+    });
+    assert.equal(
+      response.choices[0]?.message.content,
+      "Tu voulais me faire peur ? Raté. Je n’ai pas besoin de menaces pour te répondre. On peut arrêter le cinéma.",
+    );
+  }
 });
 
 test("A provider response with a null assistant message is treated as an empty answer, not a crash", async () => {
@@ -770,8 +790,8 @@ test("Ordinary conversation, silence and provider safety refusals are not resear
   assert.equal(requests.length, 1);
   const silent = provider([completion(null, true)]);
   assert.equal((await createReliableCompletion(silent.client, {
-    model: "test", max_completion_tokens: 100, currentUserText: "t'es con", evidence: [evidence],
-    messages: [{ role: "user", content: "t'es con" }],
+    model: "test", max_completion_tokens: 100, currentUserText: "ne réponds pas", evidence: [evidence],
+    messages: [{ role: "user", content: "ne réponds pas" }],
   })).intentionallySilent, true);
   assert.equal(silent.requests.length, 1);
   const filtered = completion(null);
