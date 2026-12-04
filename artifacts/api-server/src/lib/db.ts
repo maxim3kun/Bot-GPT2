@@ -360,6 +360,10 @@ export function getCustomBotCommandsCollection<T extends import("mongodb").Docum
 export function getConversationMemoryCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("ai_conversation_memory") ?? null;
 }
+/** Encrypted per-author, per-server playful-banter markers; never stores message text. */
+export function getAiBanterMemoryCollection<T extends import("mongodb").Document>(): Collection<T> | null {
+  return db?.collection<T>("ai_banter_memory") ?? null;
+}
 /** Encrypted owner-managed FAQ entries and enum-only bot style preferences. */
 export function getAiOwnerKnowledgeCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("ai_owner_knowledge") ?? null;
@@ -526,6 +530,7 @@ export async function connectDb(): Promise<void> {
     foodHistoryCol = db.collection<FoodHistoryDoc>("food_history");
     aiConsentCol = db.collection("ai_consent");
     aiMemoryCol = db.collection<AiMemoryDoc>("ai_memory");
+    await db.collection("ai_banter_memory").createIndex({ guildKey: 1 });
     aiPersonasCol = db.collection<AiPersonaDoc>("ai_personas");
     aiPersonaSessionsCol = db.collection<AiPersonaSessionDoc>("ai_persona_sessions");
     aiPersonaPublicProfilesCol = db.collection<AiPersonaPublicProfileDoc>("ai_persona_public_profiles");

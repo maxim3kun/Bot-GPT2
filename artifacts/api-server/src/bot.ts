@@ -91,6 +91,7 @@ import {
 } from "./discord/ai-conversation-policy.js";
 import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from "./discord/ai-speaker-context.js";
 import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
+import { hasPlayfulGrudge } from "./discord/ai-banter-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
@@ -533,6 +534,11 @@ export function startBot(): void {
       return;
     }
 
+    let alreadyModerated = false;
+    if (openai && await hasPlayfulGrudge(message.guildId, message.author.id)) {
+      if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+      alreadyModerated = true;
+    }
     if (shouldSkipConversation(stripMentions(prompt))) return;
     if (await clarifyMentionedRecipient(message, prompt, aiResponseLang)) return;
     if (isPornographicSiteListRequest(prompt)) {
@@ -553,9 +559,8 @@ export function startBot(): void {
 
     let multiIntent = classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
-    let alreadyModerated = false;
     if (openai && isPotentialMixedRequest(prompt)) {
-      if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+      if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
       const resolved = await resolveMixedRequestWithGemini(message, prompt, aiResponseLang, multiIntent);
       if (resolved.handled) return;
@@ -2048,8 +2053,8 @@ export function startBot(): void {
       if (!userText) { await message.reply("Hey! 👋 Send me a message and I'll do my best to help!"); return; }
       if (await handleNaturalServerAdminRequest(message, client, userText)) return;
       if (await handleNaturalCustomCommandRequest(message, userText)) return;
-      if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
+      if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
       if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
         await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
@@ -2205,8 +2210,13 @@ export function startBot(): void {
     if (!isDm && botId && isBotMentioned(message, botId)) {
       const userText = stripMentions(content);
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
-      if (await handleExplicitMemoryRequest(message, userText, botId)) return;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
+      if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
+      let alreadyModerated = false;
+      if (openai && await hasPlayfulGrudge(message.guildId, message.author.id)) {
+        if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+        alreadyModerated = true;
+      }
       const identityAcknowledgement = creatorIdentityAcknowledgementReply(
         userText, getAiHistory(conversationKey(message)), aiResponseLang, isBotOwner(message.author.id),
       );
@@ -2232,9 +2242,8 @@ export function startBot(): void {
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       let multiIntent = classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      let alreadyModerated = false;
       if (openai && isPotentialMixedRequest(userText)) {
-        if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+        if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
         const resolved = await resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent);
         if (resolved.handled) return;
@@ -2287,9 +2296,9 @@ export function startBot(): void {
       }
       try {
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
-        // Moderation is scoped to messages that need an AI response. Direct
-        // greetings, time lookups and unsupported actions never need a
-        // classifier call.
+        // Normally only AI answers need a moderation check. An active playful
+        // memory also checks deterministic routes so an apology or stop request
+        // can clear that state immediately.
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         if (multiIntent?.transportQuery) {
           transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);

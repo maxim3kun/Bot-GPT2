@@ -8,13 +8,16 @@ import { logger } from "../lib/logger.js";
 import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { USER_LANG_NAMES, type UserLang } from "./user-lang-store.js";
 import { DISCORD_OWNER_ID } from "./owner.js";
+import { clearPlayfulGrudgeForRepair, recordPlayfulGrudge } from "./ai-banter-memory.js";
 import { AI_MODERATION_GUIDANCE, shouldNotifyCreatorOfBotBully } from "./ai-moderation-policy.js";
+import type { BanterRepair, BanterTarget } from "./ai-banter-memory-policy.js";
 
 type ModerationSeverity = "none" | "rude" | "severe";
 
 interface ModerationDecision {
   severity: ModerationSeverity;
-  target: "bot" | "other";
+  target: BanterTarget;
+  repair: BanterRepair;
   reply: string;
   reactions: string[];
 }
@@ -35,17 +38,21 @@ function parseDecision(content: string): ModerationDecision {
     const jsonEnd = content.lastIndexOf("}");
     const parsed = JSON.parse(content.slice(jsonStart, jsonEnd + 1)) as Partial<ModerationDecision>;
     const severity = parsed.severity === "severe" || parsed.severity === "rude" ? parsed.severity : "none";
+    const target: BanterTarget = parsed.target === "bot" || parsed.target === "other" || parsed.target === "unclear"
+      ? parsed.target : "unclear";
+    const repair: BanterRepair = parsed.repair === "apology" || parsed.repair === "stop" ? parsed.repair : "none";
     const reactions = Array.isArray(parsed.reactions)
       ? parsed.reactions.filter((value): value is string => typeof value === "string" && ALLOWED_REACTIONS.has(value)).slice(0, 2)
       : [];
     return {
       severity,
-      target: parsed.target === "bot" ? "bot" : "other",
+      target,
+      repair,
       reply: typeof parsed.reply === "string" ? parsed.reply.trim().slice(0, 1500) : "",
       reactions,
     };
   } catch {
-    return { severity: "none", target: "other", reply: "", reactions: [] };
+    return { severity: "none", target: "unclear", repair: "none", reply: "", reactions: [] };
   }
 }
 
@@ -109,7 +116,7 @@ async function applySafetyActions(message: Message, decision: ModerationDecision
   // reply: otherwise a harmless "bonjour" can receive an emoji and then be
   // silently ignored. Only a severe decision is allowed to take over the
   // conversation.
-  if (decision.severity === "rude") {
+  if (decision.severity === "rude" && decision.repair === "none") {
     await notifyCreatorOfBotBully(message, decision, language);
     return;
   }
@@ -169,10 +176,14 @@ export async function moderateMentionedMessage(message: Message, openai: OpenAI,
     });
     incrementGroqCalls();
     const decision = parseDecision(response.choices[0]?.message?.content ?? "");
+    await clearPlayfulGrudgeForRepair(message.guildId, message.author.id, decision.repair);
     if (decision.severity === "none") {
       // Ignore any stray reply/reaction fields from the classifier. A
       // non-aggressive message must continue through the normal AI handler.
       return false;
+    }
+    if (decision.severity === "rude" && decision.target === "bot" && decision.repair === "none") {
+      await recordPlayfulGrudge(message.guildId, message.author.id, decision.severity, decision.target);
     }
     await applySafetyActions(message, decision, language);
     // "rude" can receive a reaction, but still gets a normal AI response.

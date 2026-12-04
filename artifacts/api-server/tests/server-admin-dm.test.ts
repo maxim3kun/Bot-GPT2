@@ -120,6 +120,7 @@ test("owner server settings help lists the additional supported tools", async ()
   assert.match(help, /prefix <préfixe/u);
   assert.match(help, /voicechannels/u);
   assert.match(help, /admin-channel/u);
+  assert.match(help, /memory status\|auto on\|off/u);
 });
 
 test("owner can access a selected server without being a member or admin", async () => {
@@ -162,6 +163,16 @@ test("invalid server language and prefix are rejected before any update", async 
 
   assert.match(replies[0] ?? "", /langue prise en charge/u);
   assert.match(replies[1] ?? "", /1 à 3 caractères/u);
+});
+
+test("owner memory setting rejects an unsupported action instead of changing the server", async () => {
+  const { guild } = fakeGuild({ id: "333333333333333333" });
+  const client = fakeClient([guild]);
+  const { message, replies } = fakeMessage();
+
+  await handleServerAdminDmCommand(message, client, [guild.id, "memory", "auto", "maybe"]);
+
+  assert.match(replies[0] ?? "", /memory status.*memory auto on\|off/u);
 });
 
 test("owner listing includes every server fetched for the bot", async () => {

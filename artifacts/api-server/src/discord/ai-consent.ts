@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Message, type ButtonInteraction } from "discord.js";
 import { logger } from "../lib/logger.js";
-import type { UserLang } from "./user-lang-store.js";
+import { isValidUserLang, type UserLang } from "./user-lang-store.js";
 
 let _col: { findOne: Function; updateOne: Function } | null = null;
 async function getCol() {
@@ -13,7 +13,8 @@ async function getCol() {
 }
 
 type ConsentStatus = "accepted" | "declined" | "unknown";
-const AI_CONSENT_VERSION = 6;
+export const AI_CONSENT_VERSION = 7;
+export const AI_CONSENT_PAGE_COUNT = 3;
 type ConsentDoc = {
   userId: string;
   status: ConsentStatus;
@@ -225,21 +226,55 @@ export async function resetConsent(userId: string): Promise<void> {
   }
 }
 
-export function buildConsentPrompt(language: UserLang = "en"): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {
+export function buildConsentPrompt(
+  userId: string,
+  language: UserLang = "en",
+  requestedPage = 0,
+): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {
   const isFrench = language === "fr";
+  const page = Number.isFinite(requestedPage)
+    ? Math.max(0, Math.min(AI_CONSENT_PAGE_COUNT - 1, Math.trunc(requestedPage)))
+    : 0;
+  const pageCopy = isFrench
+    ? [
+      "**Réponses et fournisseurs**\nLe texte nécessaire à ta demande est transmis à **Groq**. Pour séparer certaines demandes mélangées difficiles, seul le texte de la demande actuelle peut être transmis à **Google Gemini**, après une autorisation distincte. Les questions directes `!gemini` ont aussi leur propre autorisation : le texte, ton nom affiché sur Discord et l’heure UTC peuvent lui être envoyés. Ces autorisations Gemini ne sont pas incluses dans ce consentement.",
+      "**Images, voix et recherches**\nSi tu demandes une image, sa description est envoyée à **Cloudflare Workers AI**, ou à **Hugging Face** en secours si configuré; Gemini ne génère pas d’images. Le chat vocal ne s’active que si tu le demandes avec `!voice chat on`; l’extrait audio part à **Groq** pour transcription et n’est pas conservé par le bot. Les réponses vocales peuvent transmettre le texte à **Google Traduction**. Une recherche peut analyser jusqu’à 100 messages récents accessibles à toi et au bot. Le bot ne conserve pas les messages bruts.",
+      "**Mémoire**\nCe consentement IA n’active pas la mémoire. `!ai remember` enregistre seulement l’information que tu demandes explicitement de retenir; `!ai memory auto on` active les résumés personnels chiffrés, désactivables avec `!ai memory auto off`. Les notes et résumés personnels sont isolés par auteur et par serveur; `!ai forget all` les efface. Un administrateur peut activer les notes collectives avec `!ai server memory auto on`; dans ce cas, une insulte légère clairement dirigée contre le bot peut créer un marqueur chiffré par membre, sans conserver la phrase. Il disparaît sur excuse, demande d’arrêter ou désactivation. Une critique utile n’est pas une rancune. Les souvenirs et profils de persona sont chiffrés; l’apprentissage d’un persona demande son propre accord.",
+    ]
+    : [
+      "**AI replies and providers**\nThe text needed for your request is sent to **Groq**. To split some difficult mixed requests, only the current request text may be sent to **Google Gemini**, after separate permission. Direct `!gemini` questions also need their own permission; the question text, your Discord display name, and its UTC timestamp may be sent. These Gemini permissions are not included in this consent.",
+      "**Images, voice, and research**\nIf you request an image, its description is sent to **Cloudflare Workers AI**, or to **Hugging Face** as a fallback if configured; Gemini does not generate images. Voice chat starts only if you enable it with `!voice chat on`; its audio clip is sent to **Groq** for transcription and is not kept by the bot. Voice replies may send text to **Google Translate**. Research may analyze up to 100 recent messages accessible to you and the bot. The bot does not keep raw messages.",
+      "**Memory**\nThis AI consent does not turn memory on. `!ai remember` stores only information you explicitly ask it to remember; `!ai memory auto on` enables encrypted personal summaries, which you can disable with `!ai memory auto off`. Personal notes and summaries are separated by author and server; `!ai forget all` erases them. A server admin can enable collective notes with `!ai server memory auto on`; then a clear, mild insult directed at the bot may create an encrypted per-member marker without storing the wording. It clears after an apology, a request to stop, or when memory is disabled. Useful criticism is not a grudge. Persona memories and profiles are encrypted; persona learning needs separate permission.",
+    ];
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
-    .setTitle(isFrench ? "🤖 Fonction IA — consentement" : "🤖 AI Feature — One-time Consent")
-    .setDescription(
-      isFrench
-        ? "Le texte nécessaire à ta demande sera transmis à **Groq**. Pour séparer certaines demandes mélangées difficiles, le texte pourra aussi être envoyé à **Google Gemini**, mais uniquement si tu l’autorises séparément; sinon le bot continue avec son découpage local et Groq. Gemini ne reçoit ni tes souvenirs privés ni l’historique des conversations pour ce routage. Si tu demandes une image, sa description sera transmise à **Cloudflare Workers AI**, ou à **Hugging Face** en secours si configuré. Le chat vocal n’écoute que les membres qui l’activent avec `!voice chat on`; leur extrait audio est envoyé à **Groq** pour transcription et n’est pas conservé par le bot. Si tu actives les réponses vocales, le texte de la réponse peut être envoyé à **Google Traduction** pour la synthèse vocale. Une analyse peut inclure jusqu’à 100 messages récents accessibles à toi et au bot. Les messages bruts ne sont pas conservés. Les profils de persona et leurs fiches visuelles sont conservés chiffrés dans MongoDB. Si tu confirmes séparément l’apprentissage d’un persona, ses résumés de mémoire sont aussi chiffrés.\n\nAcceptes-tu d’utiliser les fonctions IA ?"
-        : "The text needed for your request will be sent to **Groq**. To split some difficult mixed requests, the request text may also be sent to **Google Gemini**, but only if you separately allow it; otherwise the bot keeps using local routing and Groq. Gemini does not receive your private memories or conversation history for this routing. If you request an image, its description will be sent to **Cloudflare Workers AI**, or to **Hugging Face** as a fallback if configured. Voice chat listens only to members who enable it with `!voice chat on`; their audio clips are sent to **Groq** for transcription and are not kept by the bot. If you enable voice replies, reply text may be sent to **Google Translate** for speech synthesis. An analysis may include up to 100 recent messages accessible to you and the bot. Raw messages are not stored. Persona profiles and their visual references are stored encrypted in MongoDB. If you separately confirm persona learning, its memory summaries are encrypted as well.\n\nDo you agree to use AI features?",
-    )
-    .setFooter({ text: isFrench ? "Ton choix est enregistré. Utilise !ai reset pour le modifier." : "Your choice is saved. Use !ai reset to change it later." });
+    .setTitle(isFrench
+      ? `🤖 Fonctions IA — consentement (${page + 1}/${AI_CONSENT_PAGE_COUNT})`
+      : `🤖 AI features — consent (${page + 1}/${AI_CONSENT_PAGE_COUNT})`)
+    .setDescription(`${pageCopy[page]}\n\n${isFrench ? "Acceptes-tu d’utiliser les fonctions IA ?" : "Do you agree to use AI features?"}`)
+    .setFooter({ text: isFrench
+      ? `Page ${page + 1}/${AI_CONSENT_PAGE_COUNT}. Tu peux répondre oui ou non sans lire les autres pages. Utilise !ai reset pour changer ton choix.`
+      : `Page ${page + 1}/${AI_CONSENT_PAGE_COUNT}. You can accept or decline without reading the other pages. Use !ai reset to change your choice.` });
 
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`ai_consent:yes:${language}:${AI_CONSENT_VERSION}`).setLabel(isFrench ? "✅ Oui, activer" : "✅ Yes, enable AI").setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`ai_consent:no:${language}:${AI_CONSENT_VERSION}`).setLabel(isFrench ? "❌ Non merci" : "❌ No thanks").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`ai_consent:page:${language}:${AI_CONSENT_VERSION}:${userId}:${Math.max(0, page - 1)}`)
+      .setLabel(isFrench ? "◀ Précédent" : "◀ Previous")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(page === 0),
+    new ButtonBuilder()
+      .setCustomId(`ai_consent:page:${language}:${AI_CONSENT_VERSION}:${userId}:${Math.min(AI_CONSENT_PAGE_COUNT - 1, page + 1)}`)
+      .setLabel(isFrench ? "Suivant ▶" : "Next ▶")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(page === AI_CONSENT_PAGE_COUNT - 1),
+    new ButtonBuilder()
+      .setCustomId(`ai_consent:yes:${language}:${AI_CONSENT_VERSION}:${userId}`)
+      .setLabel(isFrench ? "✅ Oui" : "✅ Yes")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`ai_consent:no:${language}:${AI_CONSENT_VERSION}:${userId}`)
+      .setLabel(isFrench ? "❌ Non" : "❌ No")
+      .setStyle(ButtonStyle.Danger),
   );
   return { embeds: [embed], components: [row] };
 }
@@ -348,24 +383,6 @@ export async function handleGeminiDirectConsentButton(interaction: ButtonInterac
   });
 }
 
-export function buildMemoryConsentPrompt(userId: string): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {
-  const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
-    .setTitle("🧠 Mémoire personnalisée — consentement")
-    .setDescription(
-      "Veux-tu autoriser l’enregistrement de **ce que tu demandes explicitement de retenir** ?\n\n" +
-      "Les souvenirs sont chiffrés dans MongoDB, séparés par serveur, et visibles uniquement par toi. " +
-      "Le bot ne mémorise rien automatiquement.",
-    )
-    .setFooter({ text: "Tu peux supprimer ta mémoire avec !ai forget all." });
-
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`ai_memory_consent:yes:${userId}`).setLabel("✅ Oui, autoriser").setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`ai_memory_consent:no:${userId}`).setLabel("❌ Non merci").setStyle(ButtonStyle.Danger),
-  );
-  return { embeds: [embed], components: [row] };
-}
-
 export async function applyConsentRequirement(
   message: Message,
   status: ConsentStatus,
@@ -373,7 +390,7 @@ export async function applyConsentRequirement(
 ): Promise<boolean> {
   if (status === "accepted") return true;
   if (status === "declined") return false;
-  await message.reply(buildConsentPrompt(language));
+  await message.reply(buildConsentPrompt(message.author.id, language));
   return false;
 }
 
@@ -381,22 +398,67 @@ export async function requireConsent(message: Message, language: UserLang = "en"
   return applyConsentRequirement(message, await getConsent(message.author.id), language);
 }
 
-export async function requireMemoryConsent(message: Message): Promise<boolean> {
+export async function requireMemoryConsent(message: Message, language: UserLang = "en"): Promise<boolean> {
+  if (!await requireConsent(message, language)) return false;
   const status = await getMemoryConsent(message.author.id);
   if (status === "accepted") return true;
   if (status === "declined") {
-    await message.reply("🚫 Tu as refusé la mémoire personnalisée. Utilise `!ai memory reset` si tu veux changer ce choix.");
+    await message.reply(language === "fr"
+      ? "🚫 Tu as désactivé la mémoire personnelle. Utilise `!ai memory auto on` si tu veux la réactiver."
+      : "🚫 Personal memory is disabled for you. Use `!ai memory auto on` if you want to re-enable it.");
     return false;
   }
-  await message.reply(buildMemoryConsentPrompt(message.author.id));
-  return false;
+  // The explicit remember command or auto-memory activation is the user's
+  // memory choice; the general AI consent is the only consent message.
+  await setMemoryConsent(message.author.id, "accepted");
+  return true;
 }
 
 export async function handleConsentButton(interaction: ButtonInteraction): Promise<void> {
-  const [, action, languageTag, consentVersion] = interaction.customId.split(":");
-  const isFrench = languageTag === "fr";
-  if (action === "yes" && consentVersion !== String(AI_CONSENT_VERSION)) {
-    const currentPrompt = buildConsentPrompt(isFrench ? "fr" : "en");
+  const [, action, languageTag, consentVersion, requestedBy, requestedPage] = interaction.customId.split(":");
+  const language: UserLang = isValidUserLang(languageTag ?? "") ? languageTag as UserLang : "en";
+  const isFrench = language === "fr";
+
+  // Old consent messages were not tied to a user. Convert them to a fresh,
+  // user-bound prompt rather than applying somebody else's choice.
+  if (!requestedBy) {
+    await interaction.update(buildConsentPrompt(interaction.user.id, language));
+    return;
+  }
+  if (requestedBy !== interaction.user.id) {
+    await interaction.reply({
+      content: isFrench ? "❌ Ce consentement ne t’est pas destiné." : "❌ This consent prompt is not for you.",
+      ephemeral: true,
+    });
+    return;
+  }
+
+  if (action === "page") {
+    if (consentVersion !== String(AI_CONSENT_VERSION)) {
+      await interaction.update(buildConsentPrompt(interaction.user.id, language));
+      return;
+    }
+    const page = Number(requestedPage);
+    if (!Number.isInteger(page) || page < 0 || page >= AI_CONSENT_PAGE_COUNT) {
+      await interaction.reply({
+        content: isFrench ? "❌ Cette page de consentement n’existe pas." : "❌ That consent page does not exist.",
+        ephemeral: true,
+      });
+      return;
+    }
+    await interaction.update(buildConsentPrompt(interaction.user.id, language, page));
+    return;
+  }
+
+  if (action !== "yes" && action !== "no") {
+    await interaction.reply({
+      content: isFrench ? "❌ Cette action de consentement n’existe pas." : "❌ That consent action does not exist.",
+      ephemeral: true,
+    });
+    return;
+  }
+  if (consentVersion !== String(AI_CONSENT_VERSION)) {
+    const currentPrompt = buildConsentPrompt(interaction.user.id, language);
     await interaction.update({
       embeds: currentPrompt.embeds,
       components: currentPrompt.components,
@@ -423,22 +485,12 @@ export async function handleConsentButton(interaction: ButtonInteraction): Promi
 }
 
 export async function handleMemoryConsentButton(interaction: ButtonInteraction): Promise<void> {
-  const [, action, requestedBy] = interaction.customId.split(":");
+  const [, , requestedBy] = interaction.customId.split(":");
   if (requestedBy !== interaction.user.id) {
     await interaction.reply({ content: "❌ Cette demande de consentement ne t’est pas destinée.", ephemeral: true });
     return;
   }
-  if (action === "yes") {
-    await setMemoryConsent(interaction.user.id, "accepted");
-    await interaction.update({
-      embeds: [new EmbedBuilder().setColor(0x57f287).setDescription("✅ **Mémoire personnalisée autorisée.** Relance ta commande `!ai remember ...`.")],
-      components: [],
-    });
-  } else {
-    await setMemoryConsent(interaction.user.id, "declined");
-    await interaction.update({
-      embeds: [new EmbedBuilder().setColor(0xed4245).setDescription("❌ **Mémoire personnalisée désactivée.** Rien ne sera enregistré.")],
-      components: [],
-    });
-  }
+  // Finish any older, separate memory prompt by replacing it with the current
+  // paginated AI consent instead of asking a second consent question.
+  await interaction.update(buildConsentPrompt(interaction.user.id, "fr"));
 }

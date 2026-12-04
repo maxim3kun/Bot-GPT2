@@ -397,7 +397,7 @@ export async function handleTranslationButton(
     if (consent !== "accepted") {
       pending.delete(request.id);
       await interaction.reply({
-        ...buildConsentPrompt(request.language),
+        ...buildConsentPrompt(interaction.user.id, request.language),
         ephemeral: true,
       });
       return;

@@ -95,7 +95,7 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
 
     case "gemini":
     case "ai": {
-      const memoryHandled = command === "ai" ? await handleAiMemoryCommand(message, args) : false;
+      const memoryHandled = command === "ai" ? await handleAiMemoryCommand(message, args, responseLang) : false;
       if (memoryHandled) return true;
       if (command === "ai" && await handleAiCustomCommand(message, args)) return true;
       const subcommand = command === "gemini" ? "gemini" : args.shift()?.toLowerCase();

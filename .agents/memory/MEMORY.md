@@ -14,7 +14,7 @@
 - [Controlled AI actions](ai-action-authorization.md) — Explicit ordinary requests run without extra confirmation; preserve permissions, feature settings and the existing general AI consent.
 - [Scoped Gemini consent](gemini-consent-scopes.md) — Consent to automatic mixed-request routing does not authorize direct Gemini answers; keep those approvals independent.
 - [AI feedback and diagnostics](ai-feedback-and-diagnostics.md) — Reaction ratings and twice-daily private owner summaries; metadata only, no automatic model retraining or repeated DMs.
-- [User conversation memory](user-conversation-memory.md) — Opt-in encrypted summaries, participant identity, clarification and intentional silence without ignoring useful criticism.
+- [User conversation memory](user-conversation-memory.md) — One paginated AI consent discloses memory; explicit memory actions activate it, and server-scoped teasing markers never store quotes.
 - [Node test runner](node-test-runner.md) — Cached external-package node:test bundles need direct execution rather than CLI discovery inside node_modules.
 - [Research evidence review](research-evidence-review.md) — Prefer supported partial replies; recheck objections without automatic agreement, and keep private history out of public search.
 - [Image provider contracts](image-provider-contracts.md) — Trust strict model schemas over conflicting examples; a generic image test does not validate persona-specific requests.

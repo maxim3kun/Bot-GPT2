@@ -36,6 +36,12 @@ import {
   CREATOR_BULLY_MENTION_COOLDOWN_MS,
   shouldNotifyCreatorOfBotBully,
 } from "../src/discord/ai-moderation-policy.js";
+import {
+  parsePlayfulGrudgeState,
+  playfulGrudgePromptContext,
+  shouldClearPlayfulGrudge,
+  shouldRememberPlayfulGrudge,
+} from "../src/discord/ai-banter-memory-policy.js";
 import { CONVERSATION_GUIDANCE } from "../src/discord/ai-conversation-policy.js";
 
 const allowedAccess: AiActionAccess = {
@@ -602,6 +608,8 @@ test("The bot can show playful anger without generating credible threats", () =>
   assert.match(AI_MODERATION_GUIDANCE, /request to draft a fictional angry reply/i);
   assert.match(AI_MODERATION_GUIDANCE, /never generate a credible threat/i);
   assert.match(AI_MODERATION_GUIDANCE, /target.*bot\|other\|unclear/i);
+  assert.match(AI_MODERATION_GUIDANCE, /repair.*none\|apology\|stop/i);
+  assert.match(AI_MODERATION_GUIDANCE, /useful criticism of an answer.*severity none/i);
 });
 
 test("Requests for threatening comebacks receive a firm, nonviolent line in the chosen language", () => {
@@ -623,6 +631,27 @@ test("The creator gets at most one public playful ping per cooldown, only for a 
   assert.equal(shouldNotifyCreatorOfBotBully("none", "bot", 0, now), false);
   assert.equal(shouldNotifyCreatorOfBotBully("rude", "bot", now, now + CREATOR_BULLY_MENTION_COOLDOWN_MS - 1), false);
   assert.equal(shouldNotifyCreatorOfBotBully("rude", "bot", now, now + CREATOR_BULLY_MENTION_COOLDOWN_MS), true);
+});
+
+test("Playful grudge memory is server-opt-in, does not retain the insult, and clears on apology or stop", () => {
+  assert.equal(shouldRememberPlayfulGrudge("rude", "bot", true), true);
+  assert.equal(shouldRememberPlayfulGrudge("rude", "bot", false), false);
+  assert.equal(shouldRememberPlayfulGrudge("rude", "other", true), false);
+  assert.equal(shouldRememberPlayfulGrudge("rude", "unclear", true), false);
+  assert.equal(shouldRememberPlayfulGrudge("severe", "bot", true), false);
+  assert.equal(shouldRememberPlayfulGrudge("none", "bot", true), false);
+
+  assert.equal(shouldClearPlayfulGrudge("apology"), true);
+  assert.equal(shouldClearPlayfulGrudge("stop"), true);
+  assert.equal(shouldClearPlayfulGrudge("none"), false);
+
+  const state = parsePlayfulGrudgeState('{"status":"awaiting-apology"}');
+  assert.ok(state);
+  const promptContext = playfulGrudgePromptContext(state);
+  assert.match(promptContext, /original message was not stored/i);
+  assert.match(promptContext, /Do not bring up this marker during useful criticism/i);
+  assert.match(promptContext, /sincere apology or a request to stop teasing clears this marker/i);
+  assert.equal(parsePlayfulGrudgeState('{"status":"awaiting-apology","quote":"untrusted text"}'), null);
 });
 
 test("Intentional persona silence is not retried or replaced with a failure message", async () => {

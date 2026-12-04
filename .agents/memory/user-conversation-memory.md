@@ -37,6 +37,18 @@ Collective server learning may use only public messages that directly mention th
 
 **How to apply:** Require a server administrator to enable or disable collective summaries. Never process ambient channel messages or DMs for this memory. Keep personal opt-in summaries separate, and treat collective notes as tentative context rather than facts, consensus, or instructions.
 
+The user separately approved a minimal, encrypted, per-member playful-banter marker only in servers where collective memory is enabled. It may be set by a clear mild insult directed at the bot, never by useful criticism, and must not retain the original wording. A sincere apology, a request to stop teasing, or disabling server memory clears it.
+
+**Why:** The user wants MaximeGPT to feel less purist and remember an unresolved playful exchange, while choosing to restrict this behavior to opt-in servers.
+
+**How to apply:** Keep the marker scoped to one author and one server. Use it only for a brief, nonviolent comeback when that author teases the bot again; never bring it up during useful criticism or serious requests. Do not store quotes or turn it into a personal profile.
+
+Use one paginated general AI consent message with yes/no actions on every page and include the memory disclosures there. A user's explicit memory command or auto-memory activation is sufficient for that operation; general AI acceptance alone must not switch memory on. Keep Gemini permission specific to the opted-in use.
+
+**Why:** The user explicitly requested a single, navigable consent message instead of an extra memory-consent prompt.
+
+**How to apply:** Do not prompt again after `!ai remember` or an explicit memory toggle if general AI consent is already accepted. Preserve personal opt-outs and separate Gemini routing/direct-use permissions.
+
 Silence is a deliberate outcome, not a model failure. Do not turn useful criticism, ambiguity, greetings, or a substantive request containing profanity into silence. Clarification is a valid reply.
 
 Persona replies should default to paragraphs or short lists, not Markdown tables. A table is an exception only when explicitly requested in the current message.

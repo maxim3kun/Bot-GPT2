@@ -27,6 +27,7 @@ import { createOwnerAiSettingsPanel } from "./owner-ai-settings-panel.js";
 import { createOwnerLearningPanel } from "./owner-learning-panel.js";
 import { getLang } from "./lang-store.js";
 import { getPrefix } from "./prefix-store.js";
+import { COLLECTIVE_MEMORY_USER_ID, conversationMemoryRepository } from "./ai-conversation-store.js";
 import { USER_LANGUAGES, USER_LANG_LABELS } from "./user-lang-store.js";
 
 type PanelOption = { label: string; value: string; description?: string };
@@ -227,6 +228,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         { label: "Annuler un message planifié", value: "server:schedule-cancel" },
         { label: "Salons du sélecteur vocal", value: "server:voicepicker" },
         { label: "Salon d’alertes administratives", value: "server:admin-channel" },
+        { label: "Mémoire collective", value: "server:memory" },
         { label: "Choisir un autre serveur", value: "servers:choose" },
         { label: "Retour au menu", value: "back" },
       ]),
@@ -466,9 +468,35 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       { label: "Annuler un message planifié", value: "server:schedule-cancel" },
       { label: "Salons du sélecteur vocal", value: "server:voicepicker" },
       { label: "Salon d’alertes administratives", value: "server:admin-channel" },
+      { label: "Mémoire collective", value: "server:memory" },
       { label: "Choisir un autre serveur", value: "servers:choose" },
       { label: "Retour au menu", value: "back" },
     ]);
+  };
+  const rowForServerMemory = () => selectRow(selectId, "Gérer la mémoire collective", [
+    { label: "Activer pour tout le serveur", value: "server:memory-enable" },
+    { label: "Désactiver et effacer", value: "server:memory-disable" },
+    { label: "Actualiser l’état", value: "server:memory-refresh" },
+    { label: "Retour aux réglages serveur", value: "server:menu" },
+  ]);
+  const updateServerMemory = async (guild: Guild) => {
+    try {
+      const memory = await conversationMemoryRepository.read(guild.id, COLLECTIVE_MEMORY_USER_ID);
+      await update(
+        `🧠 **Mémoire collective · ${guild.name}**\nÉtat : **${memory?.enabled ? "activée pour tout le serveur" : "désactivée"}**.\n` +
+        "Les notes collectives sont chiffrées et s’appuient uniquement sur de futurs messages publics qui mentionnent le bot. L’activation ne relit pas l’historique passé et ne conserve pas les textes exacts.",
+        rowForServerMemory(),
+      );
+    } catch {
+      await update(
+        "⚠️ Je ne peux pas lire l’état de la mémoire collective. Aucun réglage n’a été modifié.",
+        rowForServerMemory(),
+      );
+    }
+  };
+  const showServerMemory = async (interaction: MessageComponentInteraction, guild: Guild) => {
+    await interaction.deferUpdate();
+    await updateServerMemory(guild);
   };
 
   collector.on("collect", async (interaction) => {
@@ -736,6 +764,16 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           await showVoicePickerOptions(interaction, guild);
         } else if (action === "admin-channel") {
           await showChannelOptions(interaction, guild, "admin");
+        } else if (action === "memory" || action === "memory-refresh") {
+          await showServerMemory(interaction, guild);
+        } else if (action === "memory-enable" || action === "memory-disable") {
+          await interaction.deferUpdate();
+          await handleServerAdminDmCommand(
+            message,
+            client,
+            [selectedGuildId, "memory", "auto", action === "memory-enable" ? "on" : "off"],
+          );
+          await updateServerMemory(guild);
         } else if (action === "welcome-message") {
           await showModal(interaction, "welcome:message", selectedGuildId);
         } else if (action === "welcome-clear") {

@@ -13,7 +13,9 @@ import { getLang, setLang } from "./lang-store.js";
 import { getPrefix, resetPrefix, setPrefix } from "./prefix-store.js";
 import { getAdminChannelId, setAdminChannel } from "./command-suggest.js";
 import { getVoicePickerChannels, setVoicePickerChannels } from "./voice-picker-channels.js";
-import { isValidUserLang, USER_LANG_LABELS } from "./user-lang-store.js";
+import { getUserLang, isValidUserLang, USER_LANG_LABELS } from "./user-lang-store.js";
+import { COLLECTIVE_MEMORY_USER_ID, conversationMemoryRepository, setConversationMemory } from "./ai-conversation-store.js";
+import { requireConsent } from "./ai-consent.js";
 
 const DISCORD_ID = /^\d{17,20}$/u;
 
@@ -311,6 +313,40 @@ async function executeForGuild(message: Message, client: Client, reference: stri
       : "⚠️ Le salon d’alertes n’a pas pu être enregistré.");
     return;
   }
+  if (group === "memory" || group === "memoire" || group === "mémoire") {
+    const action = rest[0]?.toLowerCase();
+    const choice = action === "auto" ? rest[1]?.toLowerCase() : action;
+    if (!choice || ["status", "statut", "show", "afficher"].includes(choice)) {
+      try {
+        const memory = await conversationMemoryRepository.read(
+          authorization.guild.id,
+          COLLECTIVE_MEMORY_USER_ID,
+        );
+        await message.reply(
+          `🧠 Mémoire collective de **${authorization.guild.name}** : ${memory?.enabled ? "activée" : "désactivée"} pour tout le serveur.\n` +
+          "Elle crée des résumés chiffrés à partir des messages publics qui mentionnent le bot; les messages exacts ne sont pas conservés et l’activation ne relit pas l’historique passé.",
+        );
+      } catch {
+        await message.reply("⚠️ Je ne peux pas lire l’état de la mémoire collective. Aucun réglage n’a été modifié.");
+      }
+      return;
+    }
+    if (!["on", "off", "activer", "désactiver", "desactiver"].includes(choice)) {
+      await message.reply("Utilise `!server <ID> memory status` ou `!server <ID> memory auto on|off`.");
+      return;
+    }
+    const enabled = choice === "on" || choice === "activer";
+    if (enabled && !await requireConsent(message, getUserLang(message.author.id))) return;
+    try {
+      await setConversationMemory(authorization.guild.id, COLLECTIVE_MEMORY_USER_ID, enabled);
+      await message.reply(enabled
+        ? `✅ Mémoire collective activée pour tout le serveur **${authorization.guild.name}**. Les résumés chiffrés ne sont produits qu’à partir des futurs messages publics qui mentionnent le bot; aucun historique passé ni message exact n’est conservé.`
+        : `✅ Mémoire collective désactivée pour **${authorization.guild.name}**; les notes partagées et marqueurs associés ont été effacés.`);
+    } catch {
+      await message.reply("⚠️ Modification impossible : MongoDB et le chiffrement doivent être disponibles. Aucun changement n’est confirmé.");
+    }
+    return;
+  }
   if (group === "welcome" || group === "bienvenue") {
     const action = rest[0]?.toLowerCase();
     if (action === "set" && !await validateTargetChannel(authorization.guild, rest, "welcome", message)) return;
@@ -340,6 +376,7 @@ async function executeForGuild(message: Message, client: Client, reference: stri
     "`!server <ID> prefix <préfixe|reset>` — changer le préfixe\n" +
     "`!server <ID> voicechannels <ID1> [ID2]|reset` — régler le sélecteur vocal\n" +
     "`!server <ID> admin-channel <ID|reset>` — régler le salon d’alertes admin\n" +
+    "`!server <ID> memory status|auto on|off` — gérer les notes collectives du serveur\n" +
     "`!server <ID> welcome status|set #ID|msg texte|clear`\n" +
     "`!server <ID> schedule list|set HH:MM #ID texte|daily HH:MM #ID texte|cancel ID`\n" +
     "Ou en langage naturel : « Sur le serveur Las Nochas, affiche la configuration de bienvenue ».",
@@ -366,6 +403,7 @@ export async function handleServerAdminDmCommand(message: Message, client: Clien
       "`!server <ID> prefix <préfixe|reset>` — changer le préfixe\n" +
       "`!server <ID> voicechannels <ID1> [ID2]|reset` — régler le sélecteur vocal\n" +
       "`!server <ID> admin-channel <ID|reset>` — régler le salon d’alertes admin\n" +
+      "`!server <ID> memory status|auto on|off` — gérer les notes collectives du serveur\n" +
       "`!server <ID> welcome status|set #ID|msg texte|clear`\n" +
       "`!server <ID> schedule list|set HH:MM #ID texte|daily HH:MM #ID texte|cancel ID`\n" +
       "Ou en langage naturel : « Sur le serveur Las Nochas, affiche la configuration de bienvenue ».",

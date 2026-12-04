@@ -243,10 +243,16 @@ test("selected server menu exposes its existing configuration tools", async () =
   assert.ok(labels?.includes("Changer le préfixe"));
   assert.ok(labels?.includes("Salons du sélecteur vocal"));
   assert.ok(labels?.includes("Salon d’alertes administratives"));
+  assert.ok(labels?.includes("Mémoire collective"));
 
   await collect(interact(["server:language"]));
   const languageOptions = edits.at(-1)?.components[0]?.toJSON().components[0]?.options;
   assert.ok(languageOptions?.some((option) => option.value === "server:lang:fr"));
+
+  await collect(interact(["server:memory"]));
+  const memoryOptions = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.map((option) => option.label);
+  assert.ok(memoryOptions?.includes("Activer pour tout le serveur"));
+  assert.ok(memoryOptions?.includes("Désactiver et effacer"));
 });
 
 test("failed panel actions name the action and keep a recovery button", async () => {
