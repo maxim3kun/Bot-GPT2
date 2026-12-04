@@ -5,9 +5,15 @@ import { recordDiagnosticMetadata } from "./ai-observability-store.js";
 import {
   confidentNonviolentComeback,
   CONVERSATION_GUIDANCE,
+  isBanterRetraction,
   isCondescendingRemark,
+  isReportedBotSexualizedInsult,
   isThreateningComebackRequest,
   playfulRoastGuidanceFor,
+  PLAYFUL_BOT_PROVOCATION_GUIDANCE,
+  PLAYFUL_BANTER_RETRACTION_GUIDANCE,
+  REPORTED_BOT_INSULT_GUIDANCE,
+  reportedBotInsultComeback,
   validSilenceRequest,
 } from "./ai-conversation-policy.js";
 import { ecologyGuidanceFor } from "./ai-ecology-policy.js";
@@ -18,7 +24,7 @@ import { reviewResearchedAnswer } from "./ai-research-review.js";
 
 type Params = { model: string; max_completion_tokens: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
-  verifiedFacts?: string[] };
+  verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean };
 type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
@@ -45,11 +51,16 @@ function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
 
 /** The model gets a bounded calculator, never command execution or arbitrary code. */
 export async function createReliableCompletion(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
-  const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], ...request } = params;
+  const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], playfulProvocation, reportedBotInsult, ...request } = params;
   const verifiedCalculations: unknown[] = [];
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
-      playfulRoastGuidanceFor(currentUserText ?? "") + "\n" +
+      (isBanterRetraction(currentUserText ?? "")
+        ? PLAYFUL_BANTER_RETRACTION_GUIDANCE
+        : reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? "")
+          ? REPORTED_BOT_INSULT_GUIDANCE
+          : playfulRoastGuidanceFor(currentUserText ?? "") ||
+            (playfulProvocation ? PLAYFUL_BOT_PROVOCATION_GUIDANCE : "")) + "\n" +
       "Never invent public-transit routes, line directions, transfers, station counts or travel times from memory. " +
       "Verified route guidance is handled separately by the official transport integration. If a navigation question " +
       "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
@@ -109,11 +120,21 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
         Boolean(localizedRefusal) ||
         beginsWithShortSafetyRefusal(refusalText, responseLanguage ?? "fr")
       );
-      if (localizedRefusal || refusalForComeback) {
+      const wantsReportedBotInsultReply = Boolean(reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? ""));
+      const refusalForReportedInsult = wantsReportedBotInsultReply && (
+        Boolean(assistantMessage.refusal) ||
+        Boolean(localizedRefusal) ||
+        choice?.finish_reason === "content_filter" ||
+        beginsWithShortSafetyRefusal(refusalText, responseLanguage ?? "fr")
+      );
+      if (localizedRefusal || refusalForComeback || refusalForReportedInsult) {
         const directComeback = wantsFirmComeback
           ? confidentNonviolentComeback(responseLanguage ?? "fr")
           : null;
-        const reply = directComeback ?? localizedRefusal!;
+        const reportedInsultComeback = refusalForReportedInsult
+          ? reportedBotInsultComeback(responseLanguage ?? "fr")
+          : null;
+        const reply = directComeback ?? reportedInsultComeback ?? localizedRefusal!;
         return {
           ...completion,
           verifiedCalculations,

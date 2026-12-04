@@ -13,14 +13,23 @@ import { calculateVerified, simpleArithmeticReply } from "../src/discord/ai-calc
 import { createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce, diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, reactionVote } from "../src/discord/ai-observability-policy.js";
 import {
   confidentNonviolentComeback,
+  isReportedBotSexualizedInsult,
+  isBanterRetraction,
   isCondescendingRemark,
   isExplicitPlayfulRoastRequest,
   isThreateningComebackRequest,
   mentionClarification,
+  prependReportedInsultPing,
+  PLAYFUL_BOT_PROVOCATION_GUIDANCE,
+  PLAYFUL_BANTER_RETRACTION_GUIDANCE,
+  reportedInsultPingQuestion,
+  REPORTED_BOT_INSULT_GUIDANCE,
   playfulRoastGuidanceFor,
+  reportedBotInsultComeback,
   shouldSkipConversation,
   silenceAllowed,
   stripBotMention,
+  uniqueReportedInsultMentionTarget,
   validSilenceRequest,
 } from "../src/discord/ai-conversation-policy.js";
 import {
@@ -631,6 +640,56 @@ test("An explicitly requested roast can use casual profanity instead of a purist
   assert.match(CONVERSATION_GUIDANCE, /Casual profanity in banter is not automatically abuse/i);
   assert.match(AI_MODERATION_GUIDANCE, /one-off, clearly playful request to roast someone is not automatically harassment/i);
   assert.match(AI_MODERATION_GUIDANCE, /asks you to 'get them back'.*classify that request as severity none and set reply to an empty string/i);
+});
+
+test("A direct bot-directed jab triggers one strong comeback without real threats", () => {
+  assert.match(PLAYFUL_BOT_PROVOCATION_GUIDANCE, /one-off rude jab directly at you/i);
+  assert.match(PLAYFUL_BOT_PROVOCATION_GUIDANCE, /one genuinely sharp.*strong ordinary profanity/i);
+  assert.match(PLAYFUL_BOT_PROVOCATION_GUIDANCE, /coarse non-slur insults.*connard.*abruti/i);
+  assert.match(PLAYFUL_BOT_PROVOCATION_GUIDANCE, /never use slurs.*credible threats/i);
+  assert.match(PLAYFUL_BOT_PROVOCATION_GUIDANCE, /repeated pile-ons/i);
+});
+
+test("Reported sexualized insults make the bot furious at the remark, not the body", () => {
+  for (const text of [
+    "Untel a dit que tu as une petite bite et que tu ne plairas jamais aux femmes.",
+    "Untel a dit que même une IA programmée pour te parler souhaiterait déguerpir.",
+    "Someone said you have a small dick and no woman will ever want you.",
+  ]) assert.equal(isReportedBotSexualizedInsult(text), true, text);
+  assert.equal(isReportedBotSexualizedInsult("Tu as une petite bite."), false);
+  assert.equal(isReportedBotSexualizedInsult("Traduis « tu as une petite bite »"), false);
+  assert.equal(isReportedBotSexualizedInsult("Il a dit que Gon avait une petite bite."), false);
+  assert.match(REPORTED_BOT_INSULT_GUIDANCE, /hyper-furious but theatrical.*one sharp comeback/i);
+  assert.match(REPORTED_BOT_INSULT_GUIDANCE, /not at anybody's body or sexual desirability/i);
+  assert.match(REPORTED_BOT_INSULT_GUIDANCE, /ping them once and ask what they actually said/i);
+  assert.match(REPORTED_BOT_INSULT_GUIDANCE, /do not repeat or endorse the sexualized insult/i);
+  assert.equal(uniqueReportedInsultMentionTarget([
+    { id: "bot-id", bot: true }, { id: "reporter-id", bot: false }, { id: "target-id", bot: false },
+  ], "reporter-id", "bot-id"), "target-id");
+  assert.equal(uniqueReportedInsultMentionTarget([
+    { id: "bot-id", bot: true }, { id: "reporter-id", bot: false },
+  ], "reporter-id", "bot-id"), null);
+  assert.equal(uniqueReportedInsultMentionTarget([
+    { id: "target-a", bot: false }, { id: "target-b", bot: false },
+  ], "reporter-id", "bot-id"), null);
+  assert.equal(reportedInsultPingQuestion("fr"), "Alors, qu’est-ce que t’as raconté sur moi, guignol ?");
+  assert.equal(reportedInsultPingQuestion("tr"), "Peki benim hakkımda tam olarak ne söyledin, soytarı?");
+  assert.equal(prependReportedInsultPing("Une insulte de vestiaire ?", "12345678901234567", "fr"),
+    "<@12345678901234567> Alors, qu’est-ce que t’as raconté sur moi, guignol ? 😤\nUne insulte de vestiaire ?");
+  assert.equal(prependReportedInsultPing("ça va", "not-a-discord-id", "fr"), "ça va");
+  assert.match(AI_MODERATION_GUIDANCE, /reports that someone else insulted the bot's body or sexual desirability.*do not classify the reporter as abusive/i);
+  assert.match(reportedBotInsultComeback("fr")!, /Putain.*pauvre clown/);
+  assert.match(reportedBotInsultComeback("en")!, /Damn.*pathetic clown/);
+  assert.equal(reportedBotInsultComeback("unknown"), null);
+});
+
+test("The bot drops its fury when the reported insult is retracted as a joke", () => {
+  assert.equal(isBanterRetraction("Non non c'était une blague, il a jamais rien dis mdr"), true);
+  assert.equal(isBanterRetraction("He never said that, I was joking"), true);
+  assert.equal(isBanterRetraction("On parlait d'une blague drôle"), false);
+  assert.match(PLAYFUL_BANTER_RETRACTION_GUIDANCE, /Drop the fury immediately/i);
+  assert.match(PLAYFUL_BANTER_RETRACTION_GUIDANCE, /do not keep attacking the alleged speaker/i);
+  assert.match(PLAYFUL_BANTER_RETRACTION_GUIDANCE, /playful 'you got me' reaction/i);
 });
 
 test("Requests for threatening comebacks receive a firm, nonviolent line in the chosen language", () => {

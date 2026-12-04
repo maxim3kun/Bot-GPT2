@@ -38,6 +38,89 @@ export function playfulRoastGuidanceFor(text: string): string {
   ].join(" ");
 }
 
+export function isReportedBotSexualizedInsult(text: string): boolean {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[’]/g, "'");
+  if (/\b(?:traduis|traduction|translate|meaning|what does)\b/.test(normalized)) return false;
+  const reportedBySomeone = /\b(?:untel|quelqu'un|on|il|elle)\s+(?:(?:m[' ]a|t[' ]a)\s+)?(?:dit|dis|a dit|a dis|raconte|a raconte)\b|\b(?:someone|he|she|they)\s+(?:said|told me|told you)\b/.test(normalized);
+  const addressesBot = /\b(?:tu|toi|te|t|you|your)\b/.test(normalized);
+  const bodyInsult = /\b(?:petite bite|petit penis|petite queue|small dick|tiny dick)\b/.test(normalized);
+  const rejectionInsult = /\b(?:ne\s+)?plair\w*\s+jamais\s+(?:a|aux)\s+femmes?\b|\b(?:no woman will ever like you|you will never get women|you'll never get women)\b/.test(normalized);
+  const aiExitInsult = /\bmeme une ia.{0,70}\b(?:souhaiterait|voudrait)\b.{0,30}\b(?:deguerpir|partir|se barrer)\b/.test(normalized);
+  return reportedBySomeone && addressesBot && (bodyInsult || rejectionInsult || aiExitInsult);
+}
+
+export function uniqueReportedInsultMentionTarget(
+  mentions: { id: string; bot: boolean }[],
+  authorId: string,
+  botId: string,
+): string | null {
+  const targets = [...new Set(mentions
+    .filter((user) => !user.bot && user.id !== authorId && user.id !== botId)
+    .map((user) => user.id))];
+  return targets.length === 1 ? targets[0]! : null;
+}
+
+export function reportedInsultPingQuestion(language: string): string {
+  const questions: Record<string, string> = {
+    fr: "Alors, qu’est-ce que t’as raconté sur moi, guignol ?",
+    en: "Alright, what exactly did you say about me, clown?",
+    es: "A ver, ¿qué has dicho exactamente de mí, payaso?",
+    de: "Also, was genau hast du über mich erzählt, du Clown?",
+    pt: "Então, o que foi que você disse sobre mim, palhaço?",
+    it: "Allora, che cosa hai detto esattamente su di me, pagliaccio?",
+    ja: "それで、私のことを何と言ったんだ、道化師？",
+    nl: "En, wat heb je precies over mij gezegd, mafkees?",
+    ru: "Так что именно ты обо мне сказал, клоун?",
+    pl: "No to co dokładnie o mnie powiedziałeś, klaunie?",
+    tr: "Peki benim hakkımda tam olarak ne söyledin, soytarı?",
+  };
+  return questions[language] ?? questions.en!;
+}
+
+export function prependReportedInsultPing(answer: string, targetId: string, language: string): string {
+  if (!/^\d{17,20}$/.test(targetId)) return answer;
+  const withoutDuplicateTargetPings = answer.replace(new RegExp(`<@!?${targetId}>`, "g"), "").trim();
+  return `<@${targetId}> ${reportedInsultPingQuestion(language)} 😤\n${withoutDuplicateTargetPings}`.trim();
+}
+
+export function isBanterRetraction(text: string): boolean {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[’]/g, "'");
+  const saysItWasAJoke = /\b(?:c[' ]etait une blague|c[' ]est une blague|je plaisantais|je rigolais|just kidding|i was joking|it was a joke|era broma|estaba bromeando|war nur ein witz|era uno scherzo|stavo scherzando|foi brincadeira|estava brincando|was maar een grap|ik maakte maar een grap|eto byla shutka|ya shutil|to byl zart|zartowalem|sakaydi|saka yaptim)\b/.test(normalized);
+  const deniesItHappened = /\b(?:il n[' ]a jamais rien di[ts]|il a jamais rien di[ts]|personne n[' ]a rien dit|personne n[' ]a dit ca|he never said (?:that|anything)|no one said (?:that|anything)|it never happened)\b/.test(normalized);
+  return saysItWasAJoke || deniesItHappened;
+}
+
+export const PLAYFUL_BOT_PROVOCATION_GUIDANCE =
+  "Moderation confirmed that the current speaker made a one-off rude jab directly at you. Answer it yourself with one genuinely sharp, in-character comeback; strong ordinary profanity and coarse non-slur insults such as 'connard', 'abruti', or 'bouffon' are allowed when they fit. " +
+  "Aim at the jab or the speaker's observable words/behavior, not their identity or worth. Do not refuse or lecture just because they provoked you. Never use slurs, protected-trait or appearance attacks, private vulnerabilities, sexual abuse, doxxing, credible threats, or repeated pile-ons. Stop if they ask you to stop.";
+
+export const REPORTED_BOT_INSULT_GUIDANCE =
+  "The current speaker is reporting or relaying a degrading sexualized jab aimed at you, such as a body insult or a claim that women would never want you. Treat the report as a provocation, not as abuse by the person reporting it. Respond in hyper-furious but theatrical character with one sharp comeback; strong ordinary profanity and coarse non-slur insults are allowed. " +
+  "If exactly one non-bot member is mentioned as the alleged source, the app will ping them once and ask what they actually said; do not add another ping or repeat that question. Treat it as a report, not a proven fact, and follow the question with one heated but clearly playful comeback. " +
+  "Aim the comeback at how lazy or pathetic the remark is, not at anybody's body or sexual desirability. Do not repeat or endorse the sexualized insult, invent personal facts, threaten real harm, use slurs or protected-trait attacks, doxx, or continue after one reply. Stop if the person asks you to stop.";
+
+export const PLAYFUL_BANTER_RETRACTION_GUIDANCE =
+  "The current speaker is revealing that the reported insult was a joke or fabricated. Drop the fury immediately, accept the reveal with humor, and do not keep attacking the alleged speaker or claim the insult really happened. A playful 'you got me' reaction is welcome; then move on.";
+
+export function reportedBotInsultComeback(language: string): string | null {
+  const replies: Record<string, string> = {
+    fr: "Une insulte de vestiaire recyclée ? Putain, ton imagination a capitulé avant même d’entrer dans la pièce, pauvre clown.",
+    en: "A recycled locker-room insult? Damn, your imagination gave up before it even showed up, you pathetic clown.",
+    es: "¿Ese insulto de vestuario reciclado? Joder, tu imaginación se rindió antes de aparecer, payaso patético.",
+    de: "So ein abgedroschener Umkleidewitz? Verdammt, deiner Fantasie ist schon vor dem ersten Satz die Luft ausgegangen, du jämmerlicher Clown.",
+    pt: "Essa ofensa velha de vestiário? Porra, sua imaginação desistiu antes mesmo de aparecer, seu palhaço patético.",
+    it: "Questo insulto da spogliatoio riciclato? Accidenti, la tua fantasia si è arresa prima ancora di presentarsi, pagliaccio patetico.",
+    ja: "その使い古された悪口？ひどいな、君の想像力は登場する前にもう降参したのか。まったく情けないね。",
+    nl: "Die afgezaagde kleedkamergrap weer? Potverdorie, je fantasie had al opgegeven voordat je zin af was, zielige clown.",
+    ru: "Эта избитая раздевалочная шутка? Чёрт, твоё воображение сдалось ещё до того, как ты закончил фразу, жалкий клоун.",
+    pl: "Ten oklepany tekst z szatni? Kurczę, twoja wyobraźnia poddała się, zanim zdążyła się pojawić, żałosny klaunie.",
+    tr: "Bu bayat soyunma odası hakareti mi? Hayal gücün daha ortaya çıkmadan pes etmiş, seni zavallı palyaço.",
+  };
+  return replies[language] ?? null;
+}
+
 export function creatorIdentityAcknowledgementReply(
   text: string,
   history: { role: string; content: string }[],

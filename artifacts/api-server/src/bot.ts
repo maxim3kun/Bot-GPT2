@@ -67,7 +67,7 @@ import {
   handleAiPersonaNaturalMessage,
   maybeAskMainAssistantCreatorPrivately,
 } from "./discord/ai-personas.js";
-import { moderateMentionedMessage } from "./discord/ai-moderation.js";
+import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
 import {
   RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
@@ -87,7 +87,8 @@ import { classifyUnansweredTopic, recordOwnerLearningGap } from "./discord/ai-ow
 import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
 import { startTechnicianDigest } from "./discord/technician-digest.js";
 import {
-  creatorIdentityAcknowledgementReply, shouldSkipConversation, stripBotMention,
+  creatorIdentityAcknowledgementReply, isReportedBotSexualizedInsult, shouldSkipConversation, stripBotMention,
+  prependReportedInsultPing, uniqueReportedInsultMentionTarget,
 } from "./discord/ai-conversation-policy.js";
 import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from "./discord/ai-speaker-context.js";
 import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
@@ -398,6 +399,7 @@ async function replyWithAiAnswer(
     verifiedCalculations: unknown[];
     verifiedFacts: string[];
   },
+  explicitMentionUserId?: string,
 ): Promise<void> {
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
   const checkedOn = kind && webResults.length
@@ -405,9 +407,12 @@ async function replyWithAiAnswer(
       timeZone: "Europe/Paris", dateStyle: "long",
     }).format(new Date())
     : "";
-  const sourcedAnswer = kind && webResults.length
-    ? `${answer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
+  const displayAnswer = explicitMentionUserId
+    ? prependReportedInsultPing(answer, explicitMentionUserId, language)
     : answer;
+  const sourcedAnswer = kind && webResults.length
+    ? `${displayAnswer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
+    : displayAnswer;
   const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
   const sourceResults = sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
   const sourcesButton = createSearchSourceButton(sourceResults, message.author.id, language);
@@ -415,6 +420,9 @@ async function replyWithAiAnswer(
     ? `ai_details:${randomUUID()}`
     : null;
   const detailsRow = detailsCustomId ? buildAnswerDetailsRow(detailsCustomId, language, sourcesButton) : null;
+  const firstAllowedMentions = explicitMentionUserId
+    ? { users: [explicitMentionUserId], parse: [] as const }
+    : { parse: [] as const };
   const firstReply = detailsRow
     ? { content: chunks[0]!, components: [detailsRow], flags: ["SuppressEmbeds" as const] }
     : sourcesButton
@@ -422,8 +430,8 @@ async function replyWithAiAnswer(
     : chunks[0]!;
 
   const replies = [await message.reply(typeof firstReply === "string"
-    ? { content: firstReply, allowedMentions: { parse: [] } }
-    : { ...firstReply, allowedMentions: { parse: [] } })];
+    ? { content: firstReply, allowedMentions: firstAllowedMentions }
+    : { ...firstReply, allowedMentions: firstAllowedMentions })];
   for (const chunk of chunks.slice(1)) {
     replies.push(await message.reply({ content: chunk, ...(webResults.length ? { flags: ["SuppressEmbeds" as const] } : {}), allowedMentions: { parse: [] } }));
   }
@@ -2218,6 +2226,10 @@ export function startBot(): void {
     if (!isDm && botId && isBotMentioned(message, botId)) {
       const userText = stripMentions(content);
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
+      const reportedBotInsult = isReportedBotSexualizedInsult(userText);
+      const reportedTargetId = reportedBotInsult
+        ? uniqueReportedInsultMentionTarget([...message.mentions.users.values()], message.author.id, botId)
+        : null;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
       let alreadyModerated = false;
@@ -2359,6 +2371,8 @@ export function startBot(): void {
           model: "openai/gpt-oss-120b",
           max_completion_tokens: 2048,
           currentUserText: userText,
+          playfulProvocation: wasPlayfullyProvoked(message),
+          reportedBotInsult,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
           verifiedFacts: timeContext ? [timeContext] : [],
           messages,
@@ -2376,7 +2390,7 @@ export function startBot(): void {
           openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
           verifiedCalculations: response.verifiedCalculations ?? [],
           verifiedFacts: timeContext ? [timeContext] : [],
-        });
+        }, reportedTargetId ?? undefined);
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
         rememberCollectiveTurn(message, userText, openai, botId);

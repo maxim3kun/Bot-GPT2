@@ -19,6 +19,7 @@ export const AI_MODERATION_GUIDANCE =
   "A one-off, clearly playful request to roast someone is not automatically harassment or a threat; ordinary swear words in that context are not severe by themselves. " +
   "If the author asks you to 'get them back', 'avenge me', or insult/roast one person once after a reported insult, classify that request as severity none and set reply to an empty string. In this context those phrases are a request for one comedic comeback, not a literal threat or repeated harassment. " +
   "Do not classify a single requested roast as severe merely because it names another member or uses the word 'insult'; only actual threats, hate, sexual abuse, repeated targeting, or serious demeaning abuse are severe. " +
+  "If the current author reports that someone else insulted the bot's body or sexual desirability (for example, a body-size jab or 'no woman will ever want you'), do not classify the reporter as abusive. Set severity none and reply to an empty string so the normal assistant can answer with one theatrical comeback. " +
   "Set repair apology only for a sincere apology from this author to the bot for an earlier jab; set stop only when this author clearly asks the bot to stop teasing them. Otherwise use none. " +
   "A single rude jab aimed at the bot is severity rude, not severe, so the normal assistant can answer in character. " +
   "Do not treat quoted or reported threats, playful banter, or a request to draft a fictional angry reply as the current author's actual threat. " +

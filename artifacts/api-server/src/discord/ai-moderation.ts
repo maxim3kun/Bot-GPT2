@@ -31,6 +31,11 @@ const escalations = new Map<string, Escalation>();
 const WINDOW_MS = 10 * 60 * 1000;
 let lastCreatorBullyMentionAt = 0;
 const ALLOWED_REACTIONS = new Set(["👍", "👎", "😐", "⚠️", "🤨", "❤️"]);
+const playfullyProvokedMessages = new WeakSet<Message>();
+
+export function wasPlayfullyProvoked(message: Message): boolean {
+  return playfullyProvokedMessages.has(message);
+}
 
 function parseDecision(content: string): ModerationDecision {
   try {
@@ -183,6 +188,7 @@ export async function moderateMentionedMessage(message: Message, openai: OpenAI,
       return false;
     }
     if (decision.severity === "rude" && decision.target === "bot" && decision.repair === "none") {
+      playfullyProvokedMessages.add(message);
       await recordPlayfulGrudge(message.guildId, message.author.id, decision.severity, decision.target);
     }
     await applySafetyActions(message, decision, language);

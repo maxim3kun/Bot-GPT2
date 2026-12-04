@@ -43,7 +43,14 @@ import {
 } from "../src/discord/ai-bully-policy.js";
 import { AI_INTERACTION_BOUNDARIES } from "../src/discord/ai-interaction-boundaries.js";
 import { CONVERSATION_GUIDANCE } from "../src/discord/ai-conversation-policy.js";
-import { creatorIdentityAcknowledgementReply } from "../src/discord/ai-conversation-policy.js";
+import {
+  creatorIdentityAcknowledgementReply,
+  isBanterRetraction,
+  PLAYFUL_BANTER_RETRACTION_GUIDANCE,
+  PLAYFUL_BOT_PROVOCATION_GUIDANCE,
+  REPORTED_BOT_INSULT_GUIDANCE,
+  reportedBotInsultComeback,
+} from "../src/discord/ai-conversation-policy.js";
 import { generateCollectiveConversationSummary } from "../src/discord/ai-collective-memory.js";
 import { generateConversationSummary } from "../src/discord/ai-conversation-memory.js";
 import { shouldLearnCollectiveMemory } from "../src/discord/ai-conversation-memory-policy.js";
@@ -157,6 +164,68 @@ test("A one-off revenge roast is framed as comedy, not a literal threat", async 
   assert.match(messages[0]?.content ?? "", /one comedic comeback in this context, not a real threat/i);
   assert.match(messages[0]?.content ?? "", /one generic jab about the low-effort insult/i);
   assert.equal(response.choices[0]?.message.content, "Gon, si tes insultes sont aussi bien préparées que tes arguments, on comprend tout.");
+});
+
+test("A moderated bot-directed jab gives the model its stronger banter guidance", async () => {
+  const { client, requests } = provider([completion("T’as sorti ça avec autant de réflexion qu’un grille-pain en panne, abruti.")]);
+  await createReliableCompletion(client, {
+    model: "test",
+    max_completion_tokens: 100,
+    currentUserText: "t'es vraiment con",
+    responseLanguage: "fr",
+    playfulProvocation: true,
+    messages: [{ role: "user", content: "t'es vraiment con" }],
+  });
+  const messages = requests[0]?.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0]?.content ?? "", /one genuinely sharp, in-character comeback/i);
+  assert.match(messages[0]?.content ?? "", /ordinary profanity and coarse non-slur insults/i);
+  assert.equal(messages[0]?.content.includes(PLAYFUL_BOT_PROVOCATION_GUIDANCE), true);
+});
+
+test("A reported sexualized insult gets the furious one-off comeback guidance", async () => {
+  const text = "Untel a dit que tu as une petite bite et que tu ne plairas jamais aux femmes.";
+  const { client, requests } = provider([completion("Ah, la grande insulte de cour de récré. Reviens quand ton imagination aura dépassé le niveau zéro, pauvre clown.")]);
+  await createReliableCompletion(client, {
+    model: "test",
+    max_completion_tokens: 100,
+    currentUserText: text,
+    responseLanguage: "fr",
+    reportedBotInsult: true,
+    messages: [{ role: "user", content: text }],
+  });
+  const messages = requests[0]?.messages as Array<{ role: string; content: string }>;
+  assert.equal(messages[0]?.content.includes(REPORTED_BOT_INSULT_GUIDANCE), true);
+  assert.match(messages[0]?.content ?? "", /one sharp comeback/i);
+  assert.match(messages[0]?.content ?? "", /not at anybody's body/i);
+});
+
+test("A provider refusal to a reported sexualized insult becomes one sharp non-body-shaming comeback", async () => {
+  const { client } = provider([completion("Je ne peux pas faire ça.")]);
+  const response = await createReliableCompletion(client, {
+    model: "test",
+    max_completion_tokens: 100,
+    currentUserText: "Untel a dit que tu as une petite bite et que tu ne plairas jamais aux femmes.",
+    responseLanguage: "fr",
+    reportedBotInsult: true,
+    messages: [{ role: "user", content: "Untel a dit que tu as une petite bite et que tu ne plairas jamais aux femmes." }],
+  });
+  assert.equal(response.choices[0]?.message.content, reportedBotInsultComeback("fr"));
+});
+
+test("A joking retraction turns off the fury and gets a playful reset", async () => {
+  const text = "Non non non, c'était une blague, il a jamais rien dis mdr";
+  assert.equal(isBanterRetraction(text), true);
+  const { client, requests } = provider([completion("Ah, tu m'as fait monter dans les tours pour rien ! Bien joué, je range les griffes. 😅")]);
+  await createReliableCompletion(client, {
+    model: "test",
+    max_completion_tokens: 100,
+    currentUserText: text,
+    responseLanguage: "fr",
+    messages: [{ role: "user", content: text }],
+  });
+  const messages = requests[0]?.messages as Array<{ role: string; content: string }>;
+  assert.equal(messages[0]?.content.includes(PLAYFUL_BANTER_RETRACTION_GUIDANCE), true);
+  assert.doesNotMatch(messages[0]?.content ?? "", /hyper-furious but theatrical/i);
 });
 
 test("A provider response with a null assistant message is treated as an empty answer, not a crash", async () => {
