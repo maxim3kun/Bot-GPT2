@@ -26,3 +26,11 @@ export function resolvePersonalCommandLanguage(
 ): UserLang {
   return personalLanguage ?? fallbackLanguage;
 }
+
+export function splitDiscordMessage(text: string, chunkSize = 1_800): string[] {
+  const chunks: string[] = [];
+  for (let offset = 0; offset < text.length; offset += chunkSize) {
+    chunks.push(text.slice(offset, offset + chunkSize));
+  }
+  return chunks;
+}

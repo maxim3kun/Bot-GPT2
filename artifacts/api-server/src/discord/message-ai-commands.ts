@@ -24,7 +24,7 @@ import { getUserLangOverride, USER_LANG_NAMES } from "./user-lang-store.js";
 import type { Language } from "./responses.js";
 import { moduleFallbackMessage } from "./module-fallback.js";
 import { reportModuleFailure } from "./module-technician.js";
-import { parseGeminiCommandInput, resolvePersonalCommandLanguage } from "./message-ai-command-routing.js";
+import { parseGeminiCommandInput, resolvePersonalCommandLanguage, splitDiscordMessage } from "./message-ai-command-routing.js";
 import { resolveAiResponseLanguage } from "./ai-language-guard.js";
 import { isBotOwner } from "./owner.js";
 
@@ -177,12 +177,9 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
             await message.reply(failure);
             return true;
           }
-          const answerChunks = result.answer.match(/[\s\S]{1,2000}/g) ?? [result.answer];
-          for (const [index, chunk] of answerChunks.entries()) {
-            await message.reply({
-              content: index === 0 ? `💎 **Gemini**\n${chunk}` : chunk,
-              allowedMentions: { parse: [] },
-            });
+          const formattedAnswer = `💎 **Gemini**\n${result.answer}`;
+          for (const chunk of splitDiscordMessage(formattedAnswer)) {
+            await message.reply({ content: chunk, allowedMentions: { parse: [] } });
           }
           return true;
         }

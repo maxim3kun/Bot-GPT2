@@ -61,12 +61,17 @@ export async function answerDirectlyWithGemini(
       model: ROUTING_MODEL,
       max_tokens: 700,
       messages: [{ role: "user", content: userMessage }],
-    });
+    }, { timeout: 30_000 });
     const answer = response.choices[0]?.message?.content?.trim();
     if (!answer) return { ok: false, reason: "empty_response" };
     return { ok: true, answer };
   } catch (error) {
-    logger.warn({ status: (error as { status?: unknown })?.status }, "Gemini direct request failed");
+    const providerError = error as { status?: unknown; code?: unknown; name?: unknown };
+    logger.warn({
+      status: typeof providerError?.status === "number" ? providerError.status : undefined,
+      code: typeof providerError?.code === "string" ? providerError.code.slice(0, 64) : undefined,
+      errorName: typeof providerError?.name === "string" ? providerError.name.slice(0, 80) : undefined,
+    }, "Gemini direct request failed");
     return { ok: false, reason: "provider_error" };
   }
 }

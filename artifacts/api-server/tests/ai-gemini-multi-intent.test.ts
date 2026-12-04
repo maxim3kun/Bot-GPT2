@@ -18,6 +18,7 @@ import {
   isMessageAiCommand,
   parseGeminiCommandInput,
   resolvePersonalCommandLanguage,
+  splitDiscordMessage,
 } from "../src/discord/message-ai-command-routing.js";
 import { botText } from "../src/discord/bot-i18n.js";
 import { USER_LANG_LABELS } from "../src/discord/user-lang-store.js";
@@ -67,6 +68,14 @@ test("direct Gemini requests send one user message with the current question and
   assert.deepEqual(sentMessages, [
     { role: "user", content: "[Discord message context: author=Maxime; sent_at=2026-12-04T08:41:00.000Z]\n\nComment tu vas ?" },
   ]);
+});
+
+test("long Gemini replies split below Discord's content limit without losing text", () => {
+  const fullAnswer = `💎 **Gemini**\n${"Réponse complète. ".repeat(300)}`;
+  const chunks = splitDiscordMessage(fullAnswer);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every((chunk) => chunk.length <= 2_000));
+  assert.equal(chunks.join(""), fullAnswer);
 });
 
 test("direct Gemini requests report missing configuration and provider errors without fallback", async () => {
