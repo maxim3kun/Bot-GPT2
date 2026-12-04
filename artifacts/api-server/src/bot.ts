@@ -88,7 +88,7 @@ import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
 import { startTechnicianDigest } from "./discord/technician-digest.js";
 import {
   creatorIdentityAcknowledgementReply, isReportedBotSexualizedInsult, shouldSkipConversation, stripBotMention,
-  prependReportedInsultPing, uniqueReportedInsultMentionTarget,
+  prependReportedInsultPing, removeCasualEmDashes, uniqueReportedInsultMentionTarget,
 } from "./discord/ai-conversation-policy.js";
 import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from "./discord/ai-speaker-context.js";
 import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
@@ -407,9 +407,10 @@ async function replyWithAiAnswer(
       timeZone: "Europe/Paris", dateStyle: "long",
     }).format(new Date())
     : "";
+  const casualAnswer = webResults.length ? answer : removeCasualEmDashes(answer);
   const displayAnswer = explicitMentionUserId
-    ? prependReportedInsultPing(answer, explicitMentionUserId, language)
-    : answer;
+    ? prependReportedInsultPing(casualAnswer, explicitMentionUserId, language)
+    : casualAnswer;
   const sourcedAnswer = kind && webResults.length
     ? `${displayAnswer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
     : displayAnswer;

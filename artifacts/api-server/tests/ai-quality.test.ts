@@ -15,6 +15,7 @@ import {
   confidentNonviolentComeback,
   isReportedBotSexualizedInsult,
   isBanterRetraction,
+  isPlayfulComebackRequest,
   isCondescendingRemark,
   isExplicitPlayfulRoastRequest,
   isThreateningComebackRequest,
@@ -23,6 +24,8 @@ import {
   PLAYFUL_BOT_PROVOCATION_GUIDANCE,
   PLAYFUL_BANTER_RETRACTION_GUIDANCE,
   reportedInsultPingQuestion,
+  playfulComebackFor,
+  removeCasualEmDashes,
   REPORTED_BOT_INSULT_GUIDANCE,
   playfulRoastGuidanceFor,
   reportedBotInsultComeback,
@@ -631,6 +634,9 @@ test("An explicitly requested roast can use casual profanity instead of a purist
     "Vanne-la sur son move",
   ]) assert.equal(isExplicitPlayfulRoastRequest(text), true, text);
   assert.equal(isExplicitPlayfulRoastRequest("What is a roast chicken?"), false);
+  assert.equal(isPlayfulComebackRequest("Dis lui bien que toi tu te laisses pas faire"), true);
+  assert.equal(isPlayfulComebackRequest("Tell him you won't back down"), true);
+  assert.equal(isPlayfulComebackRequest("How do I cook roast chicken?"), false);
   const guidance = playfulRoastGuidanceFor("Gon t'a mal parlé, clash le s'il te plaît");
   assert.match(guidance, /do not refuse or lecture solely because it uses ordinary profanity/i);
   assert.match(guidance, /ordinary swearing and playful insults.*allowed/i);
@@ -638,8 +644,17 @@ test("An explicitly requested roast can use casual profanity instead of a purist
   assert.match(guidance, /one comeback; do not pile on/i);
   assert.match(guidance, /never use slurs.*credible threats/i);
   assert.match(CONVERSATION_GUIDANCE, /Casual profanity in banter is not automatically abuse/i);
+  assert.match(CONVERSATION_GUIDANCE, /Avoid em dashes.*use commas or full stops/i);
   assert.match(AI_MODERATION_GUIDANCE, /one-off, clearly playful request to roast someone is not automatically harassment/i);
   assert.match(AI_MODERATION_GUIDANCE, /asks you to 'get them back'.*classify that request as severity none and set reply to an empty string/i);
+});
+
+test("Casual replies replace em dashes and keep a localized comeback ready for overcautious refusals", () => {
+  assert.equal(removeCasualEmDashes("Gon, ça suffit — on continue."), "Gon, ça suffit, on continue.");
+  assert.equal(removeCasualEmDashes("Ça suffit. — On continue."), "Ça suffit. On continue.");
+  assert.match(playfulComebackFor("fr")!, /Je me laisse pas faire/);
+  assert.match(playfulComebackFor("en")!, /I'm not backing down/);
+  assert.equal(playfulComebackFor("unknown"), null);
 });
 
 test("A direct bot-directed jab triggers one strong comeback without real threats", () => {

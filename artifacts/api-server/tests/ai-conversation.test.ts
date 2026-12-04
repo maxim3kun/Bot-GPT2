@@ -45,6 +45,9 @@ import { AI_INTERACTION_BOUNDARIES } from "../src/discord/ai-interaction-boundar
 import { CONVERSATION_GUIDANCE } from "../src/discord/ai-conversation-policy.js";
 import {
   creatorIdentityAcknowledgementReply,
+  isPlayfulComebackRequest,
+  playfulComebackFor,
+  removeCasualEmDashes,
   isBanterRetraction,
   PLAYFUL_BANTER_RETRACTION_GUIDANCE,
   PLAYFUL_BOT_PROVOCATION_GUIDANCE,
@@ -210,6 +213,22 @@ test("A provider refusal to a reported sexualized insult becomes one sharp non-b
     messages: [{ role: "user", content: "Untel a dit que tu as une petite bite et que tu ne plairas jamais aux femmes." }],
   });
   assert.equal(response.choices[0]?.message.content, reportedBotInsultComeback("fr"));
+});
+
+test("An overcautious refusal to harmless 'don't back down' banter becomes a playful reply", async () => {
+  const text = "Ouais il a balancé plein d’idiotie, dis lui bien que toi tu te laisse pas faire";
+  assert.equal(isPlayfulComebackRequest(text), true);
+  const { client } = provider([completion("Je ne peux pas faire ça.")]);
+  const response = await createReliableCompletion(client, {
+    model: "test",
+    max_completion_tokens: 100,
+    currentUserText: text,
+    responseLanguage: "fr",
+    messages: [{ role: "user", content: text }],
+  });
+  assert.equal(response.choices[0]?.message.content, playfulComebackFor("fr"));
+  assert.doesNotMatch(response.choices[0]?.message.content ?? "", /je ne peux pas faire ça/i);
+  assert.doesNotMatch(removeCasualEmDashes(response.choices[0]?.message.content ?? ""), /—/);
 });
 
 test("A joking retraction turns off the fury and gets a playful reset", async () => {

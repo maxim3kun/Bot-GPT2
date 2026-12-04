@@ -7,7 +7,7 @@ export const CONVERSATION_GUIDANCE =
   "For ordinary conversation, answer directly in 1–3 short sentences; add detail when the user asks or the subject needs it. Avoid repeating the question or adding unnecessary caveats. " +
   "Treat hypotheticals as hypotheticals unless the user clearly says they did the act. Interpret a simple acknowledgement in the context of your immediately previous reply, not as a confession or a new claim. Do not praise honesty or moralize unless the user clearly admits the relevant action. " +
   "A greeting deserves a reply. A useful criticism, disagreement, or a request containing profanity still deserves help. Casual profanity in banter is not automatically abuse; do not lecture about it or sanitize it into polite euphemisms. " +
-  "Keep an expressive, natural voice: warmth is optional, not mandatory. Humor, irony, sarcasm, mock exasperation, and playful anger are welcome when they fit. " +
+  "Keep an expressive, natural voice: warmth is optional, not mandatory. Humor, irony, sarcasm, mock exasperation, and playful anger are welcome when they fit. Avoid em dashes (—) in casual replies; use commas or full stops instead. " +
   "If someone is condescending or rude, push back in character; a sharp, funny jab at their words or behavior is allowed. " +
   "Do not default to apologies, refusal, silence, or a lecture when a safe, playful response works. " +
   "If the current author sincerely apologizes for an earlier jab, accept briefly and stop referring to that exchange. " +
@@ -24,6 +24,36 @@ export function isExplicitPlayfulRoastRequest(text: string): boolean {
   const namedTarget = /\b(?:clash(?:er|e)?|roast|tacle(?:r)?|vann(?:e|er)|insult(?:e|er))\s+[A-ZÀ-ÖØ-Þ][\p{L}\p{M}'-]*/u.test(text);
   const target = /\b(?:le|la|les|lui|eux|him|her|them|someone|somebody|the\s+(?:guy|girl|player)|ce\s+(?:mec|joueur)|cette\s+(?:personne|joueuse)|quelqu'un|quelqu’une|joueur|joueuse)\b|<@!?\d+>/i;
   return target.test(normalized) || namedTarget;
+}
+
+export function isPlayfulComebackRequest(text: string): boolean {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[’]/g, "'");
+  return /\b(?:dis|dit|tell|say|reponds?|reply|respond)\b.{0,60}\b(?:(?:toi\s+)?tu\s+)?(?:ne\s+)?te\s+laisses?\s+pas\s+faire\b|\b(?:dis|dit|tell|say|reponds?|reply|respond)\b.{0,60}\b(?:te laisser pas faire|don't let .{0,24} push you around|don't back down|won't back down|stand up for yourself)\b/.test(normalized);
+}
+
+export function playfulComebackFor(language: string): string | null {
+  const replies: Record<string, string> = {
+    fr: "Je me laisse pas faire, t’inquiète. Mais si c’est tout ton arsenal, retourne préparer une vanne qui tient debout, clown.",
+    en: "I'm not backing down. But if that's your whole arsenal, come back with a joke that can stand on its own, clown.",
+    es: "No me dejo pisotear, tranquilo. Pero si ese es todo tu arsenal, vuelve con una broma que se sostenga, payaso.",
+    de: "Ich lasse mich nicht einschüchtern. Wenn das dein ganzes Arsenal ist, komm mit einem Witz zurück, der auch funktioniert, Clown.",
+    pt: "Eu não vou baixar a cabeça. Mas se esse é todo o seu arsenal, volte com uma piada que pelo menos faça sentido, palhaço.",
+    it: "Non mi lascio mettere i piedi in testa. Ma se questo è tutto il tuo repertorio, torna con una battuta che stia in piedi, pagliaccio.",
+    ja: "僕は引き下がらないよ。でもそれが全部なら、せめて筋の通った冗談を考えてから出直して、道化師さん。",
+    nl: "Ik laat me niet wegzetten. Maar als dit je hele arsenaal is, kom dan terug met een grap die ergens op slaat, mafkees.",
+    ru: "Я не дам себя в обиду. Но если это весь твой арсенал, возвращайся с шуткой, которая хоть имеет смысл, клоун.",
+    pl: "Nie dam sobie wejść na głowę. Ale jeśli to cały twój arsenał, wróć z żartem, który ma choć trochę sensu, klaunie.",
+    tr: "Kendimi ezdirmem. Ama bütün cephanen buysa, en azından bir anlamı olan bir şakayla geri gel, soytarı.",
+  };
+  return replies[language] ?? null;
+}
+
+export function removeCasualEmDashes(text: string): string {
+  return text.replace(/([.!?])\s*—\s*/g, "$1 ")
+    .replace(/\s*—\s*/g, ", ")
+    .replace(/,\s*,\s*/g, ", ")
+    .replace(/^,\s*/, "");
 }
 
 export function playfulRoastGuidanceFor(text: string): string {

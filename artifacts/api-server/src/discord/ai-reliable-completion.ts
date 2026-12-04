@@ -5,10 +5,13 @@ import { recordDiagnosticMetadata } from "./ai-observability-store.js";
 import {
   confidentNonviolentComeback,
   CONVERSATION_GUIDANCE,
+  isExplicitPlayfulRoastRequest,
   isBanterRetraction,
   isCondescendingRemark,
+  isPlayfulComebackRequest,
   isReportedBotSexualizedInsult,
   isThreateningComebackRequest,
+  playfulComebackFor,
   playfulRoastGuidanceFor,
   PLAYFUL_BOT_PROVOCATION_GUIDANCE,
   PLAYFUL_BANTER_RETRACTION_GUIDANCE,
@@ -114,6 +117,11 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
         Boolean(assistantMessage.refusal),
       );
       const wantsFirmComeback = Boolean(currentUserText && isThreateningComebackRequest(currentUserText));
+      const wantsPlayfulReply = Boolean(currentUserText && (
+        isExplicitPlayfulRoastRequest(currentUserText) ||
+        isPlayfulComebackRequest(currentUserText) ||
+        playfulProvocation
+      ));
       const refusalText = assistantMessage.content ?? assistantMessage.refusal ?? "";
       const refusalForComeback = wantsFirmComeback && (
         Boolean(assistantMessage.refusal) ||
@@ -127,14 +135,23 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
         choice?.finish_reason === "content_filter" ||
         beginsWithShortSafetyRefusal(refusalText, responseLanguage ?? "fr")
       );
-      if (localizedRefusal || refusalForComeback || refusalForReportedInsult) {
+      const refusalForPlayfulReply = wantsPlayfulReply && (
+        Boolean(assistantMessage.refusal) ||
+        Boolean(localizedRefusal) ||
+        choice?.finish_reason === "content_filter" ||
+        beginsWithShortSafetyRefusal(refusalText, responseLanguage ?? "fr")
+      );
+      if (localizedRefusal || refusalForComeback || refusalForReportedInsult || refusalForPlayfulReply) {
         const directComeback = wantsFirmComeback
           ? confidentNonviolentComeback(responseLanguage ?? "fr")
           : null;
         const reportedInsultComeback = refusalForReportedInsult
           ? reportedBotInsultComeback(responseLanguage ?? "fr")
           : null;
-        const reply = directComeback ?? reportedInsultComeback ?? localizedRefusal!;
+        const playfulComeback = refusalForPlayfulReply
+          ? playfulComebackFor(responseLanguage ?? "fr")
+          : null;
+        const reply = directComeback ?? reportedInsultComeback ?? playfulComeback ?? localizedRefusal!;
         return {
           ...completion,
           verifiedCalculations,
