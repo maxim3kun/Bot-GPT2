@@ -4,6 +4,8 @@ import type OpenAI from "openai";
 import type { Message } from "discord.js";
 import type { AiPersonaRecord } from "../src/lib/db.js";
 import { createReliableCompletion } from "../src/discord/ai-reliable-completion.js";
+import { withOneTransientProviderRetry } from "../src/discord/ai-reliable-completion.js";
+import { sendReplySequence } from "../src/discord/ai-reply-sequence.js";
 import { buildSpeakerContext, currentUserTurn } from "../src/discord/ai-speaker-context.js";
 import { DISCORD_IDENTITY_GUIDANCE, removeUnrequestedDiscordIds } from "../src/discord/ai-identity-output.js";
 import { createFeedbackTracker } from "../src/discord/ai-feedback.js";
@@ -85,6 +87,47 @@ function provider(responses: ReturnType<typeof completion>[]) {
   } } } } as unknown as OpenAI;
   return { client, requests };
 }
+
+test("Transient AI provider failures are retried once, while permanent errors are not", async () => {
+  let attempts = 0;
+  const result = await withOneTransientProviderRetry(async () => {
+    attempts++;
+    if (attempts === 1) throw Object.assign(new Error("temporary upstream failure"), { status: 503 });
+    return "recovered";
+  }, async () => undefined);
+  assert.equal(result, "recovered");
+  assert.equal(attempts, 2);
+
+  attempts = 0;
+  await assert.rejects(
+    withOneTransientProviderRetry(async () => {
+      attempts++;
+      throw Object.assign(new Error("invalid request"), { status: 400 });
+    }, async () => undefined),
+    /invalid request/,
+  );
+  assert.equal(attempts, 1);
+});
+
+test("A partial multi-message answer does not trigger a second fallback reply", async () => {
+  const sent: string[] = [];
+  const result = await sendReplySequence(
+    ["first answer chunk", "second answer chunk", "source links"],
+    async (payload) => {
+      if (payload === "second answer chunk") throw new Error("Discord delivery failed");
+      sent.push(payload);
+      return payload;
+    },
+  );
+  assert.deepEqual(result.sent, ["first answer chunk"]);
+  assert.equal(result.complete, false);
+  assert.deepEqual(sent, ["first answer chunk"]);
+
+  await assert.rejects(
+    sendReplySequence(["first answer chunk"], async () => { throw new Error("initial send failed"); }),
+    /initial send failed/,
+  );
+});
 
 test("The real completion adapter honors an explicit request not to reply", async () => {
   const { client, requests } = provider([completion(null, true)]);

@@ -72,6 +72,23 @@ export function classifyMultiIntentQuestion(text: string): MultiIntentPlan | nul
   const researchQueries = generalQuery && isGeneralResearchQuestion(generalQuery)
     ? [generalQuery.slice(0, 300)]
     : undefined;
+  const footballIndex = hasFootballIntent
+    ? cleanParts.findIndex((part) => liveServiceKind(part) === "football")
+    : -1;
+  const researchIndex = researchQueries
+    ? cleanParts.findIndex((part, index) =>
+        index !== weatherIndex && index !== timeIndex && liveServiceKind(part) !== "football" &&
+        isGeneralResearchQuestion(part))
+    : -1;
+  const questions = [
+    weatherQuery ? { index: weatherIndex, kind: "weather", query: weatherQuery } : null,
+    timeQuery ? { index: timeIndex, kind: "time", query: timeQuery } : null,
+    footballQuery ? { index: footballIndex, kind: "football", query: footballQuery } : null,
+    researchQueries?.[0] ? { index: researchIndex, kind: "research", query: researchQueries[0] } : null,
+  ].filter((part): part is { index: number; kind: string; query: string } =>
+    part !== null && part.index >= 0)
+    .sort((left, right) => left.index - right.index)
+    .map(({ kind, query }) => ({ kind, query }));
   const intentCount = Number(Boolean(weatherQuery)) + Number(Boolean(timeQuery)) +
     Number(Boolean(footballQuery)) + Number(Boolean(researchQueries?.length));
 
@@ -81,5 +98,6 @@ export function classifyMultiIntentQuestion(text: string): MultiIntentPlan | nul
     ...(timeQuery ? { timeQuery } : {}),
     ...(footballQuery ? { footballQuery } : {}),
     ...(researchQueries ? { researchQueries } : {}),
+    ...(questions.length ? { questions } : {}),
   };
 }

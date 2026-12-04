@@ -34,8 +34,8 @@ export function isPlayfulComebackRequest(text: string): boolean {
 
 export function playfulComebackFor(language: string): string | null {
   const replies: Record<string, string> = {
-    fr: "Je me laisse pas faire, t’inquiète. Mais si c’est tout ton arsenal, retourne préparer une vanne qui tient debout, clown.",
-    en: "I'm not backing down. But if that's your whole arsenal, come back with a joke that can stand on its own, clown.",
+    fr: "T’as vraiment sorti ça avec toute ta réflexion ? Putain, même un grille-pain en panne aurait trouvé une insulte moins éclatée, pauvre connard.",
+    en: "That's the best you got? Shit, a broken toaster could come up with a less pathetic insult, you absolute clown.",
     es: "No me dejo pisotear, tranquilo. Pero si ese es todo tu arsenal, vuelve con una broma que se sostenga, payaso.",
     de: "Ich lasse mich nicht einschüchtern. Wenn das dein ganzes Arsenal ist, komm mit einem Witz zurück, der auch funktioniert, Clown.",
     pt: "Eu não vou baixar a cabeça. Mas se esse é todo o seu arsenal, volte com uma piada que pelo menos faça sentido, palhaço.",

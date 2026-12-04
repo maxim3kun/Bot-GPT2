@@ -143,6 +143,7 @@ import {
 } from "./discord/module-technician.js";
 import { moduleFallbackMessage, runModuleWithFallback } from "./discord/module-fallback.js";
 import { MessageEventDeduper } from "./discord/message-event-dedupe.js";
+import { sendReplySequence } from "./discord/ai-reply-sequence.js";
 import { buildCryptoPaperEmbed, cryptoPaperSimulator, getKrakenQuote, isCryptoAsset } from "./discord/crypto-simulator.js";
 import { buildCrossoverBacktestEmbed, CRYPTO_STRATEGY, getBinanceHourlyCandles, runSmaCrossoverBacktest } from "./discord/crypto-strategy.js";
 import {
@@ -434,27 +435,57 @@ async function replyWithAiAnswer(
     ? { content: chunks[0]!, components: [sourcesButton], flags: ["SuppressEmbeds" as const] }
     : chunks[0]!;
 
-  const replies = [await message.reply(typeof firstReply === "string"
-    ? { content: firstReply, allowedMentions: firstAllowedMentions }
-    : { ...firstReply, allowedMentions: firstAllowedMentions })];
-  for (const chunk of chunks.slice(1)) {
-    replies.push(await message.reply({ content: chunk, ...(webResults.length ? { flags: ["SuppressEmbeds" as const] } : {}), allowedMentions: { parse: [] } }));
+  const payloads: Parameters<typeof message.reply>[0][] = [
+    typeof firstReply === "string"
+      ? { content: firstReply, allowedMentions: firstAllowedMentions }
+      : { ...firstReply, allowedMentions: firstAllowedMentions },
+    ...chunks.slice(1).map((chunk) => ({
+      content: chunk,
+      ...(webResults.length ? { flags: ["SuppressEmbeds" as const] } : {}),
+      allowedMentions: { parse: [] as const },
+    })),
+  ];
+  const delivery = await sendReplySequence(payloads, (payload) => message.reply(payload));
+  const replies = delivery.sent;
+  if (!delivery.complete) {
+    logger.warn({ messageId: message.id, deliveredChunks: replies.length, expectedChunks: payloads.length },
+      "AI answer was only partially delivered; suppressing a duplicate fallback reply");
   }
   if (detailsCustomId && detailsRow) {
-    attachAnswerDetailsCollector(replies[0]!, {
-      customId: detailsCustomId,
-      userId: message.author.id,
-      language,
-      sourceRow: sourcesButton,
-      generate: () => generateAnswerDetails({
-        ...detailsContext!,
-        answer,
+    try {
+      attachAnswerDetailsCollector(replies[0]!, {
+        customId: detailsCustomId,
+        userId: message.author.id,
         language,
         sourceRow: sourcesButton,
-      }),
-    });
+        generate: () => generateAnswerDetails({
+          ...detailsContext!,
+          answer,
+          language,
+          sourceRow: sourcesButton,
+        }),
+      });
+    } catch (error) {
+      logger.warn({ messageId: message.id, error }, "AI answer details button could not be activated");
+    }
   }
-  await trackAiReplies(replies, "bot", message.content);
+  await trackAiReplies(replies, "bot", message.content).catch((error) => {
+    logger.warn({ messageId: message.id, error }, "AI answer delivery could not be recorded");
+  });
+}
+
+async function reportAiQuestionFailure(
+  message: Message,
+  error: unknown,
+  language: UserLang,
+  dependency?: "groq",
+): Promise<void> {
+  try {
+    await reportModuleFailure(message, "ai", error, dependency);
+  } catch (reportError) {
+    logger.warn({ messageId: message.id, reportError }, "AI failure could not be reported to diagnostics");
+  }
+  await message.reply(moduleFallbackMessage("ai", language)).catch(() => null);
 }
 
 async function replyWithLatestNews(
@@ -760,13 +791,7 @@ export function startBot(): void {
       rememberConversationTurn(message, prompt, openai, false, reply);
     } catch (err) {
       logger.error({ err }, "Prefixed AI question error");
-      await reportModuleFailure(
-        message,
-        "ai",
-        err,
-        process.env["GROQ_API_KEY"] ? "groq" : undefined,
-      );
-      await message.reply(moduleFallbackMessage("ai", aiResponseLang));
+      await reportAiQuestionFailure(message, err, aiResponseLang, process.env["GROQ_API_KEY"] ? "groq" : undefined);
     }
   };
 
@@ -2230,10 +2255,7 @@ export function startBot(): void {
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
       } catch (err) {
         logger.error({ err }, "DM AI error");
-        await reportModuleFailure(message, "ai", err, "groq");
-        await message.reply(aiResponseLang === "fr"
-          ? "Désolé, une erreur m’empêche de répondre. Réessaie dans un instant."
-          : "Sorry, something went wrong. Try again in a moment.");
+        await reportAiQuestionFailure(message, err, aiResponseLang, "groq");
       }
       return;
     }
@@ -2419,10 +2441,7 @@ export function startBot(): void {
         }
       } catch (err) {
         logger.error({ err }, "Mention AI error");
-        await reportModuleFailure(message, "ai", err, "groq");
-        await message.reply(aiResponseLang === "fr"
-          ? "Désolé, une erreur m’empêche de répondre. Réessaie dans un instant."
-          : "Sorry, something went wrong. Try again in a moment.");
+        await reportAiQuestionFailure(message, err, aiResponseLang, "groq");
       }
       return;
     }

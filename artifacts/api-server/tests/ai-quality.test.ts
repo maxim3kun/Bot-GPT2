@@ -652,8 +652,8 @@ test("An explicitly requested roast can use casual profanity instead of a purist
 test("Casual replies replace em dashes and keep a localized comeback ready for overcautious refusals", () => {
   assert.equal(removeCasualEmDashes("Gon, ça suffit — on continue."), "Gon, ça suffit, on continue.");
   assert.equal(removeCasualEmDashes("Ça suffit. — On continue."), "Ça suffit. On continue.");
-  assert.match(playfulComebackFor("fr")!, /Je me laisse pas faire/);
-  assert.match(playfulComebackFor("en")!, /I'm not backing down/);
+  assert.match(playfulComebackFor("fr")!, /Putain.*pauvre connard/);
+  assert.match(playfulComebackFor("en")!, /Shit.*absolute clown/);
   assert.equal(playfulComebackFor("unknown"), null);
 });
 

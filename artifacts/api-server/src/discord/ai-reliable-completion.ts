@@ -32,6 +32,35 @@ type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
 
+function isTransientProviderFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const failure = error as { status?: unknown; code?: unknown; name?: unknown };
+  if (typeof failure.status === "number") {
+    return failure.status === 408 || (failure.status >= 500 && failure.status <= 599);
+  }
+  const transientCodes = new Set([
+    "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED", "ENOTFOUND",
+    "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET",
+  ]);
+  return (typeof failure.code === "string" && transientCodes.has(failure.code)) ||
+    failure.name === "APIConnectionError" ||
+    failure.name === "APIConnectionTimeoutError";
+}
+
+/** One bounded retry for transient text-provider outages, never for refusals or bad requests. */
+export async function withOneTransientProviderRetry<T>(
+  operation: () => Promise<T>,
+  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 250)),
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!isTransientProviderFailure(error)) throw error;
+    await pause();
+    return operation();
+  }
+}
+
 function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
   if (text.trim().length > 400) return false;
   const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -74,7 +103,7 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
       ecologyGuidanceFor(correction?.question ?? currentUserText ?? "") }, ...params.messages,
   ];
   for (let round = 0; round < 3; round++) {
-    const completion = await openai.chat.completions.create({
+    const completion = await withOneTransientProviderRetry(() => openai.chat.completions.create({
       ...request, messages,
       ...(round < 2 ? { tools: [{
         type: "function" as const,
@@ -102,7 +131,7 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
           },
         },
       }] : [])], parallel_tool_calls: false } : {}),
-    });
+    }));
     incrementGroqCalls();
     const choice = completion.choices[0];
     const assistantMessage = choice?.message;

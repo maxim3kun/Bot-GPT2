@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type OpenAI from "openai";
 import {
   answerDirectlyWithGemini,
+  chooseMixedIntentFallbackPlan,
   isPotentialMixedRequest,
   needsGeminiRefinement,
   parseGeminiMultiIntentResponse,
@@ -220,6 +221,16 @@ test("low-confidence and malformed plans cannot direct live modules", () => {
       { kind: "weather", query: "Météo à Paris" },
     ],
   }))?.plan, null);
+});
+
+test("an uncertain Gemini split preserves the local plan or lets the normal assistant continue", () => {
+  const local = classifyMultiIntentQuestion("Météo à Paris demain, quelle heure est-il à Tokyo et quel est le prochain match du PSG ?");
+  assert.ok(local);
+  assert.equal(
+    chooseMixedIntentFallbackPlan({ confidence: "low", plan: null }, local),
+    local,
+  );
+  assert.equal(chooseMixedIntentFallbackPlan({ confidence: "low", plan: null }, null), null);
 });
 
 test("the cheap local candidate check leaves ordinary single-topic questions alone", () => {

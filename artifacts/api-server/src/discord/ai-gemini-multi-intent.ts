@@ -198,6 +198,13 @@ export function parseGeminiMultiIntentResponse(content: string | null | undefine
   };
 }
 
+export function chooseMixedIntentFallbackPlan(
+  parsed: { plan: MultiIntentPlan | null } | null,
+  localPlan?: MultiIntentPlan | null,
+): MultiIntentPlan | null {
+  return parsed?.plan ?? localPlan ?? null;
+}
+
 export async function resolveMixedRequestWithGemini(
   message: Message,
   text: string,
@@ -246,15 +253,10 @@ export async function resolveMixedRequestWithGemini(
     });
     const parsed = parseGeminiMultiIntentResponse(response.choices[0]?.message?.content);
     if (parsed?.plan) return { plan: parsed.plan, handled: false };
-    if (parsed) {
-      await message.reply({
-        content: language === "fr"
-          ? "Je veux traiter chaque partie correctement, mais je n’arrive pas à séparer ta demande avec assez de certitude. Peux-tu la renvoyer en numérotant les questions ?"
-          : "I want to handle each part correctly, but I can't separate this request confidently. Could you resend it with the questions numbered?",
-        allowedMentions: { parse: [] },
-      });
-      return { plan: local ?? null, handled: true };
-    }
+    // A low-confidence split is not a reason to stop the conversation. Keep a
+    // valid local plan when available; otherwise let the normal assistant
+    // answer the original request instead of demanding manual reformatting.
+    if (parsed) return { plan: chooseMixedIntentFallbackPlan(parsed, local), handled: false };
   } catch (error) {
     logger.warn({ error }, "Gemini mixed-request routing failed; keeping existing routing");
   }

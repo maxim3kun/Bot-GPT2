@@ -47,6 +47,10 @@ test("time, weather, and a separate ranking question are split into independent 
   assert.match(plan.timeQuery!, /heure qu.il est au Brésil/i);
   assert.match(plan.weatherQuery!, /météo à Paris/i);
   assert.match(plan.researchQueries?.[0] ?? "", /tacos.*populaires.*classement/i);
+  assert.deepEqual(plan.questions?.map((part) => part.kind), ["time", "weather", "research"]);
+  assert.match(plan.questions?.[0]?.query ?? "", /Brésil/i);
+  assert.match(plan.questions?.[1]?.query ?? "", /Paris/i);
+  assert.match(plan.questions?.[2]?.query ?? "", /tacos/i);
   assert.equal(classifyAiMessage(question).intent, "time");
   assert.equal(classifyAiMessage(question).needsResearch, true);
   assert.equal(requestedTimePlace(question), "bresil");
