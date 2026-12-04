@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import type { Client, Message } from "discord.js";
 import { decrypt, encrypt, hashUserId, type PrivateAgendaData } from "../src/lib/db.js";
 import {
+  cancelPrivateAgendaReminder,
   handlePrivateAgendaCommand,
   handlePrivateTimerCommand,
+  reschedulePrivateAgendaReminder,
   runPrivateAgendaReminderCycle,
   type PrivateAgendaDependencies,
 } from "../src/discord/private-agenda.js";
@@ -105,16 +107,34 @@ async function assertPrivateCrudAndIsolation(): Promise<string> {
   await handlePrivateAgendaCommand(otherUser.message, ["delete", id], "!", dependencies);
   assert.equal(records.get("user-one")?.events.length, 1);
   assert.equal(records.has("user-two"), false);
+  assert.match(await cancelPrivateAgendaReminder("user-two", id, true, dependencies), /introuvable/);
 
   await handlePrivateAgendaCommand(first.message, ["edit", id, "2026-11-15", "13:00", "Dentiste", "modifié"], "!", dependencies);
   assert.equal(records.get("user-one")?.events[0]?.title, "Dentiste modifié");
   assert.equal(records.get("user-one")?.events[0]?.startsAt, "2026-11-15T12:00:00.000Z");
+
+  const movedReminder = await reschedulePrivateAgendaReminder(
+    "user-one",
+    id,
+    Date.parse("2026-11-15T10:00:00.000Z"),
+    true,
+    dependencies,
+  );
+  assert.match(movedReminder, /Rappel déplacé/);
+  assert.equal(records.get("user-one")?.events[0]?.startsAt, "2026-11-15T12:00:00.000Z");
+  assert.equal(records.get("user-one")?.events[0]?.reminderAt, "2026-11-15T10:00:00.000Z");
+  assert.equal(records.get("user-one")?.events[0]?.reminderLeadMs, 2 * 60 * 60_000);
 
   await handlePrivateAgendaCommand(first.message, ["cancel", id], "!", dependencies);
   assert.equal(records.get("user-one")?.events[0]?.reminderStatus, "cancelled");
   assert.equal(records.get("user-one")?.events[0]?.reminderAt, null);
   await handlePrivateAgendaCommand(first.message, ["remind", id], "!", dependencies);
   assert.equal(records.get("user-one")?.events[0]?.reminderStatus, "pending");
+  assert.equal(records.get("user-one")?.events[0]?.reminderAt, "2026-11-15T10:00:00.000Z");
+  records.get("user-one")!.events[0]!.reminderStatus = "sending";
+  assert.match(await cancelPrivateAgendaReminder("user-one", id, true, dependencies), /déjà commencé/);
+  assert.match(await reschedulePrivateAgendaReminder("user-one", id, Date.parse("2026-11-15T09:00:00.000Z"), true, dependencies), /déjà commencé/);
+  assert.equal(records.get("user-one")?.events[0]?.reminderStatus, "sending");
   await handlePrivateAgendaCommand(first.message, ["delete", id], "!", dependencies);
   assert.equal(records.get("user-one")?.events.length, 0);
 

@@ -125,8 +125,8 @@ async function sendPrivateReply(
 
 function usage(french: boolean, prefix: string): string {
   return french
-    ? `📅 **Agenda privé**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add AAAA-MM-JJ HH:MM [--rappel 10m] <titre>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> AAAA-MM-JJ HH:MM <titre>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <libellé>\` · \`${prefix}timer cancel <ID>\`\nLes informations et rappels sont envoyés uniquement en message privé.`
-    : `📅 **Private agenda**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add YYYY-MM-DD HH:MM [--remind 10m] <title>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> YYYY-MM-DD HH:MM <title>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <label>\` · \`${prefix}timer cancel <ID>\`\nDetails and reminders are sent only by private message.`;
+    ? `📅 **Agenda privé**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add AAAA-MM-JJ HH:MM [--rappel 10m] <titre>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> AAAA-MM-JJ HH:MM <titre>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <libellé>\` · \`${prefix}timer cancel <ID>\`\nEn mention ou en MP : « annule le rappel de demain » ou « décale-le à 16h ». Les détails restent privés.`
+    : `📅 **Private agenda**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add YYYY-MM-DD HH:MM [--remind 10m] <title>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> YYYY-MM-DD HH:MM <title>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <label>\` · \`${prefix}timer cancel <ID>\`\nIn a bot mention or DM: “cancel tomorrow’s reminder” or “move it to 4pm”. Details stay private.`;
 }
 
 function parseReminderAndTitle(
@@ -254,6 +254,26 @@ export async function getPrivateAgendaTimezone(
 export type ConversationReminderResult =
   | { ok: true; eventId: string; confirmation: string }
   | { ok: false; message: string };
+
+export interface PendingConversationReminderList {
+  timezone: string;
+  events: PrivateAgendaEvent[];
+}
+
+export async function listPendingConversationReminders(
+  userId: string,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<PendingConversationReminderList> {
+  const agenda = await readAgenda(userId, dependencies);
+  return {
+    timezone: agenda.timezone,
+    events: agenda.events.filter(event =>
+      event.kind === "event" &&
+      event.reminderAt !== null &&
+      (event.reminderStatus === "pending" || event.reminderStatus === "failed"),
+    ),
+  };
+}
 
 async function createConversationAgendaEntry(
   userId: string,
@@ -391,6 +411,7 @@ async function mutateEvent(
     }
     if (action === "cancel") {
       if (event.reminderStatus === "sent") return { changed: false, value: french ? "ℹ️ Ce rappel a déjà été envoyé. Tu peux supprimer l’élément avec `agenda delete`." : "ℹ️ This reminder has already been sent. You can remove it with `agenda delete`." };
+      if (event.reminderStatus === "sending") return { changed: false, value: french ? "⏳ L’envoi de ce rappel a déjà commencé; je ne peux plus l’annuler à temps." : "⏳ This reminder is already being sent, so I can't cancel it in time." };
       event.reminderStatus = "cancelled";
       event.reminderAt = null;
       delete event.reminderClaimedAt;
@@ -405,6 +426,67 @@ async function mutateEvent(
     delete event.reminderClaimedAt;
     event.updatedAt = new Date(dependencies.now()).toISOString();
     return { changed: true, value: french ? `🔔 Rappel de \`${event.id}\` réactivé.` : `🔔 Reminder for \`${event.id}\` enabled.` };
+  });
+}
+
+export function cancelPrivateAgendaReminder(
+  userId: string,
+  eventId: string,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<string> {
+  return mutateEvent(userId, eventId, "cancel", french, dependencies);
+}
+
+export async function reschedulePrivateAgendaReminder(
+  userId: string,
+  eventId: string,
+  dueAtMs: number,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<string> {
+  return withAgendaLock(userId, dependencies, agenda => {
+    const event = agenda.events.find(item => item.id === eventId.toUpperCase() && item.kind === "event");
+    if (!event) return { changed: false, value: french ? "❌ Rappel introuvable dans ton agenda." : "❌ Reminder not found in your agenda." };
+    if (event.reminderStatus === "sent") {
+      return { changed: false, value: french ? "ℹ️ Ce rappel a déjà été envoyé; crée-en un nouveau pour choisir une autre heure." : "ℹ️ This reminder has already been sent; create a new one to choose another time." };
+    }
+    if (event.reminderStatus === "sending") {
+      return { changed: false, value: french ? "⏳ L’envoi de ce rappel a déjà commencé; je ne peux plus le déplacer à temps." : "⏳ This reminder is already being sent, so I can't move it in time." };
+    }
+    if (!Number.isFinite(dueAtMs) || dueAtMs <= dependencies.now() + 10_000) {
+      return { changed: false, value: french ? "❌ Choisis une heure future pour le rappel." : "❌ Choose a future time for the reminder." };
+    }
+    if (!isValidTimeZone(agenda.timezone)) {
+      return { changed: false, value: french ? "❌ Fuseau horaire invalide; corrige-le avant de déplacer le rappel." : "❌ Invalid time zone; update it before moving the reminder." };
+    }
+    const startsAt = Date.parse(event.startsAt);
+    if (!Number.isFinite(startsAt)) {
+      return { changed: false, value: french ? "❌ La date de cet événement est invalide; modifie-le avec `!agenda`." : "❌ This event has an invalid date; edit it with `!agenda`." };
+    }
+    if (event.reminderLeadMs > 0 && startsAt <= dependencies.now()) {
+      return { changed: false, value: french ? "❌ Cet événement est déjà passé; je ne peux pas déplacer son rappel." : "❌ This event has already passed, so I can't move its reminder." };
+    }
+    if (event.reminderLeadMs > 0 && dueAtMs >= startsAt) {
+      return { changed: false, value: french ? "❌ Le rappel d’un événement doit rester avant l’événement. Pour décaler l’événement, modifie-le dans `!agenda`." : "❌ An event reminder must stay before the event. To move the event itself, edit it in `!agenda`." };
+    }
+    const nextReminderAt = new Date(dueAtMs).toISOString();
+    if (event.reminderLeadMs === 0) {
+      event.startsAt = nextReminderAt;
+    } else {
+      event.reminderLeadMs = startsAt - dueAtMs;
+    }
+    event.reminderAt = nextReminderAt;
+    event.reminderStatus = "pending";
+    delete event.reminderClaimedAt;
+    event.updatedAt = new Date(dependencies.now()).toISOString();
+    const formatted = formatAgendaTime(dueAtMs, agenda.timezone, french);
+    return {
+      changed: true,
+      value: french
+        ? `✅ Rappel déplacé · \`${event.id}\`\n${event.title}\n${formatted}`
+        : `✅ Reminder moved · \`${event.id}\`\n${event.title}\n${formatted}`,
+    };
   });
 }
 

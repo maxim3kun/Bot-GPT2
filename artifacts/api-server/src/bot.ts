@@ -49,8 +49,8 @@ import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/perso
 import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "./lib/ai-functions.js";
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
-import { handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
-import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
+import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
+import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
 import { handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
 import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
@@ -1654,6 +1654,33 @@ export function startBot(): void {
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
 
+    if (interaction.customId.startsWith("private_agenda_cancel:")) {
+      const eventId = interaction.customId.slice("private_agenda_cancel:".length);
+      if (!/^[A-F0-9]{6}$/.test(eventId)) {
+        await interaction.reply({
+          content: "Ce bouton de rappel n’est pas valide. / This reminder button is invalid.",
+          ephemeral: true,
+        }).catch(() => null);
+        return;
+      }
+      try {
+        const language = getEffectiveLanguage(interaction.guildId, interaction.user.id);
+        const result = await cancelPrivateAgendaReminder(interaction.user.id, eventId, language === "fr");
+        await interaction.update({
+          content: result,
+          components: [],
+          allowedMentions: { parse: [] },
+        });
+      } catch (error) {
+        logger.error({ error }, "Private agenda reminder button failed");
+        await interaction.reply({
+          content: "Je n’ai pas pu annuler ce rappel. / I couldn't cancel this reminder.",
+          ephemeral: true,
+        }).catch(() => null);
+      }
+      return;
+    }
+
     if (interaction.customId.startsWith("quest_reminder_disable:")) {
       try {
         await handleQuestReminderButton(interaction);
@@ -2029,6 +2056,7 @@ export function startBot(): void {
     const responseLang = getEffectiveLanguage(message.guildId, message.author.id);
 
     if (await handlePendingConversationAgendaClarification(message, responseLang)) return;
+    if (await handlePendingConversationReminderManagement(message, responseLang)) return;
     if (await handleBotReplyDeletionRequest(message, botId, guildPrefix, responseLang)) return;
     if (await handleDirectMessageRequest(message, guildPrefix, botId, responseLang)) return;
 

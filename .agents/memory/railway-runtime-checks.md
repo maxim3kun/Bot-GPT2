@@ -14,3 +14,9 @@ The user runs Railway with a different Discord token for tests.
 **Why:** The user explicitly distinguished the Railway test bot from the bot used for their other transport reproduction.
 
 **How to apply:** Treat them as separate bot instances; do not assume a local restart updates Railway or that logs from one instance explain an interaction with the other. Never inspect or display token values.
+
+The user disables Railway and pushes production changes manually; the agent does not have direct deployment access and must not attempt Railway publication.
+
+**Why:** The user explicitly said they handle every push themselves and asked the agent not to worry about Railway access.
+
+**How to apply:** Verify code and tests in the workspace, then leave production pushes to the user. Do not call Railway deployment or write tools unless the user changes this instruction.

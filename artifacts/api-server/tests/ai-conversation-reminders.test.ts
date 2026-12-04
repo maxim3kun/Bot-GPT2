@@ -3,10 +3,16 @@ import test from "node:test";
 import {
   createConversationAgendaEvent,
   createConversationReminder,
+  listPendingConversationReminders,
   type PrivateAgendaData,
 } from "../src/discord/private-agenda.js";
 import type { PrivateAgendaDependencies } from "../src/discord/private-agenda.js";
-import { parseConversationAgendaEvent, parseConversationReminder } from "../src/discord/ai-conversation-reminders.js";
+import {
+  buildReminderCancelRow,
+  parseConversationAgendaEvent,
+  parseConversationReminder,
+  parseConversationReminderManagement,
+} from "../src/discord/ai-conversation-reminders.js";
 
 test("Explicit natural reminder resolves a local date and time using the agenda timezone", () => {
   const now = Date.parse("2026-12-04T12:00:00.000Z");
@@ -32,6 +38,92 @@ test("Explicit relative reminder uses the requested elapsed duration", () => {
       title: "appeler le dentiste",
     },
   );
+});
+
+test("Natural reminder management cancels by date and moves a named reminder", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminderManagement("Annule le rappel de demain", now, "Europe/Paris"),
+    {
+      kind: "ready",
+      action: "cancel",
+      targetDate: "2026-12-05",
+      titleTerms: [],
+    },
+  );
+  assert.deepEqual(
+    parseConversationReminderManagement("Décale le rappel du dentiste à demain 16h", now, "Europe/Paris"),
+    {
+      kind: "ready",
+      action: "reschedule",
+      titleTerms: ["dentiste"],
+      dueAtMs: Date.parse("2026-12-05T15:00:00.000Z"),
+    },
+  );
+  assert.deepEqual(
+    parseConversationReminderManagement(
+      "Décale le rappel de demain à aujourd’hui 16h",
+      now,
+      "Europe/Paris",
+    ),
+    {
+      kind: "ready",
+      action: "reschedule",
+      targetDate: "2026-12-05",
+      titleTerms: [],
+      dueAtMs: Date.parse("2026-12-04T15:00:00.000Z"),
+    },
+  );
+});
+
+test("Pronoun reminder management uses only a recent reminder reference", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminderManagement("Décale-le à 16h", now, "Europe/Paris", "A1B2C3"),
+    {
+      kind: "ready",
+      action: "reschedule",
+      eventId: "A1B2C3",
+      titleTerms: [],
+      dueAtMs: Date.parse("2026-12-04T15:00:00.000Z"),
+    },
+  );
+  assert.deepEqual(
+    parseConversationReminderManagement("Annule-le", now, "Europe/Paris"),
+    { kind: "clarify", action: "cancel", reason: "target", requestText: "Annule-le" },
+  );
+});
+
+test("Natural reminder rescheduling asks for a time instead of guessing", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminderManagement("Repousse mon rappel", now, "Europe/Paris"),
+    { kind: "clarify", action: "reschedule", reason: "time", requestText: "Repousse mon rappel" },
+  );
+  const pending = parseConversationReminderManagement("Décale-le", now, "Europe/Paris", "A1B2C3");
+  assert.deepEqual(pending, {
+    kind: "clarify",
+    action: "reschedule",
+    reason: "time",
+    requestText: "Décale-le",
+    eventId: "A1B2C3",
+  });
+  assert.deepEqual(
+    parseConversationReminderManagement("Décale-le à 16h", now, "Europe/Paris", pending.kind === "clarify" ? pending.eventId : undefined),
+    {
+      kind: "ready",
+      action: "reschedule",
+      eventId: "A1B2C3",
+      titleTerms: [],
+      dueAtMs: Date.parse("2026-12-04T15:00:00.000Z"),
+    },
+  );
+});
+
+test("Private reminder cancellation button is tied to the reminder ID", () => {
+  const row = buildReminderCancelRow("A1B2C3", "fr").toJSON();
+  assert.equal(row.components[0]?.custom_id, "private_agenda_cancel:A1B2C3");
+  assert.equal(row.components[0]?.label, "Annuler ce rappel");
 });
 
 test("Explicit reminders ask for missing or invalid date and time instead of guessing", () => {
@@ -127,6 +219,9 @@ test("A saved conversation reminder is private, user-owned and scheduled at the 
   assert.equal(events[0]?.startsAt, new Date(dueAt).toISOString());
   assert.equal(events[0]?.reminderLeadMs, 0);
   assert.equal(events[0]?.reminderStatus, "pending");
+  const pending = await listPendingConversationReminders("user-1", dependencies);
+  assert.equal(pending.timezone, "Europe/Paris");
+  assert.deepEqual(pending.events.map(event => event.id), [events[0]?.id]);
   assert.equal(records.has("user-2"), false);
 });
 

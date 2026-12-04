@@ -26,7 +26,7 @@
 - [Persona consent in DMs](persona-dm-consent.md) — User requests explicit request and consent in DMs instead of a server NSFW-channel requirement.
 - [Classic bot versus personas](classic-bot-persona-routing.md) — In servers, direct mentions of the bot should reach the regular assistant, not silently switch to an active persona.
 - [Bully consent boundaries](bully-consent-boundaries.md) — Bully addresses only the activating member; do not treat mentions or quoted text as another member’s consent.
-- [Railway runtime checks](railway-runtime-checks.md) — Online deployment status can hide runtime restarts; exit 137 alone does not prove OOM.
+- [Railway runtime checks](railway-runtime-checks.md) — Runtime health needs evidence; the user handles production pushes manually.
 - [GTFS protobuf field presence](gtfs-protobuf-presence.md) — Missing optional fields have inherited zero defaults; check actual presence before using timestamps or stop sequences.
 - [IDFM live-data contracts](idfm-live-contracts.md) — Closure code bundles span platforms; scope exact impacts by line and never invent a live arrival from GTFS or another vehicle.
 - [IDFM route geometry](idfm-route-geometry.md) — Navitia can include GeoJSON by default; verify each section and never draw its crow-fly connectors as routes.
