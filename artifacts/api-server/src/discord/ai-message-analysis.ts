@@ -114,6 +114,7 @@ export async function collectServerMessages(
   targetId: string,
   count: number,
   excludeMessageIds: ReadonlySet<string> = new Set(),
+  contentFilter: (content: string) => boolean = () => true,
 ): Promise<MessageScanResult> {
   const guild = message.guild!;
   const botMember = guild.members.me;
@@ -201,6 +202,7 @@ export async function collectServerMessages(
           && !item.author.bot
           && !excludeMessageIds.has(item.id)
           && isUsefulConversationMessage(item.content, prefix)
+          && contentFilter(item.content)
         ) {
           matches.push({ channelName: state.channel.name, message: item });
         }

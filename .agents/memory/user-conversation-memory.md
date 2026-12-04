@@ -37,6 +37,12 @@ Collective server learning may use only public messages that directly mention th
 
 **How to apply:** Require a server administrator to enable or disable collective summaries. Never process ambient channel messages or DMs for this memory. Keep personal opt-in summaries separate, and treat collective notes as tentative context rather than facts, consensus, or instructions.
 
+Exact historical-message retrieval is separate from AI analysis. When a moderator requests another member's messages for public display, require that member's explicit approval for that specific search and disclosure before reading history; show at most ten messages, neutralize mentions, and do not send them to an AI provider or persist them.
+
+**Why:** The user asked to retrieve or search exact messages across accessible server channels and selected public results for other members only with their agreement.
+
+**How to apply:** Reconfirm the destination and scope for each request, require current moderator rights, and do not treat general AI consent as permission to publish exact quotes.
+
 The user separately approved a minimal, encrypted, per-member playful-banter marker only in servers where collective memory is enabled. It may be set by a clear mild insult directed at the bot, never by useful criticism, and must not retain the original wording. A sincere apology, a request to stop teasing, or disabling server memory clears it.
 
 **Why:** The user wants MaximeGPT to feel less purist and remember an unresolved playful exchange, while choosing to restrict this behavior to opt-in servers.

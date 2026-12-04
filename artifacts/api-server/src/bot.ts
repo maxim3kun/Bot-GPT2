@@ -116,6 +116,7 @@ import { handleBlindtestButton, handleBlindtestMessage } from "./discord/blindte
 import { handleMgButton } from "./discord/milliongame.js";
 import { startShellGame, handleShellGameButton, showShellGameStats, handleAnimationTest } from "./discord/shellgame.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
+import { handleMessageLookupConsentReply, handleMessageLookupRequest } from "./discord/ai-message-retrieval.js";
 import { handleChannelRecallRequest } from "./discord/ai-channel-recall.js";
 import { handlePollCommand } from "./discord/poll.js";
 import { registerVoiceStateEvents } from "./discord/voice-events.js";
@@ -1981,6 +1982,7 @@ export function startBot(): void {
   const messageEventDeduper = new MessageEventDeduper();
   const handleMessageCreate = async (message: Message) => {
     if (message.author.bot) return;
+    if (await handleMessageLookupConsentReply(message, getEffectiveLanguage(message.guildId, message.author.id))) return;
     if (await handleAdminUnlockTrigger(message, client)) return;
 
     const botId = client.user?.id ?? "";
@@ -2007,6 +2009,12 @@ export function startBot(): void {
         message,
         cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
+      )) return;
+      if (addressedToBot && await handleMessageLookupRequest(
+        message,
+        cleanedContent,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
+        botId,
       )) return;
       if (await handleAiPersonaNaturalMessage(
         message,

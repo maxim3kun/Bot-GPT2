@@ -7,6 +7,7 @@ import {
   CONVERSATION_GUIDANCE,
   isCondescendingRemark,
   isThreateningComebackRequest,
+  playfulRoastGuidanceFor,
   validSilenceRequest,
 } from "./ai-conversation-policy.js";
 import { ecologyGuidanceFor } from "./ai-ecology-policy.js";
@@ -48,6 +49,7 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
   const verifiedCalculations: unknown[] = [];
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
+      playfulRoastGuidanceFor(currentUserText ?? "") + "\n" +
       "Never invent public-transit routes, line directions, transfers, station counts or travel times from memory. " +
       "Verified route guidance is handled separately by the official transport integration. If a navigation question " +
       "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
