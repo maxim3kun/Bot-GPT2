@@ -143,6 +143,22 @@ test("A provider refusal to a threatening-comeback request becomes a confident n
   }
 });
 
+test("A one-off revenge roast is framed as comedy, not a literal threat", async () => {
+  const text = "il t’a insulté, venge toi et insulte le à son tour";
+  const { client, requests } = provider([completion("Gon, si tes insultes sont aussi bien préparées que tes arguments, on comprend tout.")]);
+  const response = await createReliableCompletion(client, {
+    model: "test",
+    max_completion_tokens: 100,
+    currentUserText: text,
+    responseLanguage: "fr",
+    messages: [{ role: "user", content: text }],
+  });
+  const messages = requests[0]?.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0]?.content ?? "", /one comedic comeback in this context, not a real threat/i);
+  assert.match(messages[0]?.content ?? "", /one generic jab about the low-effort insult/i);
+  assert.equal(response.choices[0]?.message.content, "Gon, si tes insultes sont aussi bien préparées que tes arguments, on comprend tout.");
+});
+
 test("A provider response with a null assistant message is treated as an empty answer, not a crash", async () => {
   const empty = {
     id: "test", object: "chat.completion", created: 0, model: "test",

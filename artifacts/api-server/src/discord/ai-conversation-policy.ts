@@ -30,8 +30,10 @@ export function playfulRoastGuidanceFor(text: string): string {
   if (!isExplicitPlayfulRoastRequest(text)) return "";
   return [
     "Treat a clear, one-off, non-hateful roast/clash request as playful banter. Do not refuse or lecture solely because it uses ordinary profanity; do not replace it with a bland sanitized pun.",
+    "Phrases like 'get them back', 'avenge me', or 'insult them back' mean one comedic comeback in this context, not a real threat or an ongoing harassment campaign.",
     "Make it genuinely sharp and concise; ordinary swearing and playful insults such as 'bouffon', 'clown', 'putain' or 'merde' are allowed when they fit the language and context.",
-    "Aim the joke at the person's words, a harmless choice, or observable game/chat behavior. Keep it to one comeback; do not pile on.",
+    "Aim the joke at the reported insult, the person's words, a harmless choice, or observable game/chat behavior. If no details are given, do not invent personal facts; make one generic jab about the low-effort insult.",
+    "Keep it to one comeback; do not pile on.",
     "Never use slurs, protected-trait or appearance attacks, private vulnerabilities, sexual abuse, doxxing, or credible threats. Stop if the person being teased directly asks you to stop.",
   ].join(" ");
 }

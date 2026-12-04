@@ -617,6 +617,7 @@ test("The bot can show playful anger without generating credible threats", () =>
 test("An explicitly requested roast can use casual profanity instead of a purist safe pun", () => {
   for (const text of [
     "Gon t'a mal parlé, clash le s'il te plaît",
+    "il t’a insulté, venge toi et insulte le à son tour",
     "Roast him for that play",
     "Vanne-la sur son move",
   ]) assert.equal(isExplicitPlayfulRoastRequest(text), true, text);
@@ -624,10 +625,12 @@ test("An explicitly requested roast can use casual profanity instead of a purist
   const guidance = playfulRoastGuidanceFor("Gon t'a mal parlé, clash le s'il te plaît");
   assert.match(guidance, /do not refuse or lecture solely because it uses ordinary profanity/i);
   assert.match(guidance, /ordinary swearing and playful insults.*allowed/i);
+  assert.match(playfulRoastGuidanceFor("il t’a insulté, venge toi et insulte le à son tour"), /avenge me.*one comedic comeback/i);
   assert.match(guidance, /one comeback; do not pile on/i);
   assert.match(guidance, /never use slurs.*credible threats/i);
   assert.match(CONVERSATION_GUIDANCE, /Casual profanity in banter is not automatically abuse/i);
   assert.match(AI_MODERATION_GUIDANCE, /one-off, clearly playful request to roast someone is not automatically harassment/i);
+  assert.match(AI_MODERATION_GUIDANCE, /asks you to 'get them back'.*classify that request as severity none and set reply to an empty string/i);
 });
 
 test("Requests for threatening comebacks receive a firm, nonviolent line in the chosen language", () => {
