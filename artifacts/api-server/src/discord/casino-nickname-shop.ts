@@ -9,6 +9,7 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
   type Message,
+  type PermissionsBitField,
 } from "discord.js";
 import type { Collection } from "mongodb";
 import { logger } from "../lib/logger.js";
@@ -71,6 +72,12 @@ export function nicknameCooldownEndsAt(
 
 export function botCanChangeOwnNickname(member: Pick<GuildMember, "permissions">): boolean {
   return member.permissions.has(PermissionFlagsBits.ChangeNickname);
+}
+
+export function canManageCasinoNicknameShop(
+  permissions: Pick<PermissionsBitField, "has"> | null | undefined,
+): boolean {
+  return permissions?.has(PermissionFlagsBits.ManageGuild) ?? false;
 }
 
 export function createCasinoNicknameStateService(
@@ -418,7 +425,7 @@ async function configureNicknameShop(
     await interaction.editReply("Cette configuration est disponible uniquement dans un serveur.");
     return;
   }
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+  if (!canManageCasinoNicknameShop(interaction.memberPermissions)) {
     await interaction.editReply("Cette action est réservée aux membres ayant la permission Gérer le serveur.");
     return;
   }

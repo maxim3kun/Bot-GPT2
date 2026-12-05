@@ -72,7 +72,7 @@ export function parseDirectMessagePlan(input: {
   const targetToken = targetIds.length >= 1 ? `<@${targetIds[0]}>` : "";
   const isNaturalRequest = input.naturalRequestAllowed && targetToken
     ? naturalRequestIntent(content.replace(new RegExp(`<@!?${targetIds[0]}>`, "g"), targetToken), targetToken)
-    : input.naturalRequestAllowed && /\b(?:dis|envoie|ecris|contacte|message|demande)\b/i.test(content);
+    : false;
 
   if (!isCommand && !isNaturalRequest) return null;
   if (!input.content.startsWith(`${input.prefix}dm`) && !isNaturalRequest) return null;

@@ -1106,7 +1106,9 @@ export function startBot(): void {
         || interaction.commandName === "profile"
         || (interaction.commandName === "quest" && ["add", "edit", "negotiate"].includes(questAction ?? ""))
         || (interaction.commandName === "casino" && (
-          ["solde", "quotidien", "defis", "reclamer", "tip"].includes(casinoSubcommand) || casinoGroup === "boutique"
+          ["solde", "quotidien", "defis", "reclamer", "tip"].includes(casinoSubcommand)
+          || casinoGroup === "boutique"
+          || casinoGroup === "surnom"
         ))) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       } else {

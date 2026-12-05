@@ -32,6 +32,16 @@ test("Natural request syntax does not activate without addressing the bot", () =
   assert.equal(plan, null);
 });
 
+test("a conversational 'dis-moi' question mentioning only the bot is not mistaken for a DM", () => {
+  const plan = parseDirectMessagePlan({
+    ...shared,
+    naturalRequestAllowed: true,
+    content: "Dis moi pour mon exposé sur quoi se basent les complotistes ? <@101>",
+    mentionIds: ["101"],
+  });
+  assert.equal(plan, null);
+});
+
 test("Explicit !dm request preserves the requested text and neutralizes mentions", () => {
   const plan = parseDirectMessagePlan({
     ...shared,

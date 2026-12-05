@@ -164,9 +164,17 @@ function isHypotheticalChoice(text: string): boolean {
   return /\b(?:si (?:tu|vous|je|on) devais choisir|if (?:you|i) had to choose|would you rather)\b/.test(normalized);
 }
 
+function isConspiracyEvidenceQuestion(text: string): boolean {
+  const normalized = normalize(text);
+  const mentionsConspiracy = /\b(?:complotistes?|theories? du complot|conspiracy theorists?|conspiracy theories)\b/.test(normalized);
+  const asksForClaims = /\b(?:sur quoi se basent|se fondent|quels? arguments?|quelles? raisons?|pourquoi .* (?:affirment|pretendent|croient)|what (?:claims|arguments|reasons)|what do .* (?:claim|believe)|based on what)\b/.test(normalized);
+  return mentionsConspiracy && asksForClaims;
+}
+
 export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
+  if (isConspiracyEvidenceQuestion(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
 
   const multiIntent = classifyMultiIntentQuestion(text);
   if (multiIntent) {

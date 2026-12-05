@@ -73,6 +73,8 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `/casino tip montant:<1–5000>` — tip virtuel privé au bot; MaximeGPT garde le total des tips reçus pour remercier l’auteur si celui-ci en reparle, sans prétendre que cela améliore l’IA
 - `/casino boutique liste|acheter role:<rôle>` — consulter ou acheter un rôle cosmétique avec le portefeuille global
 - `/casino boutique ajouter role:<rôle> prix:<pièces>` / `retirer role:<rôle|role_id>` — configuration réservée à Gérer le serveur; seuls les rôles sans permission, sous le rôle du bot, sont vendables; l’ID permet de retirer un rôle supprimé
+- `/casino surnom activer|desactiver` — activer ou désactiver, avec Gérer le serveur, l’achat d’un surnom du bot sur ce serveur
+- `/casino surnom acheter surnom:<texte>` — aperçu privé à 20 000 pièces puis confirmation; un changement réussi est limité à un tous les 7 jours par serveur. Seul le surnom serveur du bot change, jamais son nom global; `@` et les mentions sont refusés. Un refus Discord déclenche un remboursement, avec reprise si le stockage est temporairement indisponible.
 - `/casino roulette mise:<montant> pari:<rouge|noir|pair|impair|numéro>` — roulette européenne, mise plafonnée à 5 000 pièces
 - `/casino blackjack mise:<montant>` — blackjack avec boutons Tirer/Rester et mise plafonnée à 5 000
 - `/shellgame mise:<montant>` — Shell Game avec mise facultative; sans mise, la partie reste gratuite

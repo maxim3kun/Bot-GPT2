@@ -42,6 +42,7 @@ import {
   handleCasinoShopCommand,
   validateCasinoTipAmount,
 } from "./casino-shop.js";
+import { handleCasinoNicknameCommand } from "./casino-nickname-shop.js";
 
 const BLACKJACK_EXPIRY_MS = 10 * 60 * 1000;
 const GAME_COLOR = 0x5865f2;
@@ -503,8 +504,9 @@ export async function handleCasinoCommand(interaction: ChatInputCommandInteracti
   }
 
   try {
-    await recoverUserCasinoGame(interaction.user.id);
     const action = interaction.options.getSubcommand();
+    const group = interaction.options.getSubcommandGroup(false);
+    if (group !== "surnom") await recoverUserCasinoGame(interaction.user.id);
     if (action === "solde") {
       await interaction.editReply(replyBalance(await casinoWallet.balance(interaction.user.id)));
     } else if (action === "quotidien") {
@@ -537,8 +539,10 @@ export async function handleCasinoCommand(interaction: ChatInputCommandInteracti
         `Tu as donné **${result.totalTipCoins.toLocaleString("fr-FR")} pièces** au total et ton solde est de **${formatCoins(result.balance)}**. ` +
         `Ça ne modifie pas réellement mes capacités d’IA et ne paie aucun service.`,
       );
-    } else if (interaction.options.getSubcommandGroup(false) === "boutique") {
+    } else if (group === "boutique") {
       await handleCasinoShopCommand(interaction);
+    } else if (group === "surnom") {
+      await handleCasinoNicknameCommand(interaction);
     } else if (action === "classement") {
       await showLeaderboard(interaction);
     } else if (action === "roulette") {

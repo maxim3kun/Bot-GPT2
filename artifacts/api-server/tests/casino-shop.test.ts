@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PermissionFlagsBits, type GuildMember } from "discord.js";
 import {
   validateCasinoShopRole,
   validateCasinoTipAmount,
   validateShopPrice,
 } from "../src/discord/casino-shop.js";
+import {
+  CASINO_NICKNAME_COOLDOWN_MS,
+  CASINO_NICKNAME_PRICE,
+  botCanChangeOwnNickname,
+  canManageCasinoNicknameShop,
+  createCasinoNicknameStateService,
+  nicknameCooldownEndsAt,
+  validateCasinoNickname,
+} from "../src/discord/casino-nickname-shop.js";
 import {
   settleCasinoShopPurchase,
   type CasinoShopPurchaseState,
@@ -127,4 +137,152 @@ test("insufficient balance never calls Discord role assignment", async () => {
   });
   assert.deepEqual(result, { status: "insufficient", balance: 12 });
   assert.equal(grantCalls, 0);
+});
+
+test("bot nickname input is trimmed, bounded, and cannot contain mentions", () => {
+  assert.deepEqual(validateCasinoNickname("  MaximeGPT  "), { valid: true, nickname: "MaximeGPT" });
+  assert.deepEqual(validateCasinoNickname(""), { valid: false, reason: "empty" });
+  assert.deepEqual(validateCasinoNickname("@" + "everyone"), { valid: false, reason: "mention" });
+  assert.deepEqual(validateCasinoNickname("Maxime\nGPT"), { valid: false, reason: "control" });
+  assert.deepEqual(validateCasinoNickname("x".repeat(33)), { valid: false, reason: "too_long" });
+  assert.equal(validateCasinoNickname("x".repeat(32)).valid, true);
+});
+
+test("nickname changes require the bot's own ChangeNickname permission", () => {
+  const allowed = {
+    permissions: { has: (permission: bigint) => permission === PermissionFlagsBits.ChangeNickname },
+  } as unknown as GuildMember;
+  const denied = { permissions: { has: () => false } } as unknown as GuildMember;
+  assert.equal(botCanChangeOwnNickname(allowed), true);
+  assert.equal(botCanChangeOwnNickname(denied), false);
+  const admin = { has: (permission: bigint) => permission === PermissionFlagsBits.ManageGuild };
+  assert.equal(canManageCasinoNicknameShop(admin), true);
+  assert.equal(canManageCasinoNicknameShop(denied.permissions), false);
+  assert.equal(canManageCasinoNicknameShop(null), false);
+});
+
+function fakeGuildCollection() {
+  const documents = new Map<string, Record<string, any>>();
+  const getPath = (object: Record<string, any>, path: string): any =>
+    path.split(".").reduce((value, part) => value?.[part], object as any);
+  const setPath = (object: Record<string, any>, path: string, value: any) => {
+    const parts = path.split(".");
+    const last = parts.pop()!;
+    let target: Record<string, any> = object;
+    for (const part of parts) target = (target[part] ??= {});
+    target[last] = value;
+  };
+  const matches = (document: Record<string, any>, filter: Record<string, any>): boolean => {
+    for (const [key, expected] of Object.entries(filter)) {
+      if (key === "$or") {
+        if (!(expected as Record<string, any>[]).some(branch => matches(document, branch))) return false;
+        continue;
+      }
+      const actual = getPath(document, key);
+      if (expected && typeof expected === "object" && "$exists" in expected) {
+        if ((actual !== undefined) !== Boolean((expected as any).$exists)) return false;
+      } else if (expected && typeof expected === "object" && "$lte" in expected) {
+        if (!(actual instanceof Date) || actual > (expected as any).$lte) return false;
+      } else if (actual !== expected) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const collection = {
+    findOne: async (filter: Record<string, any>) => documents.get(filter._id) ?? null,
+    updateOne: async (
+      filter: Record<string, any>,
+      update: Record<string, any>,
+      options?: { upsert?: boolean },
+    ) => {
+      let document = documents.get(filter._id);
+      if (!document && options?.upsert) {
+        document = { _id: filter._id };
+        documents.set(filter._id, document);
+      }
+      if (!document || !matches(document, filter)) return { matchedCount: 0 };
+      for (const [key, value] of Object.entries(update.$set ?? {})) setPath(document, key, value);
+      for (const key of Object.keys(update.$unset ?? {})) {
+        const parts = key.split(".");
+        const last = parts.pop()!;
+        const parent = parts.reduce((value, part) => value?.[part], document as any);
+        if (parent) delete parent[last];
+      }
+      return { matchedCount: 1 };
+    },
+  };
+  return { collection, documents };
+}
+
+test("nickname purchases reserve atomically and enforce a per-server seven-day cooldown", async () => {
+  const { collection, documents } = fakeGuildCollection();
+  const now = new Date("2026-12-05T12:00:00Z");
+  const state = createCasinoNicknameStateService(() => collection as never, () => true, () => now);
+  assert.equal(CASINO_NICKNAME_PRICE, 20_000);
+  assert.equal(CASINO_NICKNAME_COOLDOWN_MS, 7 * 24 * 60 * 60 * 1000);
+
+  await state.setEnabled("guild-a", true);
+  await state.setEnabled("guild-b", true);
+  const pending = (attemptId: string) => ({
+    attemptId,
+    userId: "member",
+    nickname: `Name ${attemptId}`,
+    previousNickname: null,
+    price: CASINO_NICKNAME_PRICE,
+    status: "processing" as const,
+    createdAt: now,
+  });
+  const concurrent = await Promise.all([
+    state.reserve("guild-a", pending("first")),
+    state.reserve("guild-a", pending("second")),
+  ]);
+  assert.deepEqual(concurrent.map(result => result.status).sort(), ["busy", "reserved"]);
+  const reservedId = concurrent[0]?.status === "reserved" ? "first" : "second";
+  assert.equal(await state.finish("guild-a", reservedId), true);
+  assert.deepEqual(await state.reserve("guild-a", pending("too-soon")), {
+    status: "cooldown",
+    retryAt: new Date(now.getTime() + CASINO_NICKNAME_COOLDOWN_MS),
+  });
+  assert.deepEqual(await state.reserve("guild-b", pending("other-server")), { status: "reserved" });
+  assert.equal(
+    nicknameCooldownEndsAt(documents.get("guild-a")?.casinoNicknameLastChangedAt)?.getTime(),
+    now.getTime() + CASINO_NICKNAME_COOLDOWN_MS,
+  );
+});
+
+test("a rejected nickname change refunds coins and does not start the cooldown", async () => {
+  let balance = CASINO_NICKNAME_PRICE;
+  let purchaseState: CasinoShopPurchaseState = "pending";
+  let lastChangedAt: Date | null = null;
+  const result = await settleCasinoShopPurchase({
+    startingState: "pending",
+    debit: async () => {
+      balance -= CASINO_NICKNAME_PRICE;
+    },
+    grantRole: async () => {
+      throw new Error("Discord refused ChangeNickname");
+    },
+    markInsufficient: async () => true,
+    markRefundPending: async () => {
+      purchaseState = "refund_pending";
+      return true;
+    },
+    refund: async () => {
+      balance += CASINO_NICKNAME_PRICE;
+    },
+    markRejected: async () => {
+      purchaseState = "rejected";
+      return true;
+    },
+    markOwned: async () => {
+      lastChangedAt = new Date();
+      purchaseState = "owned";
+      return true;
+    },
+    getState: async () => purchaseState,
+  });
+  assert.deepEqual(result, { status: "role_failed_refunded" });
+  assert.equal(balance, CASINO_NICKNAME_PRICE);
+  assert.equal(lastChangedAt, null);
 });

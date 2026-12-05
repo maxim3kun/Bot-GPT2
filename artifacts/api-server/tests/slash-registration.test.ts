@@ -70,7 +70,7 @@ test("casino and Shell Game publish the bounded coin economy options", () => {
   const casino = SLASH_COMMANDS.find(command => command.name === "casino");
   assert.ok(casino);
   assert.deepEqual(casino.options?.map(option => option.name), [
-    "solde", "quotidien", "defis", "reclamer", "tip", "classement", "roulette", "blackjack", "boutique",
+    "solde", "quotidien", "defis", "reclamer", "tip", "classement", "roulette", "blackjack", "boutique", "surnom",
   ]);
   const claim = casino.options?.find(option => option.name === "reclamer");
   assert.deepEqual(claim?.options?.map(option => option.name), ["periode", "bonus"]);
@@ -87,6 +87,11 @@ test("casino and Shell Game publish the bounded coin economy options", () => {
   assert.equal(addShopRole?.options?.find(option => option.name === "prix")?.max_value, 100000);
   const removeShopRole = shop?.options?.find(option => option.name === "retirer");
   assert.deepEqual(removeShopRole?.options?.map(option => option.name), ["role", "role_id"]);
+  const nicknameShop = casino.options?.find(option => option.name === "surnom");
+  assert.deepEqual(nicknameShop?.options?.map(option => option.name), ["activer", "desactiver", "acheter"]);
+  const nicknameBuy = nicknameShop?.options?.find(option => option.name === "acheter");
+  assert.equal(nicknameBuy?.options?.[0]?.name, "surnom");
+  assert.equal(nicknameBuy?.options?.[0]?.max_length, 32);
   const roulette = casino.options?.find(option => option.name === "roulette");
   assert.deepEqual(roulette?.options?.map(option => option.name), ["mise", "pari", "numero"]);
   assert.equal(roulette?.options?.[0]?.min_value, 1);

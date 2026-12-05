@@ -198,6 +198,16 @@ test("Research follow-ups retain the previous user's named subjects for web sear
   }
 });
 
+test("an exposé question about conspiracy claims uses evidence and the bot won't refuse the topic alone", () => {
+  const question = "Dis moi pour mon exposé les complotistes sur quoi se basent ils pour dire que le Covid est une invention humaine ?";
+  assert.equal(classifyAiMessage(question).intent, "research");
+  assert.equal(classifyAiMessage(question).needsResearch, true);
+  assert.match(
+    CONVERSATION_GUIDANCE,
+    /Educational questions or clearly requested roleplay about conspiracy beliefs are answerable.*distinguish evidence from speculation/i,
+  );
+});
+
 test("Actual creator questions still work", () => {
   for (const prompt of ["Qui t'a créé ?", "Qui t’a développé ?", "Qui est ton créateur ?", "Who created you?"]) {
     assert.equal(classifyAiMessage(prompt).intent, "creator", prompt);
