@@ -491,6 +491,8 @@ export interface CasinoWalletDoc {
   dailyClaimAt?: Date;
   dailyPlayRewardDate?: string;
   dailyPlayRewardGameId?: string;
+  dailyGameChallengeClaimPeriod?: string;
+  weeklyGameChallengeClaimPeriod?: string;
   totalTipCoins?: number;
   tipCount?: number;
   lastTipAt?: Date;

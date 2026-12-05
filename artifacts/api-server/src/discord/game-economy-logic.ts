@@ -6,6 +6,64 @@ export const DAILY_GAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const DAILY_PLAY_REWARD_COINS = 50;
 export const MAX_CASINO_SHOP_PRICE = 100_000;
 
+export type GameChallengeCadence = "daily" | "weekly";
+export type CasinoGameType = "roulette" | "blackjack" | "shellgame";
+
+export interface GameChallengeDefinition {
+  cadence: GameChallengeCadence;
+  title: string;
+  requiredGames: number;
+  rewardCoins: number;
+}
+
+export const GAME_CHALLENGES: Record<GameChallengeCadence, GameChallengeDefinition> = {
+  daily: {
+    cadence: "daily",
+    title: "Terminer une partie dans deux jeux différents",
+    requiredGames: 2,
+    rewardCoins: 100,
+  },
+  weekly: {
+    cadence: "weekly",
+    title: "Terminer une partie dans chacun des trois jeux",
+    requiredGames: 3,
+    rewardCoins: 250,
+  },
+};
+
+export const CASINO_GAME_LABELS: Record<CasinoGameType, string> = {
+  roulette: "roulette",
+  blackjack: "blackjack",
+  shellgame: "Shell Game",
+};
+
+export interface GameChallengePeriod {
+  key: string;
+  startsAt: Date;
+  endsAt: Date;
+}
+
+export function gameChallengePeriod(cadence: GameChallengeCadence, now = new Date()): GameChallengePeriod {
+  const startsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (cadence === "weekly") {
+    const daysSinceMonday = (startsAt.getUTCDay() + 6) % 7;
+    startsAt.setUTCDate(startsAt.getUTCDate() - daysSinceMonday);
+  }
+  const endsAt = new Date(startsAt);
+  endsAt.setUTCDate(endsAt.getUTCDate() + (cadence === "daily" ? 1 : 7));
+  return { key: startsAt.toISOString().slice(0, 10), startsAt, endsAt };
+}
+
+export function challengeGameProgress(
+  completedGames: Iterable<string>,
+  requiredGames: number,
+): { games: CasinoGameType[]; progress: number; complete: boolean } {
+  const completed = new Set(completedGames);
+  const games: CasinoGameType[] = (["roulette", "blackjack", "shellgame"] as const)
+    .filter(game => completed.has(game));
+  return { games, progress: Math.min(games.length, requiredGames), complete: games.length >= requiredGames };
+}
+
 export type RouletteBet = "red" | "black" | "odd" | "even" | "number";
 
 const RED_NUMBERS = new Set([

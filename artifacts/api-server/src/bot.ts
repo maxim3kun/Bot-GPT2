@@ -1095,7 +1095,7 @@ export function startBot(): void {
         : null;
       if (interaction.commandName === "crypto"
         || (interaction.commandName === "casino" && (
-          ["solde", "quotidien", "tip"].includes(casinoSubcommand) || casinoGroup === "boutique"
+          ["solde", "quotidien", "defis", "reclamer", "tip"].includes(casinoSubcommand) || casinoGroup === "boutique"
         ))) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       } else {

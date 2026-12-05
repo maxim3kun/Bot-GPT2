@@ -634,6 +634,26 @@ export const SLASH_COMMANDS = [
         .setDescriptionLocalizations({ fr: "Réclamer 200 pièces gratuites toutes les 24 heures" }),
     )
     .addSubcommand(sub =>
+      sub.setName("defis")
+        .setDescription("Privately view your daily and weekly game challenges")
+        .setDescriptionLocalizations({ fr: "Consulter en privé tes défis de jeu quotidiens et hebdomadaires" }),
+    )
+    .addSubcommand(sub =>
+      sub.setName("reclamer")
+        .setDescription("Claim a completed game challenge reward")
+        .setDescriptionLocalizations({ fr: "Réclamer la récompense d’un défi de jeu terminé" })
+        .addStringOption(opt =>
+          opt.setName("periode")
+            .setDescription("Choose the challenge period")
+            .setDescriptionLocalizations({ fr: "Choisir la période du défi" })
+            .setRequired(true)
+            .addChoices(
+              { name: "Daily", name_localizations: { fr: "Quotidien" }, value: "daily" },
+              { name: "Weekly", name_localizations: { fr: "Hebdomadaire" }, value: "weekly" },
+            ),
+        ),
+    )
+    .addSubcommand(sub =>
       sub.setName("tip")
         .setDescription("Give the bot a virtual game coin tip")
         .setDescriptionLocalizations({ fr: "Donner un tip virtuel au bot avec tes pièces de jeu" })

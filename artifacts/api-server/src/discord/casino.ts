@@ -22,6 +22,9 @@ import {
 import {
   DAILY_GAME_COINS,
   DAILY_PLAY_REWARD_COINS,
+  GAME_CHALLENGES,
+  CASINO_GAME_LABELS,
+  type GameChallengeCadence,
   MAX_GAME_WAGER,
   cardLabel,
   createShuffledDeck,
@@ -128,7 +131,70 @@ function blackjackButtons(gameId: string, disabled = false): ActionRowBuilder<Bu
 }
 
 function replyBalance(balance: number): string {
-  return `🪙 Solde global : **${formatCoins(balance)}**. Réclame \`/casino quotidien\` pour 200 pièces, ou gagne un bonus de **${DAILY_PLAY_REWARD_COINS} pièces** après ta première partie terminée de la journée.`;
+  return `🪙 Solde global : **${formatCoins(balance)}**. Réclame \`/casino quotidien\` pour 200 pièces, gagne **${DAILY_PLAY_REWARD_COINS} pièces** après ta première partie terminée de la journée, et consulte \`/casino defis\` pour les défis de jeu.`;
+}
+
+async function showGameChallenges(interaction: ChatInputCommandInteraction): Promise<void> {
+  const cadences: GameChallengeCadence[] = ["daily", "weekly"];
+  const challenges = await Promise.all(cadences.map(cadence =>
+    casinoWallet.gameChallengeProgress(interaction.user.id, cadence)));
+  const rows = cadences.map((cadence, index) => {
+    const definition = GAME_CHALLENGES[cadence];
+    const status = challenges[index]!;
+    const completedGames = status.games.length
+      ? status.games.map(game => CASINO_GAME_LABELS[game]).join(", ")
+      : "aucun";
+    const claimState = status.claimed
+      ? "Récompense déjà réclamée."
+      : status.complete
+        ? `Prêt à réclamer avec \`/casino reclamer periode:${cadence === "daily" ? "daily" : "weekly"}\`.`
+        : "Termine des parties dans des jeux différents pour avancer.";
+    const periodLabel = cadence === "daily" ? "Quotidien" : "Hebdomadaire";
+    return `**${periodLabel} · ${formatCoins(definition.rewardCoins)}** — ${definition.title}.\n` +
+      `Progression : **${status.progress}/${definition.requiredGames}** · Jeux terminés : ${completedGames} · ${claimState}\n` +
+      `Fin de période : <t:${Math.floor(status.endsAt.getTime() / 1000)}:R>.`;
+  });
+  await interaction.editReply(
+    `🎯 **Défis de jeu** (périodes UTC)\n` +
+    `${rows.join("\n\n")}\n\n` +
+    "Les récompenses sont fixes et limitées à une réclamation par défi et par période. Aucun objectif ne dépend du montant misé. Seules les parties terminées comptent; les remboursements et abandons sont exclus.",
+  );
+}
+
+async function claimGameChallenge(
+  interaction: ChatInputCommandInteraction,
+  cadence: GameChallengeCadence,
+): Promise<void> {
+  const status = await casinoWallet.gameChallengeProgress(interaction.user.id, cadence);
+  const definition = GAME_CHALLENGES[cadence];
+  if (!status.complete) {
+    await interaction.editReply(
+      `Défi ${cadence === "daily" ? "quotidien" : "hebdomadaire"} : progression **${status.progress}/${definition.requiredGames}**. ` +
+      "Seules les parties terminées dans des jeux différents comptent. Consulte `/casino defis`.",
+    );
+    return;
+  }
+  if (status.claimed) {
+    await interaction.editReply("La récompense de ce défi a déjà été réclamée pour cette période UTC.");
+    return;
+  }
+  let reward: Awaited<ReturnType<typeof casinoWallet.claimGameChallenge>>;
+  try {
+    reward = await casinoWallet.claimGameChallenge(interaction.user.id, cadence, status.periodKey);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      await interaction.editReply("La période UTC vient de changer. Consulte à nouveau `/casino defis` pour voir les défis actuels.");
+      return;
+    }
+    throw error;
+  }
+  if (!reward.claimed) {
+    await interaction.editReply("La récompense de ce défi a déjà été réclamée pour cette période UTC.");
+    return;
+  }
+  await interaction.editReply(
+    `🎁 Défi terminé : **+${formatCoins(reward.coins)}**. Ton solde privé est maintenant de **${formatCoins(reward.balance)}**.`,
+  );
 }
 
 function validateWager(wager: number): string | null {
@@ -436,6 +502,15 @@ export async function handleCasinoCommand(interaction: ChatInputCommandInteracti
       } else {
         await interaction.editReply(`Tu as déjà pris tes pièces quotidiennes. Reviens <t:${Math.floor(result.nextAt.getTime() / 1000)}:R>.`);
       }
+    } else if (action === "defis") {
+      await showGameChallenges(interaction);
+    } else if (action === "reclamer") {
+      const cadence = interaction.options.getString("periode", true) as GameChallengeCadence;
+      if (cadence !== "daily" && cadence !== "weekly") {
+        await interaction.editReply("Cette période de défi n’est pas reconnue.");
+        return;
+      }
+      await claimGameChallenge(interaction, cadence);
     } else if (action === "tip") {
       const amount = interaction.options.getInteger("montant", true);
       const tipError = validateCasinoTipAmount(amount);

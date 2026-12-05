@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   DAILY_GAME_COINS,
   DAILY_PLAY_REWARD_COINS,
+  challengeGameProgress,
   createShuffledDeck,
   dealerShouldHit,
+  gameChallengePeriod,
   handValue,
   rouletteColor,
   roulettePayout,
@@ -21,6 +23,8 @@ interface FakeWallet {
   dailyClaimAt?: Date;
   dailyPlayRewardDate?: string;
   dailyPlayRewardGameId?: string;
+  dailyGameChallengeClaimPeriod?: string;
+  weeklyGameChallengeClaimPeriod?: string;
   totalTipCoins?: number;
   tipCount?: number;
   lastTipAt?: Date;
@@ -33,6 +37,10 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
   if (opFilter?.$ne && wallet.recentOperationIds.includes(opFilter.$ne)) return false;
   const balanceFilter = filter.balance as { $gte?: number } | undefined;
   if (balanceFilter?.$gte !== undefined && wallet.balance < balanceFilter.$gte) return false;
+  for (const field of ["dailyGameChallengeClaimPeriod", "weeklyGameChallengeClaimPeriod"] as const) {
+    const claimFilter = filter[field] as { $ne?: string } | undefined;
+    if (claimFilter?.$ne && wallet[field] === claimFilter.$ne) return false;
+  }
   const orFilter = filter.$or as Record<string, Record<string, unknown>>[] | undefined;
   if (!orFilter) return true;
   return orFilter.some(condition => Object.entries(condition).every(([field, testValue]) => {
@@ -49,8 +57,29 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
 
 function fakeCollection() {
   const wallets = new Map<string, FakeWallet>();
+  const games: Array<{
+    userId: string;
+    game: string;
+    status: string;
+    updatedAt: Date;
+  }> = [];
   return {
     wallets,
+    games,
+    gameCollection: {
+      find(filter: Record<string, unknown>) {
+        const updatedAt = filter.updatedAt as { $gte: Date; $lt: Date };
+        return {
+          async toArray() {
+            return games.filter(game =>
+              game.userId === filter.userId
+              && game.status === filter.status
+              && game.updatedAt >= updatedAt.$gte
+              && game.updatedAt < updatedAt.$lt);
+          },
+        };
+      },
+    },
     async findOne(filter: { _id: string }) {
       const wallet = wallets.get(filter._id);
       return wallet ? structuredClone(wallet) : null;
@@ -212,4 +241,84 @@ test("first completed game rewards 50 coins once per UTC day and settles idempot
     awarded: true, coins: DAILY_PLAY_REWARD_COINS,
   });
   assert.equal(await wallet.balance("member"), 100);
+});
+
+test("game challenge periods use UTC days and Monday-based weeks", () => {
+  assert.deepEqual(gameChallengePeriod("daily", new Date("2026-12-05T23:59:00.000Z")), {
+    key: "2026-12-05",
+    startsAt: new Date("2026-12-05T00:00:00.000Z"),
+    endsAt: new Date("2026-12-06T00:00:00.000Z"),
+  });
+  assert.deepEqual(gameChallengePeriod("weekly", new Date("2026-12-06T23:59:00.000Z")), {
+    key: "2026-11-30",
+    startsAt: new Date("2026-11-30T00:00:00.000Z"),
+    endsAt: new Date("2026-12-07T00:00:00.000Z"),
+  });
+  assert.deepEqual(challengeGameProgress(
+    ["roulette", "roulette", "not-a-game", "blackjack"],
+    2,
+  ), {
+    games: ["roulette", "blackjack"],
+    progress: 2,
+    complete: true,
+  });
+});
+
+test("challenges count only this member's completed games and pay each period once", async () => {
+  const collection = fakeCollection();
+  let currentTime = new Date("2026-12-05T12:00:00.000Z");
+  const wallet = createCasinoWalletService(
+    () => collection as never,
+    () => true,
+    () => new Date(currentTime),
+    () => collection.gameCollection as never,
+  );
+  await assert.rejects(
+    wallet.claimGameChallenge("member", "daily", "2026-12-05"),
+    /challenge is not complete/,
+  );
+  assert.equal(await wallet.balance("member"), 0);
+  collection.games.push(
+    { userId: "member", game: "roulette", status: "settled", updatedAt: new Date("2026-12-05T08:00:00.000Z") },
+    { userId: "member", game: "shellgame", status: "settled", updatedAt: new Date("2026-12-05T09:00:00.000Z") },
+    { userId: "member", game: "blackjack", status: "settled", updatedAt: new Date("2026-12-03T09:00:00.000Z") },
+    { userId: "member", game: "blackjack", status: "settling", updatedAt: new Date("2026-12-05T10:00:00.000Z") },
+    { userId: "member", game: "blackjack", status: "cancelled", updatedAt: new Date("2026-12-05T11:00:00.000Z") },
+    { userId: "another-member", game: "blackjack", status: "settled", updatedAt: new Date("2026-12-05T11:30:00.000Z") },
+  );
+
+  const daily = await wallet.gameChallengeProgress("member", "daily");
+  assert.deepEqual(daily, {
+    games: ["roulette", "shellgame"],
+    progress: 2,
+    complete: true,
+    claimed: false,
+    periodKey: "2026-12-05",
+    endsAt: new Date("2026-12-06T00:00:00.000Z"),
+  });
+  const weekly = await wallet.gameChallengeProgress("member", "weekly");
+  assert.deepEqual(weekly.games, ["roulette", "blackjack", "shellgame"]);
+  assert.equal(weekly.complete, true);
+
+  assert.deepEqual(await wallet.claimGameChallenge("member", "daily", daily.periodKey), {
+    claimed: true, balance: 100, coins: 100,
+  });
+  assert.deepEqual(await wallet.claimGameChallenge("member", "daily", daily.periodKey), {
+    claimed: false, balance: 100, coins: 0,
+  });
+  const weeklyClaims = await Promise.all([
+    wallet.claimGameChallenge("member", "weekly", weekly.periodKey),
+    wallet.claimGameChallenge("member", "weekly", weekly.periodKey),
+  ]);
+  assert.equal(weeklyClaims.filter(result => result.claimed).length, 1);
+  assert.equal(weeklyClaims.reduce((total, result) => total + result.coins, 0), 250);
+  assert.equal(await wallet.balance("member"), 350);
+  assert.equal((await wallet.gameChallengeProgress("member", "daily")).claimed, true);
+
+  currentTime = new Date("2026-12-06T00:01:00.000Z");
+  await assert.rejects(
+    wallet.claimGameChallenge("member", "daily", daily.periodKey),
+    /period has expired/,
+  );
+  assert.equal(await wallet.balance("member"), 350);
 });

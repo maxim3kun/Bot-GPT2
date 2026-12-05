@@ -10,6 +10,11 @@ import {
   DAILY_GAME_COINS,
   DAILY_GAME_COOLDOWN_MS,
   DAILY_PLAY_REWARD_COINS,
+  GAME_CHALLENGES,
+  challengeGameProgress,
+  gameChallengePeriod,
+  type CasinoGameType,
+  type GameChallengeCadence,
   MAX_GAME_WAGER,
 } from "./game-economy-logic.js";
 import { logger } from "../lib/logger.js";
@@ -31,6 +36,7 @@ export class InsufficientCoinsError extends Error {
 }
 
 type WalletCollection = Pick<Collection<CasinoWalletDoc>, "findOne" | "updateOne">;
+type GameCollection = Pick<Collection<CasinoGameDoc>, "find">;
 
 export interface CasinoWalletService {
   balance(userId: string): Promise<number>;
@@ -40,6 +46,22 @@ export interface CasinoWalletService {
   }>;
   tipSummary(userId: string): Promise<{ totalTipCoins: number; tipCount: number; lastTipAt: Date | null }>;
   claimDailyPlayReward(userId: string, gameId: string): Promise<{ awarded: boolean; coins: number }>;
+  gameChallengeProgress(
+    userId: string,
+    cadence: GameChallengeCadence,
+  ): Promise<{
+    games: CasinoGameType[];
+    progress: number;
+    complete: boolean;
+    claimed: boolean;
+    periodKey: string;
+    endsAt: Date;
+  }>;
+  claimGameChallenge(
+    userId: string,
+    cadence: GameChallengeCadence,
+    periodKey: string,
+  ): Promise<{ claimed: boolean; balance: number; coins: number }>;
   claimDaily(userId: string, operationId: string): Promise<{ status: "claimed"; balance: number } | { status: "cooldown"; nextAt: Date }>;
   lockGame(userId: string, gameId: string): Promise<boolean>;
   unlockGame(userId: string, gameId: string): Promise<void>;
@@ -54,9 +76,16 @@ export function createCasinoWalletService(
   getCollection: () => WalletCollection | null,
   isReady: () => boolean,
   now: () => Date = () => new Date(),
+  getGamesCollection: () => GameCollection | null = () => casinoGamesCol,
 ): CasinoWalletService {
   function requireCollection(): WalletCollection {
     const collection = getCollection();
+    if (!isReady() || !collection) throw new CasinoStorageUnavailableError();
+    return collection;
+  }
+
+  function requireGamesCollection(): GameCollection {
+    const collection = getGamesCollection();
     if (!isReady() || !collection) throw new CasinoStorageUnavailableError();
     return collection;
   }
@@ -75,6 +104,33 @@ export function createCasinoWalletService(
     const wallet = await collection.findOne({ _id: userId });
     if (!wallet) throw new CasinoStorageUnavailableError();
     return wallet;
+  }
+
+  async function readGameChallengeProgress(userId: string, cadence: GameChallengeCadence) {
+    const gamesCollection = requireGamesCollection();
+    const walletCollection = requireCollection();
+    const period = gameChallengePeriod(cadence, now());
+    const [games, wallet] = await Promise.all([
+      gamesCollection.find({
+        userId,
+        status: "settled",
+        updatedAt: { $gte: period.startsAt, $lt: period.endsAt },
+      } as never, { projection: { game: 1 } }).toArray(),
+      ensureWallet(walletCollection, userId),
+    ]);
+    const progress = challengeGameProgress(
+      games.map(game => game.game),
+      GAME_CHALLENGES[cadence].requiredGames,
+    );
+    const claimField = cadence === "daily"
+      ? "dailyGameChallengeClaimPeriod"
+      : "weeklyGameChallengeClaimPeriod";
+    return {
+      ...progress,
+      claimed: wallet[claimField] === period.key,
+      periodKey: period.key,
+      endsAt: period.endsAt,
+    };
   }
 
   return {
@@ -195,6 +251,39 @@ export function createCasinoWalletService(
         return { awarded: true, coins: DAILY_PLAY_REWARD_COINS };
       }
       return { awarded: false, coins: 0 };
+    },
+
+    async gameChallengeProgress(userId, cadence) {
+      return readGameChallengeProgress(userId, cadence);
+    },
+
+    async claimGameChallenge(userId, cadence, periodKey) {
+      const definition = GAME_CHALLENGES[cadence];
+      const period = gameChallengePeriod(cadence, now());
+      if (periodKey !== period.key) throw new RangeError("The game challenge period has expired.");
+      const progress = await readGameChallengeProgress(userId, cadence);
+      if (!progress.complete) throw new RangeError("The game challenge is not complete.");
+      const collection = requireCollection();
+      await ensureWallet(collection, userId);
+      const claimField = cadence === "daily"
+        ? "dailyGameChallengeClaimPeriod"
+        : "weeklyGameChallengeClaimPeriod";
+      const result = await collection.updateOne(
+        { _id: userId, [claimField]: { $ne: periodKey } } as never,
+        {
+          $inc: { balance: definition.rewardCoins },
+          $set: { [claimField]: periodKey, updatedAt: now() },
+        } as never,
+      );
+      const updatedWallet = await collection.findOne({ _id: userId });
+      if (!updatedWallet) throw new CasinoStorageUnavailableError();
+      if (result.matchedCount > 0) {
+        return { claimed: true, balance: updatedWallet.balance, coins: definition.rewardCoins };
+      }
+      if ((updatedWallet as Record<string, unknown>)[claimField] === periodKey) {
+        return { claimed: false, balance: updatedWallet.balance, coins: 0 };
+      }
+      throw new CasinoStorageUnavailableError();
     },
 
     async claimDaily(userId, operationId) {
