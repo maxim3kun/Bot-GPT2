@@ -23,15 +23,16 @@ export async function setConversationMemory(scope: string, userId: string, enabl
   if (isCollectiveMemory && !banterMemory) {
     throw new Error("Playful banter memory storage unavailable");
   }
-  const wasEnabled = isCollectiveMemory
-    ? (await conversationMemoryRepository.read(scope, userId))?.enabled === true
-    : false;
+  const currentMemory = await conversationMemoryRepository.read(scope, userId);
+  const wasEnabled = currentMemory?.enabled === true;
   if (isCollectiveMemory && (!enabled || !wasEnabled)) {
     await banterMemory!.deleteMany({ guildKey: hashUserId(scope) });
   }
   const now = new Date();
+  const revision = enabled && wasEnabled ? currentMemory!.revision : randomUUID();
+  const enabledAt = enabled && wasEnabled ? currentMemory!.enabledAt : now;
   await collection().updateOne({ _id: key(scope, userId) }, {
-    $set: { enabled, enabledAt: now, revision: randomUUID(), updatedAt: now, ...(!enabled ? { encryptedSummary: empty } : {}) },
+    $set: { enabled, enabledAt, revision, updatedAt: now, ...(!enabled ? { encryptedSummary: empty } : {}) },
     $setOnInsert: { userKey: hashUserId(userId), ...(enabled ? { encryptedSummary: empty } : {}) },
   }, { upsert: true });
   if (isCollectiveMemory && !enabled) {

@@ -100,6 +100,7 @@ import { hasPlayfulGrudge } from "./discord/ai-banter-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
+import { handleCorrectionChoice } from "./discord/ai-corrections.js";
 import {
   buildResearchQuery, classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
@@ -1660,6 +1661,11 @@ export function startBot(): void {
 
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
+
+    if (interaction.customId.startsWith("ai_correction:")) {
+      await handleCorrectionChoice(interaction);
+      return;
+    }
 
     if (interaction.customId.startsWith("private_agenda_undo:")) {
       const eventId = interaction.customId.slice("private_agenda_undo:".length);
