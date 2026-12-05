@@ -41,6 +41,8 @@ const stubs = {
   };`,
   "civic-command.js": `export const handleCivicCommand = async (message, command, args) =>
     handler("civic:" + command + ":" + args.join(" "), message);`,
+  "private-agenda.js": `export const handlePrivateAgendaCommand = async (message, args) =>
+    handler("agenda:" + args.join(" "), message);`,
   "message-game-commands.js": `
     export const handleGameMessageCommand = (message, command, args, openai) =>
       command === "trivia" && !openai ? message.reply("AI features are not configured") : handler(command + ":" + args.join(","), message);`,

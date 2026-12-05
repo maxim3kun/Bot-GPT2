@@ -50,7 +50,7 @@ import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
 import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
-import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
+import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
 import { handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
 import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
@@ -2061,6 +2061,7 @@ export function startBot(): void {
     const guildPrefix = getPrefix(message.guildId);
     const responseLang = getEffectiveLanguage(message.guildId, message.author.id);
 
+    if (await handlePendingConversationReminderClarification(message, responseLang)) return;
     if (await handlePendingConversationAgendaClarification(message, responseLang)) return;
     if (await handlePendingConversationReminderManagement(message, responseLang)) return;
     if (await handleBotReplyDeletionRequest(message, botId, guildPrefix, responseLang)) return;

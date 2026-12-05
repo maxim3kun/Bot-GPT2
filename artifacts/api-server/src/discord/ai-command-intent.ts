@@ -70,6 +70,9 @@ export function selectAiCommand(text: string, stations: Readonly<Record<string, 
       .replace(/^l['’]article\b/i, "Article").replace(/\bdu (code\b)/i, "$1").replace(/[?!.,]+$/g, "").trim();
     if (query.length > 2) return action({ name: "civic_lookup", section: "law", query: query.slice(0, 160) });
   }
+  if (/^(?:(?:montre|affiche|consulte|liste|voir|ouvre|show|list|open)\s+(?:moi\s+)?(?:mon|mes|my)?\s*(?:agenda|rappels?|reminders?)|(?:mon|mes|my)\s+(?:agenda|rappels?))$/.test(n)) {
+    return action({ name: "show_private_agenda" });
+  }
   const station = extractRadioStationRequest(body, stations);
   const weather = weatherTurn(body);
   if (weather) return action({ name: "get_weather", ...weather });

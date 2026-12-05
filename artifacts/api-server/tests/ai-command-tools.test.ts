@@ -21,7 +21,7 @@ const confirmation = () => new AiCommandConfirmation(radio, "requester", "text",
 test("Only the explicit allowlisted tools with closed schemas are advertised", () => {
   const tools = buildAiCommandTools(["nrj"]);
   assert.deepEqual(tools.map((tool) => tool.function.name), [
-    "get_weather", "plan_journey", "civic_lookup", "show_help", "start_minesweeper", "start_connect4", "play_radio", "module_diagnostic",
+    "get_weather", "plan_journey", "civic_lookup", "show_help", "show_private_agenda", "start_minesweeper", "start_connect4", "play_radio", "module_diagnostic",
     "search_transport", "play_youtube", "search_youtube", "music_pause", "music_resume", "music_skip", "music_stop", "music_queue", "music_current",
     "start_geoguessr", "start_guess_logo", "start_trivia", "start_guess_number",
   ]);
@@ -31,7 +31,7 @@ test("Only the explicit allowlisted tools with closed schemas are advertised", (
 
 test("Valid tool arguments are parsed without producing arbitrary commands", () => {
   assert.deepEqual(parseAiCommandTool([call("play_radio", '{"station":"nrj"}')], ["nrj"]), radio);
-  for (const name of ["show_help", "start_connect4", "module_diagnostic"]) {
+  for (const name of ["show_help", "show_private_agenda", "start_connect4", "module_diagnostic"]) {
     assert.deepEqual(parseAiCommandTool([call(name)], []), { name });
   }
   assert.deepEqual(parseAiCommandTool([call("start_minesweeper", '{"difficulty":"hard"}')], []),
@@ -55,7 +55,7 @@ test("Unknown tools, malformed arguments, extra authority and multiple calls fai
 
 test("User and bot access, switches, blocking and consent are required for every action", () => {
   const actions: AiCommandAction[] = [
-    radio, { name: "show_help" }, { name: "start_connect4" },
+    radio, { name: "show_help" }, { name: "show_private_agenda" }, { name: "start_connect4" },
     { name: "start_minesweeper", difficulty: "easy" }, { name: "module_diagnostic" },
   ];
   for (const action of actions) {

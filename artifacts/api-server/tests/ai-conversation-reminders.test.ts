@@ -4,15 +4,77 @@ import {
   createConversationAgendaEvent,
   createConversationReminder,
   listPendingConversationReminders,
+  type PrivateAgendaDependencies,
   type PrivateAgendaData,
 } from "../src/discord/private-agenda.js";
 import type { PrivateAgendaDependencies } from "../src/discord/private-agenda.js";
 import {
   buildReminderCancelRow,
+  handleExplicitConversationReminder,
+  handlePendingConversationReminderClarification,
   parseConversationAgendaEvent,
   parseConversationReminder,
   parseConversationReminderManagement,
 } from "../src/discord/ai-conversation-reminders.js";
+
+function makeReminderMessage(userId: string, content: string, referenceId?: string) {
+  const replies: string[] = [];
+  const dms: string[] = [];
+  let replyId = 0;
+  const message = {
+    author: {
+      id: userId,
+      send: async (payload: { content: string }) => ({
+        id: "private-status",
+        channelId: "private-channel",
+        edit: async (updated: { content: string }) => { dms.push(updated.content); },
+        reply: async (reply: { content: string }) => { dms.push(reply.content); },
+        initialContent: payload.content,
+      }),
+    },
+    channelId: "public-channel",
+    guildId: "guild-1",
+    content,
+    reference: referenceId ? { messageId: referenceId } : null,
+    reply: async (payload: string | { content: string }) => {
+      const text = typeof payload === "string" ? payload : payload.content;
+      replies.push(text);
+      replyId += 1;
+      return { id: `clarification-${replyId}`, channelId: "public-channel" };
+    },
+  };
+  return { message, replies, dms };
+}
+
+test("A missing reminder date can be supplied by its requester, not another member", async () => {
+  const records = new Map<string, PrivateAgendaData>();
+  const now = Date.now();
+  const dependencies: PrivateAgendaDependencies = {
+    load: async userId => records.get(userId) ?? null,
+    save: async (userId, data) => { records.set(userId, structuredClone(data)); },
+    list: async () => [...records.values()],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => now,
+    sendReminder: async () => undefined,
+  };
+
+  const original = makeReminderMessage("requester", "Rappel pour à 23h59 ranger ma chambre");
+  assert.equal(await handleExplicitConversationReminder(original.message as never, original.message.content, "fr", dependencies), true);
+  assert.match(original.replies[0] ?? "", /À quelle date/);
+  assert.equal(records.size, 0);
+
+  const stranger = makeReminderMessage("other-member", "demain", "clarification-1");
+  assert.equal(await handlePendingConversationReminderClarification(stranger.message as never, "fr", dependencies), true);
+  assert.match(stranger.replies[0] ?? "", /appartient à la personne/i);
+  assert.equal(records.size, 0);
+
+  const answer = makeReminderMessage("requester", "demain", "clarification-1");
+  assert.equal(await handlePendingConversationReminderClarification(answer.message as never, "fr", dependencies), true);
+  assert.equal(records.get("requester")?.events[0]?.title, "ranger ma chambre");
+  assert.equal(records.get("requester")?.events[0]?.kind, "event");
+  assert.match(answer.dms.join("\n"), /ranger ma chambre/);
+  assert.doesNotMatch(answer.replies.join("\n"), /ranger ma chambre/);
+});
 
 test("Explicit natural reminder resolves a local date and time using the agenda timezone", () => {
   const now = Date.parse("2026-12-04T12:00:00.000Z");
@@ -37,6 +99,39 @@ test("Explicit relative reminder uses the requested elapsed duration", () => {
       dueAtMs: now + 30 * 60_000,
       title: "appeler le dentiste",
     },
+  );
+});
+
+test("A reminder with a time but no date asks rather than assuming a day", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminder("Rappel pour à 13h30 ranger ma chambre", now, "Europe/Paris", "explicit"),
+    { kind: "clarify", reason: "date" },
+  );
+  assert.deepEqual(
+    parseConversationReminder("Rappel pour demain à 13h30 ranger ma chambre", now, "Europe/Paris", "explicit"),
+    {
+      kind: "ready",
+      source: "explicit",
+      dueAtMs: Date.parse("2026-12-05T12:30:00.000Z"),
+      title: "ranger ma chambre",
+    },
+  );
+});
+
+test("Natural reminder requests distinguish missing dates, times and titles", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminder("Rappel pour ranger ma chambre", now, "Europe/Paris", "explicit"),
+    { kind: "clarify", reason: "date-time" },
+  );
+  assert.deepEqual(
+    parseConversationReminder("Rappel demain pour ranger ma chambre", now, "Europe/Paris", "explicit"),
+    { kind: "clarify", reason: "time" },
+  );
+  assert.deepEqual(
+    parseConversationReminder("Rappel demain à 13h30", now, "Europe/Paris", "explicit"),
+    { kind: "clarify", reason: "title" },
   );
 });
 
@@ -130,7 +225,7 @@ test("Explicit reminders ask for missing or invalid date and time instead of gue
   const now = Date.parse("2026-12-04T12:00:00.000Z");
   assert.deepEqual(
     parseConversationReminder("Rappelle-moi demain d'appeler le dentiste", now, "Europe/Paris", "explicit"),
-    { kind: "clarify", reason: "date-time" },
+    { kind: "clarify", reason: "time" },
   );
   assert.deepEqual(
     parseConversationReminder(

@@ -8,6 +8,7 @@ export type AiCommandAction =
   | ({ name: "get_weather" } & WeatherRequest)
   | ({ name: "plan_journey" } & JourneyRequest)
   | { name: "show_help" }
+  | { name: "show_private_agenda" }
   | { name: "lookup_pokemon"; query: string }
   | { name: "civic_lookup"; section: "votes" | "holidays" | "law"; query: string }
   | { name: "start_minesweeper"; difficulty: "easy" | "medium" | "hard" }
@@ -56,7 +57,7 @@ export function parseAiCommandTool(
     && ["votes", "holidays", "law"].includes(args.section as string)
     && safeSearchText(args.query, 160))
     return { name, section: args.section as "votes" | "holidays" | "law", query: args.query.trim() } as AiCommandAction;
-  if (["show_help", "start_connect4", "module_diagnostic", "start_trivia", "start_guess_number",
+  if (["show_help", "show_private_agenda", "start_connect4", "module_diagnostic", "start_trivia", "start_guess_number",
     "music_pause", "music_resume", "music_skip", "music_stop", "music_queue", "music_current"].includes(name)) {
     if (Object.keys(args).length !== 0) return null;
     return { name } as AiCommandAction;
@@ -107,6 +108,7 @@ export function buildAiCommandTools(stationKeys: string[]) {
       section: { enum: ["votes", "holidays", "law"] }, query: { type: "string", maxLength: 160 },
     }, ["section", "query"]),
     tool("show_help", "Show the bot's real help, only when the user requests help."),
+    tool("show_private_agenda", "Show the requesting user's private agenda through its existing private-message handler."),
     tool("start_minesweeper", "Start a spoiler minesweeper board, only on explicit request.", {
       difficulty: { type: "string", enum: ["easy", "medium", "hard"] },
     }, ["difficulty"]),

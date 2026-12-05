@@ -13,6 +13,7 @@ import {
   getPrivateAgendaTimezone,
   listPendingConversationReminders,
   reschedulePrivateAgendaReminder,
+  type PrivateAgendaDependencies,
 } from "./private-agenda.js";
 import { formatAgendaTime, parseDurationMs, resolveLocalDateTime } from "./private-agenda-time.js";
 import type { UserLang } from "./user-lang-store.js";
@@ -21,6 +22,7 @@ const PROPOSAL_TTL_MS = 2 * 60_000;
 const AGENDA_CLARIFICATION_TTL_MS = 5 * 60_000;
 const MAX_TITLE_LENGTH = 120;
 const explicitReminderPattern = /\b(?:rappelle[-\s]+moi|remind\s+me|set\s+(?:me\s+)?(?:a\s+)?reminder|n['’]oublie\s+pas\s+de\s+me\s+rappeler)\b/i;
+const naturalReminderRequestPattern = /\b(?:rappel|reminder)\b[\s\S]{0,40}\b(?:pour|à|a|at|dans|in|demain|tomorrow|aujourd['’]hui|today)\b|\b(?:mets?|ajoute|programme|cr[eé]e|set|add|create)\b[\s\S]{0,40}\b(?:rappel|reminder)\b/i;
 const explicitAgendaEventPattern = /\b(?:mets?|mette|mettre|ajoute|ajouter|inscris|inscrire|note|noter)\b[\s\S]{0,80}\b(?:dans|sur|à|a)\s+mon\s+agenda\b|\b(?:add|put)\b[\s\S]{0,80}\b(?:in|on|to)\s+my\s+(?:agenda|calendar)\b/i;
 const commitmentPattern = /^\s*(?:je\s+dois|il\s+faut\s+que\s+je|je\s+vais\s+devoir|je\s+compte|je\s+ne\s+dois\s+pas\s+oublier|i\s+need\s+to|i\s+have\s+to|i\s+must|i\s+should|i\s+plan\s+to)\b/i;
 
@@ -36,6 +38,12 @@ type PendingAgendaClarification = {
 };
 
 const pendingAgendaClarifications = new Map<string, PendingAgendaClarification>();
+const pendingReminderClarifications = new Map<string, {
+  requesterId: string;
+  channelId: string;
+  requestText: string;
+  expiresAt: number;
+}>();
 const RECENT_REMINDER_REFERENCE_TTL_MS = 15 * 60_000;
 const recentReminderReferences = new Map<string, { eventId: string; expiresAt: number }>();
 const pendingReminderManagementClarifications = new Map<string, {
@@ -84,7 +92,7 @@ function clearRecentReminderReference(message: Message, eventId: string): void {
 
 export type ConversationReminderParse =
   | { kind: "none" }
-  | { kind: "clarify"; reason: "date-time" | "title" | "invalid-time" }
+  | { kind: "clarify"; reason: "date-time" | "date" | "time" | "title" | "invalid-time" }
   | { kind: "ready"; source: "explicit" | "suggestion"; dueAtMs: number; title: string };
 
 export type ConversationAgendaEventParse =
@@ -255,6 +263,8 @@ export function parseConversationAgendaEvent(
 function reminderTitle(text: string, source: "explicit" | "suggestion", dateMatch: string | undefined, timeMatch: string | undefined, durationMatch: string | undefined): string {
   let title = text;
   title = title.replace(explicitReminderPattern, "");
+  title = title.replace(/\b(?:rappels?|reminders?)\b/gi, " ");
+  title = title.replace(/^\s*(?:(?:mets?|ajoute|programme|cr[eé]e|set|add|create)\s+)?(?:un|une|le|la|a|the)?\s*/i, "");
   if (source === "suggestion") title = title.replace(commitmentPattern, "");
   for (const match of [dateMatch, timeMatch, durationMatch]) {
     if (match) title = title.replace(match, " ");
@@ -262,7 +272,7 @@ function reminderTitle(text: string, source: "explicit" | "suggestion", dateMatc
   title = title
     .replace(/\b(?:demain|tomorrow|mañana|manana|aujourd['’]hui|today|après[-\s]demain|apres[-\s]demain|day\s+after\s+tomorrow)\b/gi, " ")
     .replace(/\b(?:à|a|at)\s*$/i, " ")
-    .replace(/^\s*(?:de|d['’]|to|that)\s*/i, "")
+    .replace(/^\s*(?:pour|de|d['’]|to|that)\s*/i, "")
     .replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -277,6 +287,8 @@ export function parseConversationReminder(
 ): ConversationReminderParse {
   const source = explicitReminderPattern.test(text)
     ? "explicit"
+    : mode === "explicit" && naturalReminderRequestPattern.test(text)
+      ? "explicit"
     : mode === "suggestion" && commitmentPattern.test(text)
       ? "suggestion"
       : null;
@@ -294,7 +306,11 @@ export function parseConversationReminder(
     const date = requestedDate(text, currentDate);
     const time = requestedTime(text);
     if (!date || !time) {
-      return source === "explicit" ? { kind: "clarify", reason: "date-time" } : { kind: "none" };
+      if (source !== "explicit") return { kind: "none" };
+      return {
+        kind: "clarify",
+        reason: !date && !time ? "date-time" : !date ? "date" : "time",
+      };
     }
     dateMatch = date.match;
     timeMatch = time.match;
@@ -454,15 +470,80 @@ function french(language: UserLang): boolean {
   return language === "fr";
 }
 
-function reminderClarification(language: UserLang, reason: "date-time" | "title" | "invalid-time"): string {
+function reminderClarification(language: UserLang, reason: "date-time" | "date" | "time" | "title" | "invalid-time"): string {
   if (french(language)) {
     if (reason === "title") return "Que dois-je te rappeler ? Ajoute le sujet du rappel.";
     if (reason === "invalid-time") return "Je n’arrive pas à interpréter cette date ou cette heure. Donne-moi une date et une heure précises, par exemple « demain à 15h ».";
+    if (reason === "date") return "À quelle date veux-tu ce rappel ? Je ne vais pas supposer que tu parles d’aujourd’hui ou de demain.";
+    if (reason === "time") return "À quelle heure veux-tu ce rappel ? Réponds par exemple « à 15h ».";
     return "Il me manque la date ou l’heure. Précise les deux, par exemple « rappelle-moi demain à 15h d’appeler le dentiste ».";
   }
   if (reason === "title") return "What should I remind you about? Add the reminder subject.";
   if (reason === "invalid-time") return "I couldn't interpret that date or time. Give me a clear date and time, such as “tomorrow at 3pm”.";
+  if (reason === "date") return "What date should I use? I won't assume you mean today or tomorrow.";
+  if (reason === "time") return "What time should I use? For example, reply “at 3pm”.";
   return "I need a date and time, for example “remind me tomorrow at 3pm to call the dentist”.";
+}
+
+async function askReminderClarification(
+  message: Message,
+  requestText: string,
+  reason: "date-time" | "date" | "time" | "title" | "invalid-time",
+  language: UserLang,
+): Promise<void> {
+  const now = Date.now();
+  for (const [id, pending] of pendingReminderClarifications) {
+    if (pending.expiresAt <= now) pendingReminderClarifications.delete(id);
+  }
+  while (pendingReminderClarifications.size >= 100) {
+    const oldest = pendingReminderClarifications.keys().next().value;
+    if (!oldest) break;
+    pendingReminderClarifications.delete(oldest);
+  }
+  try {
+    const prompt = await message.reply({
+      content: reminderClarification(language, reason),
+      allowedMentions: { parse: [] },
+    });
+    pendingReminderClarifications.set(prompt.id, {
+      requesterId: message.author.id,
+      channelId: prompt.channelId,
+      requestText,
+      expiresAt: now + AGENDA_CLARIFICATION_TTL_MS,
+    });
+  } catch (error) {
+    logger.debug({ userId: message.author.id, error }, "Could not send a private reminder clarification");
+  }
+}
+
+export async function handlePendingConversationReminderClarification(
+  message: Message,
+  language: UserLang,
+  dependencies?: PrivateAgendaDependencies,
+): Promise<boolean> {
+  const referenceId = message.reference?.messageId;
+  if (!referenceId) return false;
+  const pending = pendingReminderClarifications.get(referenceId);
+  if (!pending) return false;
+  if (pending.expiresAt <= Date.now()) {
+    pendingReminderClarifications.delete(referenceId);
+    await message.reply({
+      content: french(language) ? "Cette précision a expiré. Renvoie ta demande complète pour créer le rappel." : "That clarification expired. Send the full request again to create the reminder.",
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+    return true;
+  }
+  if (message.author.id !== pending.requesterId || message.channelId !== pending.channelId) {
+    await message.reply({
+      content: french(language) ? "Cette précision appartient à la personne qui a demandé le rappel." : "Only the person who requested the reminder can answer this clarification.",
+      allowedMentions: { parse: [] },
+    }).catch(() => null);
+    return true;
+  }
+  pendingReminderClarifications.delete(referenceId);
+  const answer = message.content.replace(/<@!?\d+>/g, " ").trim();
+  await handleExplicitConversationReminder(message, `${pending.requestText} ${answer}`, language, dependencies);
+  return true;
 }
 
 function agendaDateLabel(date: string, language: UserLang): string {
@@ -539,6 +620,7 @@ async function saveConversationAgendaEvent(
   dueAtMs: number,
   title: string,
   language: UserLang,
+  dependencies?: PrivateAgendaDependencies,
 ): Promise<void> {
   const isFrench = french(language);
   let privateStatus: Message;
@@ -560,7 +642,7 @@ async function saveConversationAgendaEvent(
     privateStatus = message;
   }
 
-  const result = await createConversationAgendaEvent(message.author.id, dueAtMs, title, isFrench);
+  const result = await createConversationAgendaEvent(message.author.id, dueAtMs, title, isFrench, dependencies);
   if (result.ok) rememberRecentReminder(message, result.eventId);
   if (message.guildId) {
     await privateStatus.edit({
@@ -846,8 +928,9 @@ export async function handleExplicitConversationReminder(
   message: Message,
   text: string,
   language: UserLang,
+  dependencies?: PrivateAgendaDependencies,
 ): Promise<boolean> {
-  const timezone = await getPrivateAgendaTimezone(message.author.id).catch(() => "Europe/Paris");
+  const timezone = await getPrivateAgendaTimezone(message.author.id, dependencies).catch(() => "Europe/Paris");
   const management = parseConversationReminderManagement(
     text,
     Date.now(),
@@ -860,7 +943,7 @@ export async function handleExplicitConversationReminder(
   }
   const agendaEvent = parseConversationAgendaEvent(text, Date.now(), timezone);
   if (agendaEvent.kind === "ready") {
-    await saveConversationAgendaEvent(message, agendaEvent.dueAtMs, agendaEvent.title, language);
+    await saveConversationAgendaEvent(message, agendaEvent.dueAtMs, agendaEvent.title, language, dependencies);
     return true;
   }
   if (agendaEvent.kind === "clarify") {
@@ -881,7 +964,7 @@ export async function handleExplicitConversationReminder(
   const parsed = parseConversationReminder(text, Date.now(), timezone, "explicit");
   if (parsed.kind === "none") return false;
   if (parsed.kind === "clarify") {
-    await message.reply({ content: reminderClarification(language, parsed.reason), allowedMentions: { parse: [] } });
+    await askReminderClarification(message, text, parsed.reason, language);
     return true;
   }
 
@@ -905,7 +988,7 @@ export async function handleExplicitConversationReminder(
     privateStatus = message;
   }
 
-  const result = await createConversationReminder(message.author.id, parsed.dueAtMs, parsed.title, isFrench);
+  const result = await createConversationReminder(message.author.id, parsed.dueAtMs, parsed.title, isFrench, dependencies);
   if (result.ok) rememberRecentReminder(message, result.eventId);
   if (message.guildId) {
     await privateStatus.edit({

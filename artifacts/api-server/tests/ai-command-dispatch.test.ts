@@ -62,6 +62,18 @@ test("Dispatcher shows the existing help handler's response, not model content",
   assert.equal(fixture.modelCalls, 0);
 });
 
+test("Natural private-agenda requests call the existing private list handler after fresh access checks", async () => {
+  fixture.reset();
+  await handleAiCommandRequest(fakeMessage() as unknown as Message, "Montre mon agenda", null, "fr");
+  assert.deepEqual(fixture.handlers, ["agenda:list"]);
+  assert.equal(fixture.modelCalls, 0);
+
+  fixture.handlers = [];
+  fixture.features.ai_chat = false;
+  await handleAiCommandRequest(fakeMessage() as unknown as Message, "Liste mes rappels", null, "fr");
+  assert.deepEqual(fixture.handlers, []);
+});
+
 test("Ordinary actions use the domain handler, never a provider's claimed success", async () => {
   fixture.reset();
   await handleAiCommandRequest(fakeMessage() as unknown as Message, "Lance un démineur",

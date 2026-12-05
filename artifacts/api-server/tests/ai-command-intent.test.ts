@@ -32,6 +32,8 @@ for (const [text, expected] of [
   ["Montre les votes de l’Assemblée sur le budget", { name: "civic_lookup", section: "votes", query: "le budget" }],
   ["Quels sont les jours fériés en France en 2027 ?", { name: "civic_lookup", section: "holidays", query: "France 2027" }],
   ["Explique-moi l’article 1240 du Code civil", { name: "civic_lookup", section: "law", query: "Article 1240 Code civil" }],
+  ["Montre mon agenda", { name: "show_private_agenda" }],
+  ["Liste mes rappels", { name: "show_private_agenda" }],
 ] as [string, AiCommandAction][]) test(`Natural action: ${text}`, () => assert.deepEqual(selected(text), expected));
 test("Civic lookups never invent missing parameters or accept unsafe arguments", () => {
   assert.equal(selectAiCommand("Quels sont les jours fériés ?", stations).kind, "clarify");
@@ -75,6 +77,7 @@ test("New tool contracts reject extra authority, unknown parameters, URLs and mu
     tool("search_transport", { mode: "bus", place: "Paris", line: "!admin" }),
     tool("start_guess_number", { maximum: 1000 }), tool("start_trivia", { category: "science" }),
     tool("music_stop", { guildId: "other" }), tool("start_geoguessr", { difficulty: "impossible" }),
+    tool("show_private_agenda", { userId: "other" }),
   ]) assert.equal(parseAiCommandTool([call], ["nrj"]), null, call.function.arguments);
   assert.deepEqual(parseAiCommandTool([tool("search_transport",
     { mode: "rail", place: "Zürich", territory: "ch" })], ["nrj"]),
