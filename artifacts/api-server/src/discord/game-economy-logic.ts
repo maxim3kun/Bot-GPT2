@@ -3,6 +3,8 @@ import { randomInt } from "node:crypto";
 export const MAX_GAME_WAGER = 5_000;
 export const DAILY_GAME_COINS = 200;
 export const DAILY_GAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const DAILY_PLAY_REWARD_COINS = 50;
+export const MAX_CASINO_SHOP_PRICE = 100_000;
 
 export type RouletteBet = "red" | "black" | "odd" | "even" | "number";
 

@@ -122,6 +122,7 @@ import { handleBlindtestButton, handleBlindtestMessage } from "./discord/blindte
 import { handleMgButton } from "./discord/milliongame.js";
 import { startShellGame, handleShellGameButton, showShellGameStats, handleAnimationTest } from "./discord/shellgame.js";
 import { handleCasinoButton, handleCasinoCommand } from "./discord/casino.js";
+import { getVirtualTipPromptContext } from "./discord/casino-tip-memory.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
 import { handleMessageLookupConsentReply, handleMessageLookupRequest } from "./discord/ai-message-retrieval.js";
 import { handleDirectMessageRequest } from "./discord/direct-message-request.js";
@@ -363,6 +364,14 @@ ${FACTUAL_ACCURACY_GUIDANCE}
 ${buildBotCommandContext(userText, language, prefix)}
 You are a conversational Discord companion, not required to sound cheerful or deferential. Match the user's conversational energy: humor, irony, sarcasm, annoyance, and dramatic mock outrage are welcome when they fit. Be playful rather than cruel. If asked for a threatening-sounding reply, use unmistakably fictional, nonviolent theatrical bluster or a witty boundary, never a credible threat. Keep answers concise and conversational; use emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
 Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}`;
+}
+
+async function buildMemberMemoryContext(message: Message, currentText: string): Promise<string> {
+  const [personalMemory, tipMemory] = await Promise.all([
+    getAiPromptContext(message.guildId, message.author.id),
+    getVirtualTipPromptContext(message.author.id, currentText),
+  ]);
+  return [personalMemory, tipMemory].filter(Boolean).join("\n");
 }
 
 async function tryOwnerKnowledgeResponse(
@@ -674,7 +683,7 @@ export function startBot(): void {
       if (ownerKnowledge.handled) return;
       if (isSendable(message.channel)) await message.channel.sendTyping();
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
-      const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
+      const memoryContext = await buildMemberMemoryContext(message, prompt);
       const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
       const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
@@ -1076,8 +1085,16 @@ export function startBot(): void {
     const failureBefore = getModuleLastFailureAt(commandModule);
 
     try {
+      const casinoSubcommand = interaction.commandName === "casino"
+        ? interaction.options.getSubcommand()
+        : "";
+      const casinoGroup = interaction.commandName === "casino"
+        ? interaction.options.getSubcommandGroup(false)
+        : null;
       if (interaction.commandName === "crypto"
-        || (interaction.commandName === "casino" && ["solde", "quotidien"].includes(interaction.options.getSubcommand()))) {
+        || (interaction.commandName === "casino" && (
+          ["solde", "quotidien", "tip"].includes(casinoSubcommand) || casinoGroup === "boutique"
+        ))) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       } else {
         await interaction.deferReply();
@@ -2327,7 +2344,7 @@ export function startBot(): void {
         if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
-        const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
+        const memoryContext = await buildMemberMemoryContext(message, userText);
         const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
@@ -2504,7 +2521,7 @@ export function startBot(): void {
         if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
-        const memoryContext = await getAiPromptContext(message.guildId, message.author.id);
+        const memoryContext = await buildMemberMemoryContext(message, userText);
         const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;

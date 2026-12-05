@@ -66,6 +66,12 @@ export interface GuildDoc {
   ttsVoiceId?: string;
   prefix?: string;
   lang?: string;
+  casinoShopRoles?: Array<{
+    roleId: string;
+    price: number;
+    updatedBy: string;
+    updatedAt: Date;
+  }>;
   birthdayChannelId?: string | null;
   birthdayEntries?: Array<{ userId: string; userName: string; day: number; month: number }>;
   birthdayLegacyMigrationVersion?: number;
@@ -483,6 +489,11 @@ export interface CasinoWalletDoc {
   recentOperationIds: string[];
   activeGameId?: string | null;
   dailyClaimAt?: Date;
+  dailyPlayRewardDate?: string;
+  dailyPlayRewardGameId?: string;
+  totalTipCoins?: number;
+  tipCount?: number;
+  lastTipAt?: Date;
   updatedAt: Date;
 }
 export interface CasinoGameDoc {
@@ -498,6 +509,7 @@ export interface CasinoGameDoc {
   payout?: number;
   netCoins?: number;
   won?: boolean;
+  dailyPlayRewardCoins?: number;
   revision: number;
   messageId?: string;
   createdAt: Date;
@@ -505,6 +517,17 @@ export interface CasinoGameDoc {
 }
 export let casinoWalletsCol: Collection<CasinoWalletDoc> | null = null;
 export let casinoGamesCol: Collection<CasinoGameDoc> | null = null;
+export interface CasinoRolePurchaseDoc {
+  _id: string;
+  guildId: string;
+  userId: string;
+  roleId: string;
+  price: number;
+  attemptId: string;
+  status: "pending" | "refund_pending" | "owned" | "rejected";
+  updatedAt: Date;
+}
+export let casinoRolePurchasesCol: Collection<CasinoRolePurchaseDoc> | null = null;
 
 /** True when MongoDB is connected AND encryption key is ready (required for user-data CRUD). */
 export function isDbReady(): boolean {
@@ -606,8 +629,10 @@ export async function connectDb(): Promise<void> {
     await sgStatsCol.createIndex({ userId: 1 }, { unique: true });
     casinoWalletsCol = db.collection<CasinoWalletDoc>("casino_wallets");
     casinoGamesCol = db.collection<CasinoGameDoc>("casino_games");
+    casinoRolePurchasesCol = db.collection<CasinoRolePurchaseDoc>("casino_role_purchases");
     await casinoGamesCol.createIndex({ guildId: 1, status: 1, updatedAt: -1 });
     await casinoGamesCol.createIndex({ userId: 1, status: 1, game: 1 });
+    await casinoRolePurchasesCol.createIndex({ guildId: 1, userId: 1, status: 1 });
     await logoBrandsCol.createIndex({ tier: 1, approved: 1 });
     await usersCol.createIndex({ birthdayDay: 1, birthdayMonth: 1 }, { sparse: true });
     logger.info("MongoDB connected");
@@ -627,6 +652,7 @@ export async function connectDb(): Promise<void> {
     discordActivityStoriesCol = null;
     casinoWalletsCol = null;
     casinoGamesCol = null;
+    casinoRolePurchasesCol = null;
     betaTestersCol = null;
   }
 }

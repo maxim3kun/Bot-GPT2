@@ -57,6 +57,7 @@ interface SGSession {
   shuffleTimer?: ReturnType<typeof setTimeout>;
   choiceTimer?: ReturnType<typeof setTimeout>;
   active: boolean;
+  dailyPlayRewardCoins?: number;
 }
 
 interface SGStatsDoc {
@@ -320,13 +321,16 @@ function buildWinEmbed(session: SGSession, chosen: number, reward: RewardResult,
   const wagerResult = session.wager > 0
     ? `\n🪙 Mise gagnante : **+${session.wager.toLocaleString("fr-FR")} pièces nettes**`
     : "";
+  const activityBonus = (session.dailyPlayRewardCoins ?? 0) > 0
+    ? `\n🎁 Bonus de jeu quotidien : **+${session.dailyPlayRewardCoins} pièces**`
+    : "";
   const pending = coinsSettled ? "" : "\n⚠️ Le solde est temporairement indisponible; la partie sera régularisée automatiquement.";
   return new EmbedBuilder()
     .setColor(COLORS.win)
     .setTitle("🎉 You found the ball!")
     .setDescription(
       `**${session.username}** correctly chose **Cup ${chosen}**! 🏆\n\n` +
-      `**Reward:** ${reward.label}${wagerResult}${pending}`,
+      `**Reward:** ${reward.label}${wagerResult}${activityBonus}${pending}`,
     )
     .setImage("attachment://reveal.gif")
     .setFooter({ text: "Shell Game • Well done!" });
@@ -342,13 +346,16 @@ function buildLoseStep1Embed(session: SGSession, chosen: number): EmbedBuilder {
 
 function buildLoseStep2Embed(session: SGSession, chosen: number, winning: number, consolation: string, coinsSettled: boolean): EmbedBuilder {
   const wagerResult = session.wager > 0 ? `\n🪙 Mise perdue : **${session.wager.toLocaleString("fr-FR")} pièces**.` : "";
+  const activityBonus = (session.dailyPlayRewardCoins ?? 0) > 0
+    ? `\n🎁 Bonus de jeu quotidien : **+${session.dailyPlayRewardCoins} pièces**`
+    : "";
   const pending = coinsSettled ? "" : "\n⚠️ Le solde est temporairement indisponible; la partie sera régularisée automatiquement.";
   return new EmbedBuilder()
     .setColor(COLORS.lose)
     .setTitle("❌ Wrong cup!")
     .setDescription(
       `The ball was under **Cup ${winning}** the whole time! 🔮\n\n` +
-      `**${session.username}** chose Cup ${chosen}.${wagerResult}\n\n` +
+      `**${session.username}** chose Cup ${chosen}.${wagerResult}${activityBonus}\n\n` +
       `**Consolation:** ${consolation}${pending}`,
     )
     .setImage("attachment://reveal.gif")
@@ -586,12 +593,13 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
     const coinReward = reward.type === "coins" || reward.type === "jackpot" ? (reward.amount ?? 0) : 0;
     let coinsSettled = false;
     try {
-      await completeCasinoSettlement(session.gameId, {
+      const settledGame = await completeCasinoSettlement(session.gameId, {
         payout: session.wager * 2 + coinReward,
         netCoins: session.wager + coinReward,
         result: "win",
         won: true,
       });
+      session.dailyPlayRewardCoins = settledGame.dailyPlayRewardCoins ?? 0;
       coinsSettled = true;
     } catch (err) {
       logger.error({ err, gameId: session.gameId }, "shellgame: win payout settlement failed");
@@ -617,12 +625,13 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
     await saveStats(stats);
     let coinsSettled = false;
     try {
-      await completeCasinoSettlement(session.gameId, {
+      const settledGame = await completeCasinoSettlement(session.gameId, {
         payout: 0,
         netCoins: -session.wager,
         result: "lose",
         won: false,
       });
+      session.dailyPlayRewardCoins = settledGame.dailyPlayRewardCoins ?? 0;
       coinsSettled = true;
     } catch (err) {
       logger.error({ err, gameId: session.gameId }, "shellgame: loss settlement failed");

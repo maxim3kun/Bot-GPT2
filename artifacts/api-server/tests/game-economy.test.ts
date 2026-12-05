@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DAILY_GAME_COINS,
+  DAILY_PLAY_REWARD_COINS,
   createShuffledDeck,
   dealerShouldHit,
   handValue,
@@ -18,6 +19,11 @@ interface FakeWallet {
   recentOperationIds: string[];
   activeGameId?: string | null;
   dailyClaimAt?: Date;
+  dailyPlayRewardDate?: string;
+  dailyPlayRewardGameId?: string;
+  totalTipCoins?: number;
+  tipCount?: number;
+  lastTipAt?: Date;
   updatedAt: Date;
 }
 
@@ -32,9 +38,10 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
   return orFilter.some(condition => Object.entries(condition).every(([field, testValue]) => {
     const value = wallet[field as keyof FakeWallet];
     if (testValue === null || typeof testValue !== "object") return value === testValue;
-    const operators = testValue as { $exists?: boolean; $lte?: Date | string; $eq?: unknown };
+    const operators = testValue as { $exists?: boolean; $lte?: Date | string; $lt?: string; $eq?: unknown };
     if (operators.$exists !== undefined) return (value !== undefined) === operators.$exists;
     if (operators.$lte !== undefined) return value instanceof Date && value <= new Date(operators.$lte);
+    if (operators.$lt !== undefined) return typeof value === "string" && value < operators.$lt;
     if (operators.$eq !== undefined) return value === operators.$eq;
     return value === testValue;
   }));
@@ -157,4 +164,52 @@ test("wallet debits are atomic and idempotent; daily coins and game locks are en
   assert.equal(await wallet.lockGame("member", "game-b"), false);
   await wallet.unlockGame("member", "game-a");
   assert.equal(await wallet.lockGame("member", "game-b"), true);
+});
+
+test("virtual tips are private ledger entries, idempotent, and reject insufficient balances", async () => {
+  const collection = fakeCollection();
+  const tipTime = new Date("2026-12-05T12:00:00.000Z");
+  const wallet = createCasinoWalletService(() => collection as never, () => true, () => new Date(tipTime));
+  await wallet.change("member", 120, "earned-coins");
+
+  assert.deepEqual(await wallet.tip("member", 45, "tip-1"), {
+    balance: 75, totalTipCoins: 45, tipCount: 1, applied: true,
+  });
+  assert.deepEqual(await wallet.tip("member", 45, "tip-1"), {
+    balance: 75, totalTipCoins: 45, tipCount: 1, applied: false,
+  });
+  assert.deepEqual(await wallet.tipSummary("member"), {
+    totalTipCoins: 45,
+    tipCount: 1,
+    lastTipAt: tipTime,
+  });
+  await assert.rejects(wallet.tip("member", 76, "tip-too-large"), InsufficientCoinsError);
+  assert.equal(await wallet.balance("member"), 75);
+});
+
+test("first completed game rewards 50 coins once per UTC day and settles idempotently", async () => {
+  const collection = fakeCollection();
+  let currentTime = new Date("2026-12-05T23:59:00.000Z");
+  const wallet = createCasinoWalletService(
+    () => collection as never,
+    () => true,
+    () => new Date(currentTime),
+  );
+
+  assert.deepEqual(await wallet.claimDailyPlayReward("member", "game-a"), {
+    awarded: true, coins: DAILY_PLAY_REWARD_COINS,
+  });
+  assert.deepEqual(await wallet.claimDailyPlayReward("member", "game-a"), {
+    awarded: true, coins: DAILY_PLAY_REWARD_COINS,
+  });
+  assert.deepEqual(await wallet.claimDailyPlayReward("member", "game-b"), {
+    awarded: false, coins: 0,
+  });
+  assert.equal(await wallet.balance("member"), 50);
+
+  currentTime = new Date("2026-12-06T00:01:00.000Z");
+  assert.deepEqual(await wallet.claimDailyPlayReward("member", "game-c"), {
+    awarded: true, coins: DAILY_PLAY_REWARD_COINS,
+  });
+  assert.equal(await wallet.balance("member"), 100);
 });

@@ -34,8 +34,17 @@ test("casino and Shell Game publish the bounded coin economy options", () => {
   const casino = SLASH_COMMANDS.find(command => command.name === "casino");
   assert.ok(casino);
   assert.deepEqual(casino.options?.map(option => option.name), [
-    "solde", "quotidien", "classement", "roulette", "blackjack",
+    "solde", "quotidien", "tip", "classement", "roulette", "blackjack", "boutique",
   ]);
+  const tip = casino.options?.find(option => option.name === "tip");
+  assert.deepEqual(tip?.options?.map(option => option.name), ["montant"]);
+  assert.equal(tip?.options?.[0]?.max_value, 5000);
+  const shop = casino.options?.find(option => option.name === "boutique");
+  assert.deepEqual(shop?.options?.map(option => option.name), ["liste", "acheter", "ajouter", "retirer"]);
+  const addShopRole = shop?.options?.find(option => option.name === "ajouter");
+  assert.equal(addShopRole?.options?.find(option => option.name === "prix")?.max_value, 100000);
+  const removeShopRole = shop?.options?.find(option => option.name === "retirer");
+  assert.deepEqual(removeShopRole?.options?.map(option => option.name), ["role", "role_id"]);
   const roulette = casino.options?.find(option => option.name === "roulette");
   assert.deepEqual(roulette?.options?.map(option => option.name), ["mise", "pari", "numero"]);
   assert.equal(roulette?.options?.[0]?.min_value, 1);

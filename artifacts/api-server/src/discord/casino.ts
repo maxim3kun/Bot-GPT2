@@ -21,6 +21,7 @@ import {
 } from "./casino-store.js";
 import {
   DAILY_GAME_COINS,
+  DAILY_PLAY_REWARD_COINS,
   MAX_GAME_WAGER,
   cardLabel,
   createShuffledDeck,
@@ -34,6 +35,10 @@ import {
   type PlayingCard,
   type RouletteBet,
 } from "./game-economy-logic.js";
+import {
+  handleCasinoShopCommand,
+  validateCasinoTipAmount,
+} from "./casino-shop.js";
 
 const BLACKJACK_EXPIRY_MS = 10 * 60 * 1000;
 const GAME_COLOR = 0x5865f2;
@@ -95,6 +100,9 @@ function buildBlackjackEmbed(game: CasinoGameDoc, state: BlackjackState, finishe
     `Ta main : **${state.playerCards.map(cardLabel).join(" · ")}** (${player.total})`,
     `Croupier : **${dealerCards}**${finished ? ` (${dealer.total})` : ""}`,
     finished && result ? `\n**${resultLabel(result)}**` : "",
+    finished && (game.dailyPlayRewardCoins ?? 0) > 0
+      ? `🎁 Bonus de jeu quotidien : +${game.dailyPlayRewardCoins} pièces.`
+      : "",
   ].filter(Boolean).join("\n");
 
   return new EmbedBuilder()
@@ -120,7 +128,7 @@ function blackjackButtons(gameId: string, disabled = false): ActionRowBuilder<Bu
 }
 
 function replyBalance(balance: number): string {
-  return `🪙 Solde global : **${formatCoins(balance)}**. Tu peux jouer gratuitement au Shell Game pour en gagner, ou réclamer \`/casino quotidien\`.`;
+  return `🪙 Solde global : **${formatCoins(balance)}**. Réclame \`/casino quotidien\` pour 200 pièces, ou gagne un bonus de **${DAILY_PLAY_REWARD_COINS} pièces** après ta première partie terminée de la journée.`;
 }
 
 function validateWager(wager: number): string | null {
@@ -267,8 +275,11 @@ async function playRoulette(interaction: ChatInputCommandInteraction): Promise<v
     const outcome = settledGame.won
       ? `Tu gagnes **${formatCoins(settledGame.netCoins ?? 0)} nets**.`
       : "La mise est perdue.";
+    const activityBonus = (settledGame.dailyPlayRewardCoins ?? 0) > 0
+      ? ` 🎁 Bonus de jeu quotidien : +${settledGame.dailyPlayRewardCoins} pièces.`
+      : "";
     await interaction.editReply(
-      `🎡 La roulette s’arrête sur **${actualResult} ${colorLabel}**. Ton pari : ${choice}, mise : **${formatCoins(stored.wager)}**. ${outcome}\nConsulte \`/casino solde\` pour voir ton solde en privé.`,
+      `🎡 La roulette s’arrête sur **${actualResult} ${colorLabel}**. Ton pari : ${choice}, mise : **${formatCoins(stored.wager)}**. ${outcome}${activityBonus}\nConsulte \`/casino solde\` pour voir ton solde en privé.`,
     );
   } catch (error) {
     if (error instanceof InsufficientCoinsError) {
@@ -425,6 +436,22 @@ export async function handleCasinoCommand(interaction: ChatInputCommandInteracti
       } else {
         await interaction.editReply(`Tu as déjà pris tes pièces quotidiennes. Reviens <t:${Math.floor(result.nextAt.getTime() / 1000)}:R>.`);
       }
+    } else if (action === "tip") {
+      const amount = interaction.options.getInteger("montant", true);
+      const tipError = validateCasinoTipAmount(amount);
+      if (tipError) {
+        await interaction.editReply(tipError);
+        return;
+      }
+      const result = await casinoWallet.tip(interaction.user.id, amount, `tip:${interaction.id}`);
+      const duplicateNotice = result.applied ? "" : " (ce tip était déjà enregistré)";
+      await interaction.editReply(
+        `Merci pour ton tip virtuel de **${amount.toLocaleString("fr-FR")} pièces**${duplicateNotice}. Je le garde en mémoire comme geste de soutien et je pourrai m’en souvenir si on en reparle. ` +
+        `Tu as donné **${result.totalTipCoins.toLocaleString("fr-FR")} pièces** au total et ton solde est de **${formatCoins(result.balance)}**. ` +
+        `Ça ne modifie pas réellement mes capacités d’IA et ne paie aucun service.`,
+      );
+    } else if (interaction.options.getSubcommandGroup(false) === "boutique") {
+      await handleCasinoShopCommand(interaction);
     } else if (action === "classement") {
       await showLeaderboard(interaction);
     } else if (action === "roulette") {

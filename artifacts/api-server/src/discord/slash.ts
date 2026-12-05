@@ -6,6 +6,7 @@ import {
   type RESTPostAPIApplicationCommandsJSONBody,
 } from "discord.js";
 import { logger } from "../lib/logger";
+import { MAX_CASINO_SHOP_PRICE } from "./game-economy-logic.js";
 
 export const SLASH_COMMANDS = [
   new SlashCommandBuilder()
@@ -633,6 +634,19 @@ export const SLASH_COMMANDS = [
         .setDescriptionLocalizations({ fr: "Réclamer 200 pièces gratuites toutes les 24 heures" }),
     )
     .addSubcommand(sub =>
+      sub.setName("tip")
+        .setDescription("Give the bot a virtual game coin tip")
+        .setDescriptionLocalizations({ fr: "Donner un tip virtuel au bot avec tes pièces de jeu" })
+        .addIntegerOption(opt =>
+          opt.setName("montant")
+            .setDescription("Amount from 1 to 5,000 coins")
+            .setDescriptionLocalizations({ fr: "Montant entre 1 et 5 000 pièces" })
+            .setMinValue(1)
+            .setMaxValue(5_000)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand(sub =>
       sub.setName("classement")
         .setDescription("Show game results from this server only")
         .setDescriptionLocalizations({ fr: "Afficher le classement des parties de ce serveur" }),
@@ -663,6 +677,55 @@ export const SLASH_COMMANDS = [
         .setDescriptionLocalizations({ fr: "Jouer au blackjack avec les boutons Tirer et Rester" })
         .addIntegerOption(opt =>
           opt.setName("mise").setDescription("Wager from 1 to 5,000 coins").setMinValue(1).setMaxValue(5000).setRequired(true),
+        ),
+    )
+    .addSubcommandGroup(group =>
+      group.setName("boutique")
+        .setDescription("Browse or configure cosmetic role rewards")
+        .setDescriptionLocalizations({ fr: "Acheter ou configurer les rôles cosmétiques" })
+        .addSubcommand(sub =>
+          sub.setName("liste")
+            .setDescription("List the cosmetic roles for sale")
+            .setDescriptionLocalizations({ fr: "Afficher les rôles cosmétiques disponibles" }),
+        )
+        .addSubcommand(sub =>
+          sub.setName("acheter")
+            .setDescription("Buy a cosmetic role with virtual coins")
+            .setDescriptionLocalizations({ fr: "Acheter un rôle cosmétique avec tes pièces" })
+            .addRoleOption(opt =>
+              opt.setName("role").setDescription("Role to buy").setDescriptionLocalizations({ fr: "Rôle à acheter" }).setRequired(true),
+            ),
+        )
+        .addSubcommand(sub =>
+          sub.setName("ajouter")
+            .setDescription("Admin: add a permission-free role to the shop")
+            .setDescriptionLocalizations({ fr: "Admin : ajouter un rôle sans permission à la boutique" })
+            .addRoleOption(opt =>
+              opt.setName("role").setDescription("Cosmetic role").setDescriptionLocalizations({ fr: "Rôle cosmétique" }).setRequired(true),
+            )
+            .addIntegerOption(opt =>
+              opt.setName("prix")
+                .setDescription(`Price from 1 to ${MAX_CASINO_SHOP_PRICE} coins`)
+                .setDescriptionLocalizations({ fr: `Prix de 1 à ${MAX_CASINO_SHOP_PRICE.toLocaleString("fr-FR")} pièces` })
+                .setMinValue(1)
+                .setMaxValue(MAX_CASINO_SHOP_PRICE)
+                .setRequired(true),
+            ),
+        )
+        .addSubcommand(sub =>
+          sub.setName("retirer")
+            .setDescription("Admin: remove a role from the shop")
+            .setDescriptionLocalizations({ fr: "Admin : retirer un rôle de la boutique" })
+            .addRoleOption(opt =>
+              opt.setName("role").setDescription("Role to remove").setDescriptionLocalizations({ fr: "Rôle à retirer" }),
+            )
+            .addStringOption(opt =>
+              opt.setName("role_id")
+                .setDescription("Role ID, useful if the role was deleted")
+                .setDescriptionLocalizations({ fr: "ID du rôle, utile si le rôle a été supprimé" })
+                .setMinLength(17)
+                .setMaxLength(20),
+            ),
         ),
     )
     .toJSON(),

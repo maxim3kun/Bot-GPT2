@@ -70,13 +70,16 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!guessthelogo [easy|medium|hard]` — Devine le logo (aussi `!guesslogo`, `!devinelelogo`) — nécessite `LOGO_DEV_TOKEN`
 - `/casino solde` — consulter son solde de pièces virtuelles, en privé
 - `/casino quotidien` — réclamer 200 pièces toutes les 24 heures
+- `/casino tip montant:<1–5000>` — tip virtuel privé au bot; MaximeGPT garde le total des tips reçus pour remercier l’auteur si celui-ci en reparle, sans prétendre que cela améliore l’IA
+- `/casino boutique liste|acheter role:<rôle>` — consulter ou acheter un rôle cosmétique avec le portefeuille global
+- `/casino boutique ajouter role:<rôle> prix:<pièces>` / `retirer role:<rôle|role_id>` — configuration réservée à Gérer le serveur; seuls les rôles sans permission, sous le rôle du bot, sont vendables; l’ID permet de retirer un rôle supprimé
 - `/casino roulette mise:<montant> pari:<rouge|noir|pair|impair|numéro>` — roulette européenne, mise plafonnée à 5 000 pièces
 - `/casino blackjack mise:<montant>` — blackjack avec boutons Tirer/Rester et mise plafonnée à 5 000
 - `/shellgame mise:<montant>` — Shell Game avec mise facultative; sans mise, la partie reste gratuite
 - `/casino classement` — classement des résultats de jeux du serveur, sans afficher les soldes globaux
-- Les pièces ne s’achètent pas, ne se transfèrent pas et ne se convertissent pas en argent. Les mises et résultats sont persistants; une partie interrompue est régularisée ou remboursée.
+- Le portefeuille est global entre les serveurs. Les pièces ne s’achètent pas en argent réel, ne se transfèrent pas et ne se convertissent pas en argent; elles permettent les jeux, les tips virtuels et les rôles cosmétiques. Une première partie terminée par jour UTC donne +50 pièces, même en cas de défaite; les mises et résultats restent distincts du classement. Une partie interrompue est régularisée ou remboursée.
 - Les anciens compteurs « Coins Earned » du Shell Game restent des statistiques historiques; les soldes du nouveau portefeuille commencent à zéro.
-- `pnpm --filter @workspace/api-server run test:casino` vérifie les paiements, les règles de jeu, les commandes et les résultats visibles des animations.
+- `pnpm --filter @workspace/api-server run test:casino` vérifie les soldes, les récompenses quotidiennes, les tips, la boutique, les règles de jeu, les commandes et les résultats visibles des animations.
 
 ### Musique (Suno AI)
 - `!music generator <prompt>` — génère une chanson
