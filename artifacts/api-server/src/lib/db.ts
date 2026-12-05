@@ -493,6 +493,9 @@ export interface CasinoWalletDoc {
   dailyPlayRewardGameId?: string;
   dailyGameChallengeClaimPeriod?: string;
   weeklyGameChallengeClaimPeriod?: string;
+  challengeRewardBoosts?: number;
+  ownedProfileCosmetics?: string[];
+  equippedProfileCosmetics?: Partial<Record<"banner" | "theme" | "title" | "badge", string>>;
   totalTipCoins?: number;
   tipCount?: number;
   lastTipAt?: Date;

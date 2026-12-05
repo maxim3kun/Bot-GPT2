@@ -18,6 +18,7 @@ import {
   MAX_GAME_WAGER,
 } from "./game-economy-logic.js";
 import { logger } from "../lib/logger.js";
+import { MAX_CHALLENGE_REWARD_BOOSTS, type ProfileCosmeticSlot } from "./profile-cosmetics-catalog.js";
 
 export const ACTIVE_GAME_EXPIRY_MS = 10 * 60 * 1000;
 
@@ -40,6 +41,23 @@ type GameCollection = Pick<Collection<CasinoGameDoc>, "find">;
 
 export interface CasinoWalletService {
   balance(userId: string): Promise<number>;
+  profileCosmetics(userId: string): Promise<{
+    ownedItemIds: string[];
+    equipped: Partial<Record<ProfileCosmeticSlot, string>>;
+    challengeRewardBoosts: number;
+  }>;
+  buyProfileCosmetic(
+    userId: string,
+    itemId: string,
+    price: number,
+    operationId: string,
+  ): Promise<{ status: "purchased" | "already_owned" | "insufficient"; balance: number; applied: boolean }>;
+  equipProfileCosmetic(userId: string, slot: ProfileCosmeticSlot, itemId: string | null): Promise<boolean>;
+  buyChallengeRewardBoost(
+    userId: string,
+    operationId: string,
+    price: number,
+  ): Promise<{ status: "purchased" | "full" | "insufficient"; balance: number; boostsAvailable: number; applied: boolean }>;
   change(userId: string, amount: number, operationId: string): Promise<{ balance: number; applied: boolean }>;
   tip(userId: string, amount: number, operationId: string): Promise<{
     balance: number; totalTipCoins: number; tipCount: number; applied: boolean;
@@ -56,12 +74,14 @@ export interface CasinoWalletService {
     claimed: boolean;
     periodKey: string;
     endsAt: Date;
+    boostsAvailable: number;
   }>;
   claimGameChallenge(
     userId: string,
     cadence: GameChallengeCadence,
     periodKey: string,
-  ): Promise<{ claimed: boolean; balance: number; coins: number }>;
+    useBoost?: boolean,
+  ): Promise<{ claimed: boolean; balance: number; coins: number; boosted?: boolean }>;
   claimDaily(userId: string, operationId: string): Promise<{ status: "claimed"; balance: number } | { status: "cooldown"; nextAt: Date }>;
   lockGame(userId: string, gameId: string): Promise<boolean>;
   unlockGame(userId: string, gameId: string): Promise<void>;
@@ -130,6 +150,7 @@ export function createCasinoWalletService(
       claimed: wallet[claimField] === period.key,
       periodKey: period.key,
       endsAt: period.endsAt,
+      boostsAvailable: wallet.challengeRewardBoosts ?? 0,
     };
   }
 
@@ -138,6 +159,118 @@ export function createCasinoWalletService(
       const collection = requireCollection();
       const wallet = await ensureWallet(collection, userId);
       return wallet.balance;
+    },
+
+    async profileCosmetics(userId) {
+      const collection = requireCollection();
+      const wallet = await collection.findOne({ _id: userId });
+      return {
+        ownedItemIds: wallet?.ownedProfileCosmetics ?? [],
+        equipped: wallet?.equippedProfileCosmetics ?? {},
+        challengeRewardBoosts: wallet?.challengeRewardBoosts ?? 0,
+      };
+    },
+
+    async buyProfileCosmetic(userId, itemId, price, operationId) {
+      if (!itemId || !Number.isSafeInteger(price) || price < 1 || !operationId || operationId.length > 120) {
+        throw new RangeError("Invalid profile cosmetic purchase.");
+      }
+      const collection = requireCollection();
+      await ensureWallet(collection, userId);
+      const result = await collection.updateOne(
+        {
+          _id: userId,
+          balance: { $gte: price },
+          recentOperationIds: { $ne: operationId },
+          ownedProfileCosmetics: { $ne: itemId },
+        } as never,
+        {
+          $inc: { balance: -price },
+          $addToSet: { ownedProfileCosmetics: itemId },
+          $set: { updatedAt: now() },
+          $push: { recentOperationIds: { $each: [operationId], $slice: -500 } },
+        } as never,
+      );
+      const wallet = await collection.findOne({ _id: userId });
+      if (!wallet) throw new CasinoStorageUnavailableError();
+      if (result.matchedCount > 0) {
+        return { status: "purchased", balance: wallet.balance, applied: true };
+      }
+      if (wallet.recentOperationIds?.includes(operationId)
+        && wallet.ownedProfileCosmetics?.includes(itemId)) {
+        return { status: "purchased", balance: wallet.balance, applied: false };
+      }
+      if (wallet.ownedProfileCosmetics?.includes(itemId)) {
+        return { status: "already_owned", balance: wallet.balance, applied: false };
+      }
+      if (wallet.balance < price) {
+        return { status: "insufficient", balance: wallet.balance, applied: false };
+      }
+      throw new CasinoStorageUnavailableError();
+    },
+
+    async equipProfileCosmetic(userId, slot, itemId) {
+      const collection = requireCollection();
+      if (itemId === null) {
+        const result = await collection.updateOne(
+          { _id: userId },
+          {
+            $unset: { [`equippedProfileCosmetics.${slot}`]: "" },
+            $set: { updatedAt: now() },
+          } as never,
+        );
+        return result.matchedCount > 0;
+      }
+      const result = await collection.updateOne(
+        { _id: userId, ownedProfileCosmetics: itemId } as never,
+        {
+          $set: {
+            [`equippedProfileCosmetics.${slot}`]: itemId,
+            updatedAt: now(),
+          },
+        } as never,
+      );
+      return result.matchedCount > 0;
+    },
+
+    async buyChallengeRewardBoost(userId, operationId, price) {
+      if (!Number.isSafeInteger(price) || price < 1 || !operationId || operationId.length > 120) {
+        throw new RangeError("Invalid challenge boost purchase.");
+      }
+      const collection = requireCollection();
+      await ensureWallet(collection, userId);
+      const result = await collection.updateOne(
+        {
+          _id: userId,
+          balance: { $gte: price },
+          recentOperationIds: { $ne: operationId },
+          $or: [
+            { challengeRewardBoosts: { $lt: MAX_CHALLENGE_REWARD_BOOSTS } },
+            { challengeRewardBoosts: { $exists: false } },
+          ],
+        } as never,
+        {
+          $inc: { balance: -price, challengeRewardBoosts: 1 },
+          $set: { updatedAt: now() },
+          $push: { recentOperationIds: { $each: [operationId], $slice: -500 } },
+        } as never,
+      );
+      const wallet = await collection.findOne({ _id: userId });
+      if (!wallet) throw new CasinoStorageUnavailableError();
+      const boostsAvailable = wallet.challengeRewardBoosts ?? 0;
+      if (result.matchedCount > 0) {
+        return { status: "purchased", balance: wallet.balance, boostsAvailable, applied: true };
+      }
+      if (wallet.recentOperationIds?.includes(operationId)) {
+        return { status: "purchased", balance: wallet.balance, boostsAvailable, applied: false };
+      }
+      if (boostsAvailable >= MAX_CHALLENGE_REWARD_BOOSTS) {
+        return { status: "full", balance: wallet.balance, boostsAvailable, applied: false };
+      }
+      if (wallet.balance < price) {
+        return { status: "insufficient", balance: wallet.balance, boostsAvailable, applied: false };
+      }
+      throw new CasinoStorageUnavailableError();
     },
 
     async change(userId, amount, operationId) {
@@ -257,31 +390,50 @@ export function createCasinoWalletService(
       return readGameChallengeProgress(userId, cadence);
     },
 
-    async claimGameChallenge(userId, cadence, periodKey) {
+    async claimGameChallenge(userId, cadence, periodKey, useBoost = false) {
       const definition = GAME_CHALLENGES[cadence];
       const period = gameChallengePeriod(cadence, now());
       if (periodKey !== period.key) throw new RangeError("The game challenge period has expired.");
       const progress = await readGameChallengeProgress(userId, cadence);
       if (!progress.complete) throw new RangeError("The game challenge is not complete.");
+      if (useBoost && !progress.claimed && progress.boostsAvailable < 1) {
+        throw new RangeError("No challenge reward boost is available.");
+      }
       const collection = requireCollection();
       await ensureWallet(collection, userId);
       const claimField = cadence === "daily"
         ? "dailyGameChallengeClaimPeriod"
         : "weeklyGameChallengeClaimPeriod";
+      const rewardCoins = definition.rewardCoins * (useBoost ? 2 : 1);
       const result = await collection.updateOne(
-        { _id: userId, [claimField]: { $ne: periodKey } } as never,
         {
-          $inc: { balance: definition.rewardCoins },
+          _id: userId,
+          [claimField]: { $ne: periodKey },
+          ...(useBoost ? { challengeRewardBoosts: { $gt: 0 } } : {}),
+        } as never,
+        {
+          $inc: {
+            balance: rewardCoins,
+            ...(useBoost ? { challengeRewardBoosts: -1 } : {}),
+          },
           $set: { [claimField]: periodKey, updatedAt: now() },
         } as never,
       );
       const updatedWallet = await collection.findOne({ _id: userId });
       if (!updatedWallet) throw new CasinoStorageUnavailableError();
       if (result.matchedCount > 0) {
-        return { claimed: true, balance: updatedWallet.balance, coins: definition.rewardCoins };
+        return {
+          claimed: true,
+          balance: updatedWallet.balance,
+          coins: rewardCoins,
+          ...(useBoost ? { boosted: true } : {}),
+        };
       }
       if ((updatedWallet as Record<string, unknown>)[claimField] === periodKey) {
         return { claimed: false, balance: updatedWallet.balance, coins: 0 };
+      }
+      if (useBoost && (updatedWallet.challengeRewardBoosts ?? 0) < 1) {
+        throw new RangeError("No challenge reward boost is available.");
       }
       throw new CasinoStorageUnavailableError();
     },

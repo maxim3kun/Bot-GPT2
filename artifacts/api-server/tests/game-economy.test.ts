@@ -25,6 +25,9 @@ interface FakeWallet {
   dailyPlayRewardGameId?: string;
   dailyGameChallengeClaimPeriod?: string;
   weeklyGameChallengeClaimPeriod?: string;
+  challengeRewardBoosts?: number;
+  ownedProfileCosmetics?: string[];
+  equippedProfileCosmetics?: Record<string, string>;
   totalTipCoins?: number;
   tipCount?: number;
   lastTipAt?: Date;
@@ -37,6 +40,15 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
   if (opFilter?.$ne && wallet.recentOperationIds.includes(opFilter.$ne)) return false;
   const balanceFilter = filter.balance as { $gte?: number } | undefined;
   if (balanceFilter?.$gte !== undefined && wallet.balance < balanceFilter.$gte) return false;
+  const ownedFilter = filter.ownedProfileCosmetics;
+  if (typeof ownedFilter === "string" && !wallet.ownedProfileCosmetics?.includes(ownedFilter)) return false;
+  if (ownedFilter && typeof ownedFilter === "object" && "$ne" in ownedFilter) {
+    const itemId = (ownedFilter as { $ne: string }).$ne;
+    if (wallet.ownedProfileCosmetics?.includes(itemId)) return false;
+  }
+  const boostFilter = filter.challengeRewardBoosts as { $gt?: number; $lt?: number } | undefined;
+  if (boostFilter?.$gt !== undefined && (wallet.challengeRewardBoosts ?? 0) <= boostFilter.$gt) return false;
+  if (boostFilter?.$lt !== undefined && (wallet.challengeRewardBoosts ?? 0) >= boostFilter.$lt) return false;
   for (const field of ["dailyGameChallengeClaimPeriod", "weeklyGameChallengeClaimPeriod"] as const) {
     const claimFilter = filter[field] as { $ne?: string } | undefined;
     if (claimFilter?.$ne && wallet[field] === claimFilter.$ne) return false;
@@ -49,7 +61,11 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
     const operators = testValue as { $exists?: boolean; $lte?: Date | string; $lt?: string; $eq?: unknown };
     if (operators.$exists !== undefined) return (value !== undefined) === operators.$exists;
     if (operators.$lte !== undefined) return value instanceof Date && value <= new Date(operators.$lte);
-    if (operators.$lt !== undefined) return typeof value === "string" && value < operators.$lt;
+    if (operators.$lt !== undefined) {
+      if (typeof value === "number" && typeof operators.$lt === "number") return value < operators.$lt;
+      return typeof value === "string" && typeof operators.$lt === "string" && value < operators.$lt;
+    }
+      if (operators.$gt !== undefined) return typeof value === "number" && value > operators.$gt;
     if (operators.$eq !== undefined) return value === operators.$eq;
     return value === testValue;
   }));
@@ -105,7 +121,35 @@ function fakeCollection() {
             ((wallet as unknown as Record<string, number>)[field] ?? 0) + amount;
         }
       }
-      Object.assign(wallet, structuredClone(update.$set ?? {}));
+      const set = update.$set as Record<string, unknown> | undefined;
+      if (set) {
+        for (const [field, value] of Object.entries(set)) {
+          if (field.includes(".")) {
+            const [parent, child] = field.split(".");
+            const object = (wallet as unknown as Record<string, unknown>)[parent!] as Record<string, unknown> | undefined;
+            const next = object ?? {};
+            next[child!] = structuredClone(value);
+            (wallet as unknown as Record<string, unknown>)[parent!] = next;
+          } else {
+            (wallet as unknown as Record<string, unknown>)[field] = structuredClone(value);
+          }
+        }
+      }
+      const addToSet = update.$addToSet as Record<string, string> | undefined;
+      if (addToSet?.ownedProfileCosmetics) {
+        wallet.ownedProfileCosmetics ??= [];
+        if (!wallet.ownedProfileCosmetics.includes(addToSet.ownedProfileCosmetics)) {
+          wallet.ownedProfileCosmetics.push(addToSet.ownedProfileCosmetics);
+        }
+      }
+      const unset = update.$unset as Record<string, string> | undefined;
+      if (unset) {
+        for (const field of Object.keys(unset)) {
+          if (field.startsWith("equippedProfileCosmetics.")) {
+            delete wallet.equippedProfileCosmetics?.[field.split(".")[1]!];
+          }
+        }
+      }
       const push = update.$push as Record<string, { $each: string[]; $slice?: number }> | undefined;
       if (push?.recentOperationIds) {
         const ids = [...wallet.recentOperationIds, ...push.recentOperationIds.$each];
@@ -295,6 +339,7 @@ test("challenges count only this member's completed games and pay each period on
     claimed: false,
     periodKey: "2026-12-05",
     endsAt: new Date("2026-12-06T00:00:00.000Z"),
+    boostsAvailable: 0,
   });
   const weekly = await wallet.gameChallengeProgress("member", "weekly");
   assert.deepEqual(weekly.games, ["roulette", "blackjack", "shellgame"]);
@@ -321,4 +366,87 @@ test("challenges count only this member's completed games and pay each period on
     /period has expired/,
   );
   assert.equal(await wallet.balance("member"), 350);
+});
+
+test("profile cosmetics purchase atomically, equip only after owning, and cannot be charged twice", async () => {
+  const collection = fakeCollection();
+  const wallet = createCasinoWalletService(() => collection as never, () => true);
+  assert.deepEqual(await wallet.profileCosmetics("new-member"), {
+    ownedItemIds: [],
+    equipped: {},
+    challengeRewardBoosts: 0,
+  });
+  await wallet.change("member", 2_000, "seed-balance");
+
+  assert.deepEqual(await wallet.buyProfileCosmetic("member", "banner-nebula", 1_200, "buy-banner"), {
+    status: "purchased", balance: 800, applied: true,
+  });
+  assert.deepEqual(await wallet.buyProfileCosmetic("member", "banner-nebula", 1_200, "buy-banner"), {
+    status: "purchased", balance: 800, applied: false,
+  });
+  assert.deepEqual(await wallet.buyProfileCosmetic("member", "banner-nebula", 1_200, "buy-again"), {
+    status: "already_owned", balance: 800, applied: false,
+  });
+  assert.equal(await wallet.equipProfileCosmetic("member", "banner", "banner-nebula"), true);
+  assert.equal(await wallet.equipProfileCosmetic("member", "theme", "theme-rose"), false);
+  assert.deepEqual(await wallet.profileCosmetics("member"), {
+    ownedItemIds: ["banner-nebula"],
+    equipped: { banner: "banner-nebula" },
+    challengeRewardBoosts: 0,
+  });
+  assert.equal(await wallet.equipProfileCosmetic("member", "banner", null), true);
+  assert.deepEqual((await wallet.profileCosmetics("member")).equipped, {});
+  assert.deepEqual(await wallet.buyProfileCosmetic("member", "theme-cyber", 900, "buy-theme"), {
+    status: "insufficient", balance: 800, applied: false,
+  });
+  assert.equal(await wallet.balance("member"), 800);
+});
+
+test("challenge boosts are capped, optional, and double only the chosen fixed reward", async () => {
+  const collection = fakeCollection();
+  let currentTime = new Date("2026-12-05T12:00:00.000Z");
+  const wallet = createCasinoWalletService(
+    () => collection as never,
+    () => true,
+    () => new Date(currentTime),
+    () => collection.gameCollection as never,
+  );
+  await wallet.change("member", 1_000, "seed-balance");
+
+  assert.deepEqual(await wallet.buyChallengeRewardBoost("member", "boost-1", 100), {
+    status: "purchased", balance: 900, boostsAvailable: 1, applied: true,
+  });
+  assert.deepEqual(await wallet.buyChallengeRewardBoost("member", "boost-1", 100), {
+    status: "purchased", balance: 900, boostsAvailable: 1, applied: false,
+  });
+  assert.deepEqual(await wallet.buyChallengeRewardBoost("member", "boost-2", 100), {
+    status: "purchased", balance: 800, boostsAvailable: 2, applied: true,
+  });
+  await wallet.buyChallengeRewardBoost("member", "boost-3", 100);
+  assert.deepEqual(await wallet.buyChallengeRewardBoost("member", "boost-4", 100), {
+    status: "full", balance: 700, boostsAvailable: 3, applied: false,
+  });
+  collection.games.push(
+    { userId: "member", game: "roulette", status: "settled", updatedAt: currentTime },
+    { userId: "member", game: "shellgame", status: "settled", updatedAt: currentTime },
+    { userId: "member", game: "blackjack", status: "settled", updatedAt: currentTime },
+  );
+  const daily = await wallet.gameChallengeProgress("member", "daily");
+  assert.equal(daily.boostsAvailable, 3);
+  assert.deepEqual(await wallet.claimGameChallenge("member", "daily", daily.periodKey), {
+    claimed: true, balance: 800, coins: 100,
+  });
+  assert.equal((await wallet.gameChallengeProgress("member", "weekly")).boostsAvailable, 3);
+
+  const weekly = await wallet.gameChallengeProgress("member", "weekly");
+  assert.deepEqual(await wallet.claimGameChallenge("member", "weekly", weekly.periodKey, true), {
+    claimed: true, balance: 1_300, coins: 500, boosted: true,
+  });
+  assert.equal((await wallet.gameChallengeProgress("member", "weekly")).boostsAvailable, 2);
+  assert.equal((await wallet.claimGameChallenge("member", "weekly", weekly.periodKey, true)).claimed, false);
+  currentTime = new Date("2026-12-06T00:01:00.000Z");
+  await assert.rejects(
+    wallet.claimGameChallenge("other-member", "daily", "2026-12-05", true),
+    /period has expired/,
+  );
 });

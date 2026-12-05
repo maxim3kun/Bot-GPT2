@@ -210,7 +210,7 @@ export function moduleForMessageCommand(command: string | undefined): Technician
   if (command === "image") return "image";
   if (isMessageAiCommand(command)) return "ai";
   if ([
-    "minesweeper", "mine", "geo", "trivia", "tierlist", "tier", "blindtest", "musicquiz",
+    "minesweeper", "mine", "geo", "trivia", "tierlist", "tier", "blindtest", "musicquiz", "profile", "profil",
     "milliongame", "million", "guessnumber", "guess", "connect4", "guessthelogo", "casino",
     "guesslogo", "devinelelogo", "shellgame", "hangman", "pendu",
   ].includes(command)) return "games";

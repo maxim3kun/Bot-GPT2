@@ -1,4 +1,6 @@
 import { EmbedBuilder, escapeMarkdown } from "discord.js";
+import type { ResolvedProfileStyle } from "./player-profile-cosmetics.js";
+import { profileCosmeticTitle } from "./profile-cosmetics-catalog.js";
 
 export interface PlayerQuestSummary {
   totalPoints: number;
@@ -29,6 +31,7 @@ export interface PlayerProfileCardData {
   quests: PlayerQuestSummary | null;
   casino: PlayerCasinoSummary | null;
   casinoStatsState: "available" | "unavailable" | "no-server";
+  style?: ResolvedProfileStyle;
 }
 
 const LEVEL_PALETTE = [
@@ -108,7 +111,13 @@ export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuild
   const name = escapeMarkdown(data.displayName).replace(/@/g, "@\u200b");
   const questLevel = data.quests?.levelNum ?? 1;
   const roleColor = data.roleColor && data.roleColor !== 0 ? data.roleColor : undefined;
-  const color = roleColor ?? LEVEL_PALETTE[Math.min(LEVEL_PALETTE.length - 1, questLevel - 1)]!;
+  const color = data.style?.theme?.color
+    ?? roleColor
+    ?? LEVEL_PALETTE[Math.min(LEVEL_PALETTE.length - 1, questLevel - 1)]!;
+  const authorName = [data.style?.badge?.emoji, name].filter(Boolean).join(" ");
+  const titleLine = data.style?.title
+    ? `${data.style.title.emoji} **${escapeMarkdown(profileCosmeticTitle(data.style.title, fr))}**`
+    : null;
   const memberLine = data.guildJoinedAt
     ? `${fr ? "Sur ce serveur" : "On this server"} · ${localizedDate(data.guildJoinedAt, data.language)}`
     : fr
@@ -117,11 +126,12 @@ export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuild
 
   return new EmbedBuilder()
     .setColor(color)
-    .setAuthor({ name, iconURL: data.avatarUrl })
+    .setAuthor({ name: authorName, iconURL: data.avatarUrl })
     .setTitle(fr ? "✦ FICHE DE JOUEUR" : "✦ PLAYER CARD")
     .setThumbnail(data.avatarUrl)
     .setDescription([
       questProgress(data.quests, data.language),
+      ...(titleLine ? [titleLine] : []),
       "",
       `**${fr ? "Langue" : "Language"}** · ${data.languageLabel}`,
     ].join("\n"))
@@ -155,5 +165,6 @@ export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuild
         : (fr
           ? "Solde global privé · Stats de jeux limitées à ce serveur"
           : "Global wallet balance is private · Game stats are server-only"),
-    });
+    })
+    .setImage(data.style?.banner ? "attachment://profile-banner.gif" : null);
 }

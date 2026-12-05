@@ -157,13 +157,16 @@ async function showGameChallenges(interaction: ChatInputCommandInteraction): Pro
   await interaction.editReply(
     `🎯 **Défis de jeu** (périodes UTC)\n` +
     `${rows.join("\n\n")}\n\n` +
-    "Les récompenses sont fixes et limitées à une réclamation par défi et par période. Aucun objectif ne dépend du montant misé. Seules les parties terminées comptent; les remboursements et abandons sont exclus.",
+    `🎟️ Jetons défi ×2 disponibles : **${challenges[0]?.boostsAvailable ?? 0}**. Choisis ` +
+    "`/casino reclamer bonus:true` seulement si tu veux en utiliser un.\n" +
+    "Les récompenses sont fixes et limitées à une réclamation par défi et par période. Aucun objectif ne dépend du montant misé. Seules les parties terminées comptent; les remboursements et abandons sont exclus. Le bonus double la récompense fixe; il ne change jamais les résultats ni les probabilités.",
   );
 }
 
 async function claimGameChallenge(
   interaction: ChatInputCommandInteraction,
   cadence: GameChallengeCadence,
+  useBoost: boolean,
 ): Promise<void> {
   const status = await casinoWallet.gameChallengeProgress(interaction.user.id, cadence);
   const definition = GAME_CHALLENGES[cadence];
@@ -178,11 +181,19 @@ async function claimGameChallenge(
     await interaction.editReply("La récompense de ce défi a déjà été réclamée pour cette période UTC.");
     return;
   }
+  if (useBoost && status.boostsAvailable < 1) {
+    await interaction.editReply("Tu n’as pas de jeton défi ×2. Achète-en un dans `/profile shop`.");
+    return;
+  }
   let reward: Awaited<ReturnType<typeof casinoWallet.claimGameChallenge>>;
   try {
-    reward = await casinoWallet.claimGameChallenge(interaction.user.id, cadence, status.periodKey);
+    reward = await casinoWallet.claimGameChallenge(interaction.user.id, cadence, status.periodKey, useBoost);
   } catch (error) {
     if (error instanceof RangeError) {
+      if (/boost/i.test(error.message)) {
+        await interaction.editReply("Le jeton défi ×2 n’est plus disponible. Consulte `/profile inventory`.");
+        return;
+      }
       await interaction.editReply("La période UTC vient de changer. Consulte à nouveau `/casino defis` pour voir les défis actuels.");
       return;
     }
@@ -193,7 +204,8 @@ async function claimGameChallenge(
     return;
   }
   await interaction.editReply(
-    `🎁 Défi terminé : **+${formatCoins(reward.coins)}**. Ton solde privé est maintenant de **${formatCoins(reward.balance)}**.`,
+    `🎁 Défi terminé${reward.boosted ? " avec le jeton ×2" : ""} : **+${formatCoins(reward.coins)}**. ` +
+    `Ton solde privé est maintenant de **${formatCoins(reward.balance)}**.`,
   );
 }
 
@@ -510,7 +522,7 @@ export async function handleCasinoCommand(interaction: ChatInputCommandInteracti
         await interaction.editReply("Cette période de défi n’est pas reconnue.");
         return;
       }
-      await claimGameChallenge(interaction, cadence);
+      await claimGameChallenge(interaction, cadence, interaction.options.getBoolean("bonus") ?? false);
     } else if (action === "tip") {
       const amount = interaction.options.getInteger("montant", true);
       const tipError = validateCasinoTipAmount(amount);

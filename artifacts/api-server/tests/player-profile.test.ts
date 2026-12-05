@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildPlayerProfileEmbed } from "../src/discord/player-profile.js";
+import { resolveProfileStyle } from "../src/discord/player-profile-cosmetics.js";
 import { summarizeCasinoUserGames } from "../src/discord/casino-store.js";
 
 test("player card combines quests, server game stats, identity and language", () => {
@@ -58,6 +59,37 @@ test("player card explains missing quests and avoids inventing unavailable game 
   assert.ok(embed.description?.includes("!quest start"));
   assert.ok(embed.fields?.find(field => field.name.includes("Server"))?.value.includes("temporarily unavailable"));
   assert.ok(embed.fields?.find(field => field.name.includes("DISCORD"))?.value.includes("No server join date"));
+});
+
+test("equipped profile cosmetics decorate the embed and attach an animated banner", () => {
+  const style = resolveProfileStyle({
+    ownedItemIds: ["banner-nebula", "theme-cyber", "title-legend", "badge-crown"],
+    equipped: {
+      banner: "banner-nebula",
+      theme: "theme-cyber",
+      title: "title-legend",
+      badge: "badge-crown",
+    },
+    challengeRewardBoosts: 0,
+  });
+  const embed = buildPlayerProfileEmbed({
+    displayName: "Max",
+    avatarUrl: "https://cdn.discordapp.com/avatars/1/avatar.png",
+    language: "fr",
+    languageLabel: "🇫🇷 Français",
+    isSelf: true,
+    accountCreatedAt: new Date("2024-01-10T12:00:00.000Z"),
+    guildJoinedAt: null,
+    guildName: null,
+    quests: null,
+    casino: null,
+    casinoStatsState: "no-server",
+    style,
+  }).toJSON();
+  assert.equal(embed.image?.url, "attachment://profile-banner.gif");
+  assert.equal(embed.color, 0x60a5fa);
+  assert.match(embed.author?.name ?? "", /👑/);
+  assert.ok(embed.description?.includes("Légende du serveur"));
 });
 
 test("casino profile totals include only settled games", () => {

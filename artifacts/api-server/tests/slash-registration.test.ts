@@ -5,6 +5,7 @@ import {
   type RESTPostAPIApplicationCommandsJSONBody,
 } from "discord.js";
 import { mergePrimaryEntryPointCommand, SLASH_COMMANDS } from "../src/discord/slash.js";
+import { PROFILE_COSMETIC_CATALOG } from "../src/discord/profile-cosmetics-catalog.js";
 
 const localCommands: RESTPostAPIApplicationCommandsJSONBody[] = [
   {
@@ -13,6 +14,19 @@ const localCommands: RESTPostAPIApplicationCommandsJSONBody[] = [
     type: ApplicationCommandType.ChatInput,
   },
 ];
+
+test("profile command offers purchasable items while keeping the challenge boost unequippable", () => {
+  const profile = SLASH_COMMANDS.find(command => command.name === "profile");
+  assert.ok(profile);
+  assert.deepEqual(profile.options?.map(option => option.name), ["shop", "inventory", "buy", "equip", "unequip"]);
+  const buy = profile.options?.find(option => option.name === "buy");
+  const equip = profile.options?.find(option => option.name === "equip");
+  assert.deepEqual(buy?.options?.[0]?.choices?.map(choice => choice.value), PROFILE_COSMETIC_CATALOG.map(item => item.id));
+  assert.deepEqual(
+    equip?.options?.[0]?.choices?.map(choice => choice.value),
+    PROFILE_COSMETIC_CATALOG.filter(item => item.kind !== "challenge-boost").map(item => item.id),
+  );
+});
 
 test("crypto command offers private simulation and a read-only Binance balance", () => {
   const crypto = SLASH_COMMANDS.find(command => command.name === "crypto");
@@ -36,9 +50,12 @@ test("casino and Shell Game publish the bounded coin economy options", () => {
   assert.deepEqual(casino.options?.map(option => option.name), [
     "solde", "quotidien", "defis", "reclamer", "tip", "classement", "roulette", "blackjack", "boutique",
   ]);
-  assert.deepEqual(casino.options?.find(option => option.name === "reclamer")?.options?.[0]?.choices?.map(choice => choice.value), [
+  const claim = casino.options?.find(option => option.name === "reclamer");
+  assert.deepEqual(claim?.options?.map(option => option.name), ["periode", "bonus"]);
+  assert.deepEqual(claim?.options?.[0]?.choices?.map(choice => choice.value), [
     "daily", "weekly",
   ]);
+  assert.equal(claim?.options?.[1]?.type, 5);
   const tip = casino.options?.find(option => option.name === "tip");
   assert.deepEqual(tip?.options?.map(option => option.name), ["montant"]);
   assert.equal(tip?.options?.[0]?.max_value, 5000);

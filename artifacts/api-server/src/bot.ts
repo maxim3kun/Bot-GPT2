@@ -13,8 +13,14 @@ import { addToPlaylist, removePlaylist, listPlaylists, showPlaylist, playPlaylis
 import { generateMusicTrack, handleSunoBalanceCommand } from "./discord/music-generation-commands.js";
 import { handleBirthday, startBirthdayScheduler } from "./discord/birthdays";
 import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, buildQuestCommandHelp } from "./discord/quests";
-import { getCasinoUserStats } from "./discord/casino-store.js";
+import { casinoWallet, getCasinoUserStats } from "./discord/casino-store.js";
 import { buildPlayerProfileEmbed } from "./discord/player-profile.js";
+import {
+  handleProfileCosmeticSlashCommand,
+  handleProfilePrefixSubcommand,
+  loadProfileBannerAttachment,
+  resolveProfileStyle,
+} from "./discord/player-profile-cosmetics.js";
 import { shazam } from "./discord/shazam";
 import { registerSlashCommands } from "./discord/slash";
 import { getPrefix } from "./discord/prefix-store";
@@ -1094,6 +1100,7 @@ export function startBot(): void {
         ? interaction.options.getSubcommandGroup(false)
         : null;
       if (interaction.commandName === "crypto"
+        || interaction.commandName === "profile"
         || (interaction.commandName === "casino" && (
           ["solde", "quotidien", "defis", "reclamer", "tip"].includes(casinoSubcommand) || casinoGroup === "boutique"
         ))) {
@@ -1662,6 +1669,11 @@ export function startBot(): void {
 
         case "casino": {
           await handleCasinoCommand(interaction);
+          break;
+        }
+
+        case "profile": {
+          await handleProfileCosmeticSlashCommand(interaction);
           break;
         }
       }
@@ -4026,11 +4038,27 @@ export function startBot(): void {
         // ── Profile ───────────────────────────────────────────────────────────────
         case "profile":
         case "profil": {
+          if (await handleProfilePrefixSubcommand(message, args)) break;
           const targetMember = message.mentions.members?.first() ?? null;
           const target = targetMember?.user ?? message.mentions.users.first() ?? message.author;
           const isSelf = target.id === message.author.id;
           const lang = getEffectiveLanguage(message.guildId, isSelf ? message.author.id : target.id);
           const questData = getUserQuestData(target.id);
+          let style = null;
+          let bannerAttachment = null;
+          try {
+            const cosmeticSnapshot = await casinoWallet.profileCosmetics(target.id);
+            style = resolveProfileStyle(cosmeticSnapshot);
+            if (style.banner) {
+              try {
+                bannerAttachment = await loadProfileBannerAttachment(style.banner);
+              } catch {
+                style = { ...style, banner: null };
+              }
+            }
+          } catch (err) {
+            logger.warn({ err, guildId: message.guildId }, "Could not load player profile cosmetics");
+          }
           let casinoStats = null;
           let casinoStatsState: "available" | "unavailable" | "no-server" = "no-server";
           if (message.guildId) {
@@ -4056,9 +4084,14 @@ export function startBot(): void {
             quests: questData,
             casino: casinoStats,
             casinoStatsState,
+            style: style ?? undefined,
           });
 
-          await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
+          await message.reply({
+            embeds: [embed],
+            ...(bannerAttachment ? { files: [bannerAttachment] } : {}),
+            allowedMentions: { parse: [] },
+          });
           break;
         }
 
