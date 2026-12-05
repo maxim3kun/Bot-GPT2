@@ -858,6 +858,34 @@ export const SLASH_COMMANDS = [
             ),
         ),
     )
+    .addSubcommandGroup(group =>
+      group.setName("surnom")
+        .setDescription("Enable or buy a server-specific bot nickname")
+        .setDescriptionLocalizations({ fr: "Activer ou acheter un surnom du bot propre au serveur" })
+        .addSubcommand(sub =>
+          sub.setName("activer")
+            .setDescription("Admin: enable paid nickname changes on this server")
+            .setDescriptionLocalizations({ fr: "Admin : activer les changements de surnom payants ici" }),
+        )
+        .addSubcommand(sub =>
+          sub.setName("desactiver")
+            .setDescription("Admin: disable paid nickname changes on this server")
+            .setDescriptionLocalizations({ fr: "Admin : désactiver les changements de surnom payants ici" }),
+        )
+        .addSubcommand(sub =>
+          sub.setName("acheter")
+            .setDescription("Preview and buy a nickname for this server")
+            .setDescriptionLocalizations({ fr: "Voir le prix puis acheter un surnom pour ce serveur" })
+            .addStringOption(opt =>
+              opt.setName("surnom")
+                .setDescription("Proposed nickname, up to 32 characters")
+                .setDescriptionLocalizations({ fr: "Surnom proposé, 32 caractères maximum" })
+                .setMinLength(1)
+                .setMaxLength(32)
+                .setRequired(true),
+            ),
+        ),
+    )
     .toJSON(),
 
   new SlashCommandBuilder()

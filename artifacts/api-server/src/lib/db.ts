@@ -66,6 +66,18 @@ export interface GuildDoc {
   ttsVoiceId?: string;
   prefix?: string;
   lang?: string;
+  casinoNicknameEnabled?: boolean;
+  casinoNicknameLastChangedAt?: Date;
+  casinoNicknameLastPurchaseId?: string;
+  casinoNicknamePending?: {
+    attemptId: string;
+    userId: string;
+    nickname: string;
+    previousNickname: string | null;
+    price: number;
+    status: "processing" | "refund_pending";
+    createdAt: Date;
+  };
   casinoShopRoles?: Array<{
     roleId: string;
     price: number;
