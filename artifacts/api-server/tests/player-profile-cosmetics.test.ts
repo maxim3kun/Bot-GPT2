@@ -23,6 +23,7 @@ test("profile shop shows concise product details without exposing internal IDs",
   const snapshot = { ownedItemIds: [], equipped: {}, challengeRewardBoosts: 0 };
   for (const item of PROFILE_COSMETIC_CATALOG) {
     const embed = buildProfileCosmeticShopEmbed(true, snapshot, item.id).toJSON();
+    assert.match(embed.author?.name ?? "", /MAXIMEGPT.*BOUTIQUE DE PROFIL/);
     const text = `${embed.title}\n${embed.description}\n${embed.fields?.map(field => `${field.name}\n${field.value}`).join("\n")}`;
     assert.ok(text.includes(item.name), `Missing product name ${item.id}`);
     assert.ok(text.includes(item.price === 0 ? "Gratuit" : item.price.toLocaleString("fr-FR")), `Missing price for ${item.id}`);
@@ -79,6 +80,7 @@ test("free products are marked clearly and the basket totals products without sh
   assert.match(JSON.stringify(freeItem), /Gratuit/);
 
   const cart = buildProfileCosmeticCartPayload(true, ["theme-classic", "badge-flame"]).embeds[0]!.toJSON();
+  assert.match(cart.author?.name ?? "", /MAXIMEGPT.*PANIER/);
   const cartText = `${cart.title}\n${cart.description}\n${cart.fields?.map(field => `${field.name}: ${field.value}`).join("\n")}`;
   assert.match(cartText, /Classique/);
   assert.match(cartText, /Flamme/);
@@ -110,6 +112,7 @@ test("profile loadout only displays owned items equipped in the matching slot", 
     equipped: { banner: "banner-nebula" },
     challengeRewardBoosts: 1,
   }, true).toJSON();
+  assert.match(inventory.author?.name ?? "", /MAXIMEGPT.*INVENTAIRE/);
   assert.ok(inventory.fields?.some(field => field.name === "Jetons défi ×2" && field.value === "1"));
   assert.ok(inventory.fields?.some(field => field.name === "Équipement actuel" && field.value.includes("Nébuleuse")));
 });

@@ -1,9 +1,13 @@
 import {
+  EmbedBuilder,
+  escapeMarkdown,
   PermissionFlagsBits,
   type ChatInputCommandInteraction,
   type GuildMember,
   type Role,
 } from "discord.js";
+import { addBotSectionBrand, BOT_EMBED_COLORS, safeEmbedName } from "./bot-visual-style.js";
+import { getEffectiveLanguage } from "./effective-language.js";
 import {
   CasinoStorageUnavailableError,
   casinoWallet,
@@ -313,18 +317,38 @@ async function configureShopRole(interaction: ChatInputCommandInteraction, remov
 
 async function showShop(interaction: ChatInputCommandInteraction): Promise<void> {
   if (!interaction.guildId || !interaction.guild) throw new CasinoStorageUnavailableError();
+  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
   const roles = await getCasinoShopRoles(interaction.guildId);
-  if (roles.length === 0) {
-    await interaction.editReply("La boutique est vide. Un administrateur peut ajouter des rôles cosmétiques avec `/casino boutique ajouter`.");
-    return;
-  }
-  const lines = await Promise.all(roles.map(async item => {
+  const entries = await Promise.all(roles.map(async item => {
     const role = await interaction.guild!.roles.fetch(item.roleId).catch(() => null);
-    return role
-      ? `• **${role.name}** — ${item.price.toLocaleString("fr-FR")} pièces`
-      : `• Rôle supprimé — ${item.price.toLocaleString("fr-FR")} pièces (à retirer par un admin)`;
+    return { name: role?.name ?? null, price: item.price };
   }));
-  await interaction.editReply(`🛍️ **Boutique de rôles cosmétiques**\n${lines.join("\n")}\n\nAchète un rôle avec \`/casino boutique acheter\`. Les rôles n’accordent aucune permission Discord.`);
+  await interaction.editReply({ embeds: [buildCasinoRoleShopEmbed(french, entries)] });
+}
+
+export function buildCasinoRoleShopEmbed(
+  french: boolean,
+  entries: readonly { name: string | null; price: number }[],
+): EmbedBuilder {
+  const description = entries.length
+    ? entries.map(({ name, price }) => name
+      ? `• **${escapeMarkdown(safeEmbedName(name, 90))}** · ${price.toLocaleString(french ? "fr-FR" : "en-US")} ${french ? "pièces" : "coins"}`
+      : `• ${french ? "Rôle supprimé" : "Deleted role"} · ${price.toLocaleString(french ? "fr-FR" : "en-US")} ${french ? "pièces (à retirer par un admin)" : "coins (admin must remove it)"}`)
+      .join("\n")
+    : (french
+      ? "La boutique est vide. Un admin peut ajouter des rôles cosmétiques."
+      : "The shop is empty. An admin can add cosmetic roles.");
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.shop)
+    .setTitle(french ? "🛍️ Boutique de rôles" : "🛍️ Role shop")
+    .setDescription(description),
+  french ? "BOUTIQUE" : "SHOP", french);
+  if (entries.length) {
+    embed.setFooter({ text: french
+      ? "Achète avec /casino boutique acheter · les rôles n’accordent aucune permission."
+      : "Buy with /casino boutique acheter · roles do not grant Discord permissions." });
+  }
+  return embed;
 }
 
 async function buyShopRole(interaction: ChatInputCommandInteraction): Promise<void> {

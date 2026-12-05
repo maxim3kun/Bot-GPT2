@@ -28,8 +28,11 @@ test("Quest UI inherits French server language, preserves goals/XP, and follows 
     reply: async (payload: any) => { replies.push(payload); return sent; },
   } as unknown as Message;
   await showQuestList(message);
-  const list = JSON.stringify(replies.pop().embeds[0].toJSON());
+  const questEmbed = replies.pop().embeds[0].toJSON();
+  const list = JSON.stringify(questEmbed);
   assert.match(list, /Quêtes de Test/);
+  assert.match(questEmbed.author?.name ?? "", /MAXIMEGPT.*QUÊTES/);
+  assert.equal(questEmbed.color, 0x3b82f6);
   assert.match(list, /Niveau/);
   assert.match(list, /Apprenti/);
   assert.match(list, /Objectif conservé/);
@@ -53,6 +56,33 @@ test("Quest UI inherits French server language, preserves goals/XP, and follows 
   assert.match(replies.pop().embeds[0].toJSON().title, /Quests/); // DM does not inherit an old server.
   assert.equal(f.profile.totalPoints, 150);
   assert.equal(f.profile.quests[0].title, "Objectif conservé");
+});
+
+test("quest embeds keep user-provided names harmless and stay within Discord text limits", () => {
+  const profile = {
+    ...f.profile,
+    username: "@everyone\n" + "J".repeat(90),
+    totalPoints: 150,
+    quests: Array.from({ length: 9 }, (_, index) => ({
+      id: index + 1,
+      title: `Objectif ${index + 1} @everyone`,
+      description: "Lire un texte précis ".repeat(20),
+      difficulty: "medium" as const,
+      points: 25,
+      completed: false,
+    })),
+  };
+  const embed = buildQuestEmbed(profile, "fr").toJSON();
+  assert.doesNotMatch(embed.title ?? "", /@everyone/);
+  assert.doesNotMatch(embed.description ?? "", /@everyone/);
+  assert.ok((embed.description?.length ?? 0) < 4096);
+  assert.ok((embed.fields?.length ?? 0) <= 25);
+  const total = (embed.title?.length ?? 0)
+    + (embed.description?.length ?? 0)
+    + (embed.author?.name.length ?? 0)
+    + (embed.footer?.text.length ?? 0)
+    + (embed.fields?.reduce((sum, field) => sum + field.name.length + field.value.length, 0) ?? 0);
+  assert.ok(total <= 6000);
 });
 
 test("Quest creation prompts the AI in the server language, with French setup and timeout messages", async () => {

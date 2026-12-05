@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PermissionFlagsBits, type GuildMember } from "discord.js";
 import {
+  buildCasinoRoleShopEmbed,
   validateCasinoShopRole,
   validateCasinoTipAmount,
   validateShopPrice,
@@ -14,6 +15,7 @@ import {
   createCasinoNicknameStateService,
   nicknameCooldownEndsAt,
   validateCasinoNickname,
+  buildCasinoNicknamePreviewEmbed,
 } from "../src/discord/casino-nickname-shop.js";
 import {
   settleCasinoShopPurchase,
@@ -146,6 +148,48 @@ test("bot nickname input is trimmed, bounded, and cannot contain mentions", () =
   assert.deepEqual(validateCasinoNickname("Maxime\nGPT"), { valid: false, reason: "control" });
   assert.deepEqual(validateCasinoNickname("x".repeat(33)), { valid: false, reason: "too_long" });
   assert.equal(validateCasinoNickname("x".repeat(32)).valid, true);
+});
+
+test("role shop cards are bilingual, compact, and state that roles grant no permissions", () => {
+  const french = buildCasinoRoleShopEmbed(true, [
+    { name: "💎 VIP", price: 1200 },
+    { name: null, price: 500 },
+  ]).toJSON();
+  assert.match(french.author?.name ?? "", /MAXIMEGPT.*BOUTIQUE/);
+  assert.match(french.description ?? "", /1\u202f200 pièces/);
+  assert.match(french.description ?? "", /à retirer par un admin/);
+  assert.match(french.footer?.text ?? "", /n’accordent aucune permission/);
+  assert.doesNotMatch(JSON.stringify(french), /solde global|balance/);
+
+  const english = buildCasinoRoleShopEmbed(false, [{ name: "@everyone", price: 500 }]).toJSON();
+  assert.match(english.author?.name ?? "", /MAXIMEGPT.*SHOP/);
+  assert.match(english.description ?? "", /coins/);
+  assert.doesNotMatch(english.description ?? "", /@everyone/);
+  const empty = buildCasinoRoleShopEmbed(false, []).toJSON();
+  assert.match(empty.description ?? "", /shop is empty/);
+});
+
+test("nickname purchase preview uses the shared visual style in French and English", () => {
+  const french = buildCasinoNicknamePreviewEmbed({
+    guildName: "Serveur",
+    currentNickname: "MaximeGPT",
+    proposedNickname: "Max ⭐",
+    french: true,
+  }).toJSON();
+  assert.match(french.author?.name ?? "", /MAXIMEGPT.*BOUTIQUE/);
+  assert.match(french.title ?? "", /Changement de surnom/);
+  assert.match(french.description ?? "", /20 000 pièces/);
+  assert.match(french.footer?.text ?? "", /Débit après confirmation/);
+
+  const english = buildCasinoNicknamePreviewEmbed({
+    guildName: "Server @everyone",
+    currentNickname: "MaximeGPT",
+    proposedNickname: "Max",
+    french: false,
+  }).toJSON();
+  assert.match(english.title ?? "", /Change nickname/);
+  assert.match(english.description ?? "", /20,000 coins/);
+  assert.doesNotMatch(english.description ?? "", /@everyone/);
 });
 
 test("nickname changes require the bot's own ChangeNickname permission", () => {

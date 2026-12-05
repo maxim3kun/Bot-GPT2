@@ -13,6 +13,8 @@ import {
 } from "discord.js";
 import type { Collection } from "mongodb";
 import { logger } from "../lib/logger.js";
+import { getEffectiveLanguage } from "./effective-language.js";
+import { addBotSectionBrand, BOT_EMBED_COLORS, safeEmbedName } from "./bot-visual-style.js";
 import {
   CasinoStorageUnavailableError,
   InsufficientCoinsError,
@@ -206,21 +208,24 @@ async function withNicknamePurchaseLock<T>(guildId: string, callback: () => Prom
   }
 }
 
-function nicknameValidationMessage(reason: "empty" | "too_long" | "mention" | "control"): string {
+function nicknameValidationMessage(reason: "empty" | "too_long" | "mention" | "control", french: boolean): string {
   switch (reason) {
-    case "empty": return "Le surnom ne peut pas être vide.";
-    case "too_long": return "Le surnom ne peut pas dépasser 32 caractères.";
-    case "mention": return "Les mentions et le caractère `@` ne sont pas autorisés dans un surnom.";
-    case "control": return "Le surnom ne peut pas contenir de caractères de contrôle.";
+    case "empty": return french ? "Le surnom ne peut pas être vide." : "The nickname cannot be empty.";
+    case "too_long": return french ? "Le surnom ne peut pas dépasser 32 caractères." : "The nickname cannot be longer than 32 characters.";
+    case "mention": return french ? "Les mentions et le caractère `@` ne sont pas autorisés dans un surnom." : "Mentions and the `@` character are not allowed in a nickname.";
+    case "control": return french ? "Le surnom ne peut pas contenir de caractères de contrôle." : "Nicknames cannot contain control characters.";
   }
 }
 
-function formatCoins(amount: number): string {
-  return `${amount.toLocaleString("fr-FR")} pièces`;
+function formatCoins(amount: number, french = true): string {
+  return `${amount.toLocaleString(french ? "fr-FR" : "en-US")} ${french ? "pièces" : "coins"}`;
 }
 
-function cooldownMessage(retryAt: Date): string {
-  return `Un changement de surnom vient d’être acheté sur ce serveur. Tu pourras en proposer un autre <t:${Math.floor(retryAt.getTime() / 1000)}:R>.`;
+function cooldownMessage(retryAt: Date, french = true): string {
+  const timestamp = `<t:${Math.floor(retryAt.getTime() / 1000)}:R>`;
+  return french
+    ? `Un changement de surnom vient d’être acheté sur ce serveur. Tu pourras en proposer un autre ${timestamp}.`
+    : `A nickname was recently purchased on this server. You can suggest another one ${timestamp}.`;
 }
 
 async function getBotMember(interaction: ChatInputCommandInteraction): Promise<GuildMember | null> {
@@ -346,25 +351,62 @@ async function purchaseNickname(
   });
 }
 
-function purchaseResultMessage(result: NicknamePurchaseResult, nickname: string): string {
+function purchaseResultMessage(result: NicknamePurchaseResult, nickname: string, french: boolean): string {
   switch (result.status) {
     case "purchased":
-      return `✅ MaximeGPT porte maintenant le surnom **${escapeMarkdown(nickname)}** sur ce serveur. ${formatCoins(CASINO_NICKNAME_PRICE)} ont été débités. Prochain changement possible dans 7 jours.`;
+      return french
+        ? `✅ MaximeGPT porte maintenant le surnom **${escapeMarkdown(nickname)}** sur ce serveur. ${formatCoins(CASINO_NICKNAME_PRICE)} ont été débités. Prochain changement possible dans 7 jours.`
+        : `✅ MaximeGPT is now **${escapeMarkdown(nickname)}** on this server. ${formatCoins(CASINO_NICKNAME_PRICE, false)} charged. Another change is available in 7 days.`;
     case "insufficient":
-      return `Solde insuffisant : il faut ${formatCoins(CASINO_NICKNAME_PRICE)}. Aucune pièce n’a été débitée.`;
+      return french
+        ? `Solde insuffisant : il faut ${formatCoins(CASINO_NICKNAME_PRICE)}. Aucune pièce n’a été débitée.`
+        : `Not enough coins: ${formatCoins(CASINO_NICKNAME_PRICE, false)} required. No coins were charged.`;
     case "role_failed_refunded":
-      return "Discord a refusé le changement de surnom. Tes pièces ont été rendues; le délai n’a pas commencé.";
+      return french ? "Discord a refusé le changement de surnom. Tes pièces ont été rendues; le délai n’a pas commencé." : "Discord rejected the nickname change. Your coins were refunded; the cooldown did not start.";
     case "refund_pending":
-      return "Discord a refusé le changement. Le remboursement est en attente du retour du stockage; l’achat est bloqué pour éviter tout double débit.";
+      return french ? "Discord a refusé le changement. Le remboursement est en attente du retour du stockage; l’achat est bloqué pour éviter tout double débit." : "Discord rejected the change. The refund is waiting for storage recovery; another purchase is blocked to prevent a duplicate charge.";
     case "disabled":
-      return "La fonction de surnom a été désactivée par un admin avant la confirmation.";
+      return french ? "La fonction de surnom a été désactivée par un admin avant la confirmation." : "An admin disabled nickname purchases before confirmation.";
     case "busy":
-      return "Un achat de surnom est déjà en cours sur ce serveur. Réessaie dans quelques instants.";
+      return french ? "Un achat de surnom est déjà en cours sur ce serveur. Réessaie dans quelques instants." : "A nickname purchase is already in progress on this server. Try again shortly.";
     case "cooldown":
-      return cooldownMessage(result.retryAt);
+      return cooldownMessage(result.retryAt, french);
     case "already_current":
-      return "MaximeGPT porte déjà ce surnom ici. Aucune pièce n’a été débitée.";
+      return french ? "MaximeGPT porte déjà ce surnom ici. Aucune pièce n’a été débitée." : "MaximeGPT already has this nickname here. No coins were charged.";
   }
+}
+
+export function buildCasinoNicknamePreviewEmbed(input: {
+  guildName: string;
+  currentNickname: string;
+  proposedNickname: string;
+  french: boolean;
+}): EmbedBuilder {
+  const { guildName, currentNickname, proposedNickname, french } = input;
+  const safeGuildName = escapeMarkdown(safeEmbedName(guildName, 90));
+  const safeCurrentNickname = escapeMarkdown(safeEmbedName(currentNickname, 32));
+  const safeProposedNickname = escapeMarkdown(safeEmbedName(proposedNickname, 32));
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.warning)
+    .setTitle(french ? "🪙 Changement de surnom" : "🪙 Change nickname")
+    .setDescription(
+      french
+        ? `**Serveur :** ${safeGuildName}\n` +
+          `**Actuel :** ${safeCurrentNickname}\n` +
+          `**Proposé :** ${safeProposedNickname}\n` +
+          `**Prix :** ${formatCoins(CASINO_NICKNAME_PRICE)}\n` +
+          "**Délai :** 7 jours après un changement réussi"
+        : `**Server:** ${safeGuildName}\n` +
+          `**Current:** ${safeCurrentNickname}\n` +
+          `**Proposed:** ${safeProposedNickname}\n` +
+          `**Price:** ${formatCoins(CASINO_NICKNAME_PRICE, false)}\n` +
+          "**Cooldown:** 7 days after a successful change",
+    )
+    .setFooter({ text: french
+      ? "Débit après confirmation · le nom global du compte ne change pas."
+      : "Charged only after confirmation · the account's global name will not change." }),
+  french ? "BOUTIQUE" : "SHOP", french);
+  return embed;
 }
 
 function attachNicknameConfirmation(
@@ -373,16 +415,17 @@ function attachNicknameConfirmation(
   interaction: ChatInputCommandInteraction,
   botMember: GuildMember,
   nickname: string,
+  french: boolean,
 ): void {
   const collector = message.createMessageComponentCollector({ time: 2 * 60_000 });
   collector.on("collect", async component => {
     if (component.user.id !== requesterId) {
-      await component.reply({ content: "Cette confirmation appartient à une autre personne.", ephemeral: true });
+      await component.reply({ content: french ? "Cette confirmation appartient à une autre personne." : "This confirmation belongs to someone else.", ephemeral: true });
       return;
     }
     if (!component.isButton()) return;
     if (component.customId === `casino-nickname:cancel:${interaction.id}`) {
-      await component.update({ content: "Achat annulé. Aucune pièce n’a été débitée.", embeds: [], components: [] });
+      await component.update({ content: french ? "Achat annulé. Aucune pièce n’a été débitée." : "Purchase cancelled. No coins were charged.", embeds: [], components: [] });
       collector.stop();
       return;
     }
@@ -391,13 +434,13 @@ function attachNicknameConfirmation(
     await component.deferUpdate();
     try {
       if (!botCanChangeOwnNickname(botMember)) {
-        await component.editReply({ content: "Le bot n’a pas la permission Changer son surnom. Aucune pièce n’a été débitée.", embeds: [], components: [] });
+        await component.editReply({ content: french ? "Le bot n’a pas la permission Changer son surnom. Aucune pièce n’a été débitée." : "The bot lacks the Change Nickname permission. No coins were charged.", embeds: [], components: [] });
         collector.stop();
         return;
       }
       const result = await purchaseNickname(component, botMember, nickname);
       await component.editReply({
-        content: purchaseResultMessage(result, nickname),
+        content: purchaseResultMessage(result, nickname, french),
         embeds: [],
         components: [],
         allowedMentions: { parse: [] },
@@ -406,8 +449,12 @@ function attachNicknameConfirmation(
     } catch (error) {
       logger.error({ err: error, guildId: interaction.guildId, userId: requesterId }, "Nickname purchase failed");
       const content = error instanceof InsufficientCoinsError
-        ? `Solde insuffisant : tu as ${formatCoins(error.balance)}. Aucune pièce n’a été débitée.`
-        : "Impossible de terminer cet achat maintenant. Si une tentative avait commencé, réessaie `/casino surnom acheter` pour vérifier son état ou récupérer un remboursement.";
+        ? (french
+          ? `Solde insuffisant : tu as ${formatCoins(error.balance)}. Aucune pièce n’a été débitée.`
+          : `Not enough coins: your balance is ${formatCoins(error.balance, false)}. No coins were charged.`)
+        : (french
+          ? "Impossible de terminer cet achat maintenant. Si une tentative avait commencé, réessaie `/casino surnom acheter` pour vérifier son état ou récupérer un remboursement."
+          : "Could not complete this purchase. If it started, run `/casino surnom acheter` again to check its status or recover a refund.");
       await component.editReply({ content, embeds: [], components: [], allowedMentions: { parse: [] } }).catch(() => null);
       collector.stop();
     }
@@ -421,41 +468,51 @@ async function configureNicknameShop(
   interaction: ChatInputCommandInteraction,
   enabled: boolean,
 ): Promise<void> {
+  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
   if (!interaction.guildId || !interaction.guild) {
-    await interaction.editReply("Cette configuration est disponible uniquement dans un serveur.");
+    await interaction.editReply(french ? "Cette configuration est disponible uniquement dans un serveur." : "This setting is only available in a server.");
     return;
   }
   if (!canManageCasinoNicknameShop(interaction.memberPermissions)) {
-    await interaction.editReply("Cette action est réservée aux membres ayant la permission Gérer le serveur.");
+    await interaction.editReply(french ? "Cette action est réservée aux membres ayant la permission Gérer le serveur." : "This action requires the Manage Server permission.");
     return;
   }
   try {
     await nicknameState.setEnabled(interaction.guildId, enabled);
     await interaction.editReply(enabled
-      ? `Le changement de surnom de MaximeGPT est activé ici. Prix : ${formatCoins(CASINO_NICKNAME_PRICE)}; délai : 7 jours après chaque achat réussi.`
-      : "Le changement de surnom de MaximeGPT est désactivé ici. Les autres serveurs ne sont pas concernés.");
+      ? (french
+        ? `Le changement de surnom de MaximeGPT est activé ici. Prix : ${formatCoins(CASINO_NICKNAME_PRICE)}; délai : 7 jours après chaque achat réussi.`
+        : `MaximeGPT nickname changes are enabled here. Price: ${formatCoins(CASINO_NICKNAME_PRICE, false)}; 7-day cooldown after each successful purchase.`)
+      : (french
+        ? "Le changement de surnom de MaximeGPT est désactivé ici. Les autres serveurs ne sont pas concernés."
+        : "MaximeGPT nickname changes are disabled here. Other servers are unaffected."));
   } catch {
-    await interaction.editReply("Impossible d’enregistrer ce réglage. Réessaie quand le stockage sera disponible.");
+    await interaction.editReply(french ? "Impossible d’enregistrer ce réglage. Réessaie quand le stockage sera disponible." : "Could not save this setting. Try again when storage is available.");
   }
 }
 
 async function startNicknamePurchase(interaction: ChatInputCommandInteraction): Promise<void> {
+  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
   if (!interaction.guildId || !interaction.guild) {
-    await interaction.editReply("Le changement de surnom fonctionne uniquement dans un serveur.");
+    await interaction.editReply(french
+      ? "Le changement de surnom fonctionne uniquement dans un serveur."
+      : "Nickname changes are only available in a server.");
     return;
   }
   const validated = validateCasinoNickname(interaction.options.getString("surnom", true));
   if (!validated.valid) {
-    await interaction.editReply(nicknameValidationMessage(validated.reason));
+    await interaction.editReply(nicknameValidationMessage(validated.reason, french));
     return;
   }
   const botMember = await getBotMember(interaction);
   if (!botMember) {
-    await interaction.editReply("Impossible de trouver le membre MaximeGPT dans ce serveur.");
+    await interaction.editReply(french ? "Impossible de trouver le membre MaximeGPT dans ce serveur." : "Could not find MaximeGPT in this server.");
     return;
   }
   if (!botCanChangeOwnNickname(botMember)) {
-    await interaction.editReply("Le bot doit avoir la permission Discord **Changer son surnom**. Aucun achat n’a été lancé.");
+    await interaction.editReply(french
+      ? "Le bot doit avoir la permission Discord **Changer son surnom**. Aucun achat n’a été lancé."
+      : "The bot needs Discord's **Change Nickname** permission. No purchase was started.");
     return;
   }
 
@@ -464,60 +521,61 @@ async function startNicknamePurchase(interaction: ChatInputCommandInteraction): 
       recoverPendingNicknamePurchase(interaction.guildId!, botMember));
     if (recovery !== "none") {
       const message = recovery === "busy"
-        ? "Un achat de surnom est déjà en cours. Réessaie dans quelques instants."
+        ? (french ? "Un achat de surnom est déjà en cours. Réessaie dans quelques instants." : "A nickname purchase is already in progress. Try again shortly.")
         : recovery === "refunded"
-          ? "Une ancienne tentative n’avait pas pu changer le surnom. Son remboursement est maintenant confirmé; relance ta demande."
+          ? (french ? "Une ancienne tentative n’avait pas pu changer le surnom. Son remboursement est maintenant confirmé; relance ta demande." : "A previous nickname change failed. Its refund is confirmed; submit your request again.")
           : recovery === "completed"
-            ? "Une ancienne tentative a été terminée et le délai de 7 jours est appliqué. Vérifie le surnom actuel du bot."
+            ? (french ? "Une ancienne tentative a été terminée et le délai de 7 jours est appliqué. Vérifie le surnom actuel du bot." : "A previous purchase completed and the 7-day cooldown applies. Check the bot's current nickname.")
             : recovery === "insufficient"
-              ? "Une ancienne tentative a été annulée sans débit, car le solde était insuffisant."
-              : "Le remboursement d’une ancienne tentative reste en attente du stockage. Réessaie plus tard.";
+              ? (french ? "Une ancienne tentative a été annulée sans débit, car le solde était insuffisant." : "A previous purchase was cancelled without a charge because the balance was too low.")
+              : (french ? "Le remboursement d’une ancienne tentative reste en attente du stockage. Réessaie plus tard." : "A previous refund is still waiting for storage. Try again later.");
       await interaction.editReply(message);
       return;
     }
     const state = await nicknameState.get(interaction.guildId);
     if (!state?.casinoNicknameEnabled) {
-      await interaction.editReply("Cette fonction est désactivée sur ce serveur. Un admin peut l’activer avec `/casino surnom activer`.");
+      await interaction.editReply(french
+        ? "Cette fonction est désactivée sur ce serveur. Un admin peut l’activer avec `/casino surnom activer`."
+        : "This feature is disabled on this server. An admin can enable it with `/casino surnom activer`.");
       return;
     }
     if (botMember.nickname === validated.nickname) {
-      await interaction.editReply("MaximeGPT porte déjà ce surnom sur ce serveur. Aucune pièce n’a été débitée.");
+      await interaction.editReply(french
+        ? "MaximeGPT porte déjà ce surnom sur ce serveur. Aucune pièce n’a été débitée."
+        : "MaximeGPT already has this nickname on this server. No coins were charged.");
       return;
     }
     const retryAt = nicknameCooldownEndsAt(state.casinoNicknameLastChangedAt);
     if (retryAt && retryAt > new Date()) {
-      await interaction.editReply(cooldownMessage(retryAt));
+      await interaction.editReply(cooldownMessage(retryAt, french));
       return;
     }
 
     const confirmId = `casino-nickname:confirm:${interaction.id}`;
     const cancelId = `casino-nickname:cancel:${interaction.id}`;
-    const embed = new EmbedBuilder()
-      .setColor(0xf1c40f)
-      .setTitle("🪙 Changement de surnom")
-      .setDescription(
-        `**Serveur :** ${escapeMarkdown(interaction.guild.name)}\n` +
-        `**Actuel :** ${escapeMarkdown(botMember.nickname ?? botMember.user.username)}\n` +
-        `**Proposé :** ${escapeMarkdown(validated.nickname)}\n` +
-        `**Prix :** ${formatCoins(CASINO_NICKNAME_PRICE)}\n` +
-        "**Délai :** 7 jours après un changement réussi",
-      )
-      .setFooter({ text: "Le débit se fait uniquement après confirmation; le surnom global du compte ne change pas." });
+    const embed = buildCasinoNicknamePreviewEmbed({
+      guildName: interaction.guild.name,
+      currentNickname: botMember.nickname ?? botMember.user.username,
+      proposedNickname: validated.nickname,
+      french,
+    });
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(confirmId).setLabel(`Confirmer · ${CASINO_NICKNAME_PRICE.toLocaleString("fr-FR")} pièces`).setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(cancelId).setLabel("Annuler").setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(confirmId).setLabel(french
+        ? `Confirmer · ${CASINO_NICKNAME_PRICE.toLocaleString("fr-FR")} pièces`
+        : `Confirm · ${CASINO_NICKNAME_PRICE.toLocaleString("en-US")} coins`).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(cancelId).setLabel(french ? "Annuler" : "Cancel").setStyle(ButtonStyle.Secondary),
     );
     const message = await interaction.editReply({
       embeds: [embed],
       components: [row],
       allowedMentions: { parse: [] },
     });
-    attachNicknameConfirmation(message, interaction.user.id, interaction, botMember, validated.nickname);
+    attachNicknameConfirmation(message, interaction.user.id, interaction, botMember, validated.nickname, french);
   } catch (error) {
     logger.error({ err: error, guildId: interaction.guildId }, "Could not prepare nickname purchase");
     await interaction.editReply(error instanceof CasinoStorageUnavailableError
-      ? "La banque de pièces ou les réglages du serveur sont indisponibles."
-      : "Impossible de préparer cet achat maintenant. Réessaie plus tard.");
+      ? (french ? "La banque de pièces ou les réglages du serveur sont indisponibles." : "The coin bank or server settings are unavailable.")
+      : (french ? "Impossible de préparer cet achat maintenant. Réessaie plus tard." : "Could not prepare this purchase. Try again later."));
   }
 }
 

@@ -13,6 +13,7 @@ import {
 } from "discord.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { casinoWallet, type ProfileCosmeticCheckoutResult } from "./casino-store.js";
+import { addBotSectionBrand, BOT_EMBED_COLORS, limitEmbedText } from "./bot-visual-style.js";
 import {
   findProfileCosmeticItem,
   getProfileCosmeticItem,
@@ -99,11 +100,11 @@ const PROFILE_SHOP_CATEGORIES: readonly {
 ];
 
 const PROFILE_SHOP_COLORS: Record<ProfileCosmeticItem["kind"], number> = {
-  banner: 0x8b5cf6,
-  theme: 0x14b8a6,
+  banner: BOT_EMBED_COLORS.profile,
+  theme: BOT_EMBED_COLORS.shop,
   title: 0x6366f1,
   badge: 0xec4899,
-  "challenge-boost": 0xf59e0b,
+  "challenge-boost": BOT_EMBED_COLORS.warning,
 };
 
 function categoryFor(kind: ProfileCosmeticItem["kind"]) {
@@ -242,10 +243,10 @@ export function buildProfileCosmeticCartPayload(french: boolean, cartItemIds: re
       `${item.emoji} **${escapeMarkdown(profileCosmeticName(item, french))}** · ${price(item.price, french)}`,
     ).join("\n")
     : localized(french, "Ton panier est vide. Retourne dans la boutique pour choisir des articles.", "Your basket is empty. Go back to the store to pick some items.");
-  const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.shop)
     .setTitle(localized(french, "🛒 Ton panier", "🛒 Your basket"))
-    .setDescription(itemLines)
+    .setDescription(limitEmbedText(itemLines, 3900))
     .addFields({
       name: localized(french, "Total", "Total"),
       value: `**${price(totalCost, french)}**`,
@@ -253,7 +254,7 @@ export function buildProfileCosmeticCartPayload(french: boolean, cartItemIds: re
     })
     .setFooter({
       text: localized(french, "Aucune pièce n’est débitée avant validation.", "Coins are only charged when you check out."),
-    });
+    }), localized(french, "PANIER", "BASKET"), french);
   const rows = [];
   if (items.length) {
     const removeMenu = new StringSelectMenuBuilder()
@@ -485,7 +486,7 @@ export function buildProfileCosmeticInventoryEmbed(snapshot: ProfileCosmeticSnap
   const style = resolveProfileStyle(snapshot);
   const equippedIds = new Set(Object.values(snapshot.equipped));
   const itemNames = owned.length
-    ? owned.map(item => `${equippedIds.has(item.id) ? "✅" : "▫️"} ${item.emoji} **${escapeMarkdown(profileCosmeticName(item, french))}** · \`${item.id}\`${equippedIds.has(item.id) ? (french ? " · équipé" : " · equipped") : ""}`).join("\n")
+    ? limitEmbedText(owned.map(item => `${equippedIds.has(item.id) ? "✅" : "▫️"} ${item.emoji} **${escapeMarkdown(profileCosmeticName(item, french))}** · \`${item.id}\`${equippedIds.has(item.id) ? (french ? " · équipé" : " · equipped") : ""}`).join("\n"), 1000)
     : localized(french, "Aucun objet pour l’instant. Consulte `!profile shop`.", "No items yet. Browse `!profile shop`.");
   const equipped = [
     style.banner ? `${localized(french, "Bannière", "Banner")}: ${profileCosmeticName(style.banner, french)}` : null,
@@ -493,8 +494,8 @@ export function buildProfileCosmeticInventoryEmbed(snapshot: ProfileCosmeticSnap
     style.title ? `${localized(french, "Titre", "Title")}: ${profileCosmeticName(style.title, french)}` : null,
     style.badge ? `${localized(french, "Badge", "Badge")}: ${profileCosmeticName(style.badge, french)}` : null,
   ].filter(Boolean).join("\n") || localized(french, "Aucun objet équipé.", "Nothing equipped.");
-  return new EmbedBuilder()
-    .setColor(0x5865f2)
+  return addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.profile)
     .setTitle(localized(french, "🎒 Ton inventaire de profil", "🎒 Your profile inventory"))
     .addFields(
       { name: localized(french, "Objets possédés", "Owned items"), value: itemNames },
@@ -507,7 +508,7 @@ export function buildProfileCosmeticInventoryEmbed(snapshot: ProfileCosmeticSnap
     )
     .setFooter({
       text: localized(french, "Le jeton ×2 se choisit au moment de réclamer un défi.", "Choose whether to use a ×2 token when claiming a challenge."),
-    });
+    }), localized(french, "INVENTAIRE", "INVENTORY"), french);
 }
 
 type PurchaseResult =

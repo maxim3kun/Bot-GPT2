@@ -1,6 +1,7 @@
 import { EmbedBuilder, escapeMarkdown } from "discord.js";
 import type { ResolvedProfileStyle } from "./player-profile-cosmetics.js";
 import { profileCosmeticTitle } from "./profile-cosmetics-catalog.js";
+import { BOT_EMBED_COLORS } from "./bot-visual-style.js";
 
 export interface PlayerProfileVisibility {
   quests?: boolean;
@@ -85,10 +86,10 @@ export function getEarnedPlayerBadges(data: PlayerProfileCardData): EarnedPlayer
 }
 
 const LEVEL_PALETTE = [
-  0x64748b,
-  0x3b82f6,
+  BOT_EMBED_COLORS.neutral,
+  BOT_EMBED_COLORS.quests,
   0x06b6d4,
-  0x10b981,
+  BOT_EMBED_COLORS.reward,
   0x84cc16,
   0xeab308,
   0xf97316,

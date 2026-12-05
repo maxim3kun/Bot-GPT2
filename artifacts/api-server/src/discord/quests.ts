@@ -1,4 +1,4 @@
-import { type Client, type Message, type MessageReaction, type User, type ButtonInteraction, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, type TextChannel } from "discord.js";
+import { type Client, type Message, type MessageReaction, type User, type ButtonInteraction, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown, type TextChannel } from "discord.js";
 import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
 import { logger } from "../lib/logger.js";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "url";
 import { isDbReady, patchUserData, getAllUserDocs } from "../lib/db.js";
 import { USER_LANG_NAMES } from "./user-lang-store.js";
 import { getEffectiveLanguage } from "./effective-language.js";
+import { addBotSectionBrand, BOT_EMBED_COLORS, safeEmbedName } from "./bot-visual-style.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, "../../data");
@@ -260,21 +261,26 @@ export function buildQuestEmbed(profile: UserProfile, language = questLanguage(p
   const lvl = getLevelInfo(profile.totalPoints, language);
   const done = profile.quests.filter(q => q.completed).length;
 
-  const embed = new EmbedBuilder()
-    .setTitle(fr ? `🗺️ Quêtes de ${profile.username}` : `🗺️ ${profile.username}'s Quests`)
-    .setColor(0xf1c40f);
+  const embed = addBotSectionBrand(
+    new EmbedBuilder()
+      .setTitle(fr ? `🗺️ Quêtes de ${safeEmbedName(profile.username, 70)}` : `🗺️ ${safeEmbedName(profile.username, 70)}'s Quests`)
+      .setColor(BOT_EMBED_COLORS.quests),
+    fr ? "Quêtes" : "Quests",
+    fr,
+  );
 
   if (profile.quests.length === 0) {
     embed.setDescription(fr ? "Aucune quête pour le moment ! Utilise `!quest start` pour définir tes objectifs. 🚀" : "No quests yet! Use `!quest start` to set your goals. 🚀");
   } else {
     const lines = profile.quests.map((q, i) => {
       const num = q.completed ? "✅" : (QUEST_NUMS[i] ?? `${i + 1}.`);
-      const title = q.completed ? `~~${q.title}~~` : `**${q.title}**`;
+      const safeTitle = escapeMarkdown(safeEmbedName(q.title, 60));
+      const title = q.completed ? `~~${safeTitle}~~` : `**${safeTitle}**`;
       const description = typeof q.description === "string" ? q.description.trim().replace(/\s+/g, " ") : "";
       const detail = description
-        ? `\n> ${description.length > 110 ? `${description.slice(0, 107).trimEnd()}…` : description}`
+        ? `\n> ${escapeMarkdown(safeEmbedName(description, 110))}${description.length > 110 ? "…" : ""}`
         : "";
-      return `${num} ${DIFF_EMOJI[q.difficulty] ?? "⬜"} ${title} — *${q.points} XP*${detail}`;
+      return `${num} ${DIFF_EMOJI[q.difficulty] ?? "⬜"} ${title} · *${q.points} XP*${detail}`;
     });
     embed.setDescription(lines.join("\n"));
     if (profile.quests.some(q => !q.completed)) {
@@ -329,8 +335,8 @@ async function presentQuestProposal(
     expiresAt: Date.now() + QUEST_PROPOSAL_TTL_MS,
   });
 
-  const embed = new EmbedBuilder()
-    .setColor(proposal.kind === "add" ? 0x3498db : 0xe67e22)
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(proposal.kind === "add" ? BOT_EMBED_COLORS.quests : BOT_EMBED_COLORS.warning)
     .setTitle(proposal.kind === "add"
       ? qt(message, "🎯 New quest proposal", "🎯 Nouvelle quête proposée")
       : qt(message, "✏️ Proposed change", "✏️ Modification proposée"))
@@ -338,7 +344,9 @@ async function presentQuestProposal(
       message,
       "Check the success condition and XP. Nothing changes until you confirm.",
       "Vérifie le résultat attendu et les XP. Rien ne change avant ta confirmation.",
-    ));
+    )),
+    language === "fr" ? "QUÊTES" : "QUESTS",
+    language === "fr");
 
   if (proposal.kind === "add" && proposal.quest) {
     const quest = proposal.quest;
@@ -908,14 +916,14 @@ export async function markAllQuestsDone(message: Message): Promise<void> {
   persistUser(profile.userId);
 
   const lvl = getLevelInfo(profile.totalPoints, questLanguage(message));
-  const embed = new EmbedBuilder()
-    .setColor(0x2ecc71)
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.reward)
     .setTitle(leveledUp && finalLevel ? qt(message, `🎊 Level Up! → ${finalLevel.title} (Lv. ${finalLevel.level})`, `🎊 Nouveau niveau ! → ${finalLevel.title} (Niv. ${finalLevel.level})`) : qt(message, "✅ All Quests Completed!", "✅ Toutes les quêtes sont terminées !"))
     .setDescription(qt(message, `**${pending.length} quest${pending.length > 1 ? "s" : ""}** marked done — **+${totalGained} XP**`, `**${pending.length} quête(s)** terminée(s) — **+${totalGained} XP**`))
     .addFields(
       { name: "Total XP", value: `${profile.totalPoints} pts`, inline: true },
       { name: qt(message, "Level", "Niveau"), value: lvl.title, inline: true },
-    );
+    ), questLanguage(message) === "fr" ? "RÉCOMPENSE" : "REWARD", questLanguage(message) === "fr");
 
   await confirmMsg.edit({ content: "", embeds: [embed] });
   await message.react("✅").catch(() => null);
@@ -972,16 +980,17 @@ export async function showQuestStats(message: Message): Promise<void> {
   const lvl = getLevelInfo(profile.totalPoints, questLanguage(message));
   const nextXp = lvl.next ? `${lvl.next.threshold - profile.totalPoints} XP → ${lvl.next.title}` : qt(message, "Max level!", "Niveau maximum !");
 
-  const embed = new EmbedBuilder()
-    .setColor(0x3498db)
-    .setTitle(qt(message, `📊 Weekly Stats — ${profile.username}`, `📊 Statistiques de la semaine — ${profile.username}`))
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.quests)
+    .setTitle(qt(message, `📊 Weekly Stats — ${safeEmbedName(profile.username, 70)}`, `📊 Statistiques de la semaine — ${safeEmbedName(profile.username, 70)}`))
     .setDescription(chart)
     .addFields(
       { name: qt(message, "This week", "Cette semaine"), value: qt(message, `${weekCount} quest${weekCount !== 1 ? "s" : ""} · ${weekXp} XP`, `${weekCount} quête(s) · ${weekXp} XP`), inline: true },
       { name: qt(message, "Streak", "Série"), value: streak > 0 ? qt(message, `🔥 ${streak} day${streak > 1 ? "s" : ""}`, `🔥 ${streak} jour(s)`) : "—", inline: true },
       { name: qt(message, "All time", "Au total"), value: qt(message, `${profile.completedCount} quests · ${profile.totalPoints} XP`, `${profile.completedCount} quêtes · ${profile.totalPoints} XP`), inline: true },
     )
-    .setFooter({ text: `${qt(message, "Lv.", "Niv.")}${lvl.level} ${lvl.title} — ${nextXp}` });
+    .setFooter({ text: `${qt(message, "Lv.", "Niv.")}${lvl.level} ${lvl.title} · ${nextXp}` }),
+  questLanguage(message) === "fr" ? "STATISTIQUES" : "STATS", questLanguage(message) === "fr");
 
   await message.reply({ embeds: [embed] });
 }
@@ -1234,13 +1243,13 @@ export async function markQuestDone(message: Message, indexStr: string): Promise
   const { leveledUp, newLevel } = awardQuest(profile, idx, questLanguage(message));
   persistUser(profile.userId);
 
-  const embed = new EmbedBuilder()
-    .setColor(0x2ecc71)
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setColor(BOT_EMBED_COLORS.reward)
     .setDescription(qt(message, `✅ **${quest.title}** completed! +${quest.points} XP`, `✅ **${quest.title}** terminée ! +${quest.points} XP`))
     .addFields(
       { name: qt(message, "Level", "Niveau"), value: newLevel.title, inline: true },
       { name: "Total XP", value: `${profile.totalPoints} pts`, inline: true },
-    );
+    ), questLanguage(message) === "fr" ? "RÉCOMPENSE" : "REWARD", questLanguage(message) === "fr");
 
   if (leveledUp) embed.setTitle(qt(message, `🎊 Level Up! → ${newLevel.title} (Lv. ${newLevel.level})`, `🎊 Nouveau niveau ! → ${newLevel.title} (Niv. ${newLevel.level})`));
 
@@ -1255,9 +1264,9 @@ export async function showQuestProfile(message: Message): Promise<void> {
   const lvl = getLevelInfo(profile.totalPoints, questLanguage(message));
   const active = profile.quests.filter(q => !q.completed).length;
 
-  const embed = new EmbedBuilder()
-    .setTitle(qt(message, `👤 ${profile.username}'s Profile`, `👤 Profil de ${profile.username}`))
-    .setColor(0x9b59b6)
+  const embed = addBotSectionBrand(new EmbedBuilder()
+    .setTitle(qt(message, `👤 ${safeEmbedName(profile.username, 70)}'s Profile`, `👤 Profil de ${safeEmbedName(profile.username, 70)}`))
+    .setColor(BOT_EMBED_COLORS.profile)
     .addFields(
       { name: qt(message, "🏅 Level", "🏅 Niveau"), value: `${lvl.title} (${qt(message, "Lv.", "Niv.")} ${lvl.level})`, inline: true },
       { name: "⚡ Total XP", value: `${profile.totalPoints} pts`, inline: true },
@@ -1270,7 +1279,7 @@ export async function showQuestProfile(message: Message): Promise<void> {
           ? qt(message, `Active (up to ${MAX_WEEKLY_QUEST_REMINDERS} per week, varied times)`, `Actifs (jusqu’à ${MAX_WEEKLY_QUEST_REMINDERS} par semaine, horaires variables)`)
           : qt(message, "Not set — use any `!quest` command in a server channel", "Non configurés — utilise une commande `!quest` dans un salon du serveur"), inline: false },
       { name: "Mode", value: profile.bullying ? qt(message, "🔥 Bully mode — ON", "🔥 Mode exigeant activé") : qt(message, "💬 Normal mode", "💬 Mode bienveillant"), inline: true },
-    );
+    ), questLanguage(message) === "fr" ? "PROFIL" : "PROFILE", questLanguage(message) === "fr");
 
   if (lvl.next) {
     const range = lvl.next.threshold - lvl.threshold;
