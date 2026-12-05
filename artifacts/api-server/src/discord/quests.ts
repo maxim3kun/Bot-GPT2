@@ -77,6 +77,10 @@ export function normalizeGeneratedQuest(value: unknown, id: number, fallbackGoal
   };
 }
 
+export function countCompletedQuests(quests: readonly Pick<Quest, "completed">[]): number {
+  return quests.filter(quest => quest.completed).length;
+}
+
 // ── Level system ──────────────────────────────────────────────────────────────
 
 const LEVELS = [
@@ -1013,7 +1017,7 @@ export function getUserQuestData(userId: string): {
   }
   return {
     totalPoints: profile.totalPoints,
-    completedCount: profile.completedCount,
+    completedCount: countCompletedQuests(profile.quests),
     activeCount: active,
     levelTitle: lvl.title,
     levelNum: lvl.level,

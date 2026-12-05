@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPlayerProfileEmbed } from "../src/discord/player-profile.js";
+import { buildPlayerProfileEmbed, getEarnedPlayerBadges } from "../src/discord/player-profile.js";
 import { resolveProfileStyle } from "../src/discord/player-profile-cosmetics.js";
 import { summarizeCasinoUserGames } from "../src/discord/casino-store.js";
+import { countCompletedQuests } from "../src/discord/quests.js";
 
 test("player card combines quests, server game stats, identity and language", () => {
   const embed = buildPlayerProfileEmbed({
@@ -37,6 +38,11 @@ test("player card combines quests, server game stats, identity and language", ()
   const fields = embed.fields ?? [];
   assert.ok(fields.find(field => field.name.includes("QUÊTES"))?.value.includes("4"));
   assert.ok(fields.find(field => field.name.includes("Serveur test"))?.value.includes("8 parties"));
+  const badges = fields.find(field => field.name.includes("BADGES GAGNÉS"))?.value ?? "";
+  assert.match(badges, /🌱 Première quête/);
+  assert.doesNotMatch(badges, /5 quêtes terminées/);
+  assert.match(badges, /🎲 Première partie/);
+  assert.match(badges, /🏆 5 victoires/);
   assert.ok(fields.find(field => field.name.includes("DISCORD"))?.value.includes("Compte créé"));
   assert.match(embed.footer?.text ?? "", /reste privé/);
 });
@@ -58,6 +64,7 @@ test("player card explains missing quests and avoids inventing unavailable game 
 
   assert.ok(embed.description?.includes("!quest start"));
   assert.ok(embed.fields?.find(field => field.name.includes("Server"))?.value.includes("temporarily unavailable"));
+  assert.ok(embed.fields?.find(field => field.name.includes("EARNED BADGES"))?.value.includes("No badges earned yet"));
   assert.ok(embed.fields?.find(field => field.name.includes("DISCORD"))?.value.includes("No server join date"));
 });
 
@@ -90,6 +97,64 @@ test("equipped profile cosmetics decorate the embed and attach an animated banne
   assert.equal(embed.color, 0x60a5fa);
   assert.match(embed.author?.name ?? "", /👑/);
   assert.ok(embed.description?.includes("Légende du serveur"));
+});
+
+test("earned badges unlock only at saved quest and settled-game milestones", () => {
+  const base = {
+    displayName: "Player",
+    avatarUrl: "https://cdn.discordapp.com/avatars/3/avatar.png",
+    language: "en",
+    languageLabel: "🇬🇧 English",
+    isSelf: false,
+    accountCreatedAt: new Date("2025-01-01T00:00:00.000Z"),
+    guildJoinedAt: null,
+    guildName: "Server",
+    quests: {
+      totalPoints: 0,
+      completedCount: 0,
+      activeCount: 0,
+      levelTitle: "Novice",
+      levelNum: 1,
+      nextThreshold: 100,
+      progressBar: "",
+    },
+    casino: { gamesPlayed: 0, wins: 0, netCoins: 0 },
+    casinoStatsState: "available" as const,
+  };
+
+  assert.deepEqual(getEarnedPlayerBadges(base), []);
+  assert.deepEqual(
+    getEarnedPlayerBadges({
+      ...base,
+      quests: { ...base.quests!, completedCount: 1 },
+      casino: { gamesPlayed: 1, wins: 0, netCoins: 0 },
+    }).map(badge => badge.id),
+    ["first-quest", "first-game"],
+  );
+  assert.deepEqual(
+    getEarnedPlayerBadges({
+      ...base,
+      quests: { ...base.quests!, completedCount: 5 },
+      casino: { gamesPlayed: 8, wins: 5, netCoins: 0 },
+    }).map(badge => badge.id),
+    ["first-quest", "five-quests", "first-game", "five-wins"],
+  );
+  assert.deepEqual(
+    getEarnedPlayerBadges({
+      ...base,
+      casino: { gamesPlayed: 100, wins: 100, netCoins: 0 },
+      casinoStatsState: "unavailable",
+    }),
+    [],
+  );
+});
+
+test("quest badge counts come from completed quest records, not a cached total", () => {
+  assert.equal(countCompletedQuests([
+    { completed: true },
+    { completed: false },
+    { completed: true },
+  ]), 2);
 });
 
 test("casino profile totals include only settled games", () => {

@@ -34,6 +34,48 @@ export interface PlayerProfileCardData {
   style?: ResolvedProfileStyle;
 }
 
+export interface EarnedPlayerBadge {
+  id: "first-quest" | "five-quests" | "first-game" | "five-wins";
+  emoji: string;
+  label: string;
+}
+
+export function getEarnedPlayerBadges(data: PlayerProfileCardData): EarnedPlayerBadge[] {
+  const badges: EarnedPlayerBadge[] = [];
+  const fr = data.language === "fr";
+
+  if (data.quests && data.quests.completedCount >= 1) {
+    badges.push({
+      id: "first-quest",
+      emoji: "🌱",
+      label: fr ? "Première quête" : "First quest",
+    });
+  }
+  if (data.quests && data.quests.completedCount >= 5) {
+    badges.push({
+      id: "five-quests",
+      emoji: "📚",
+      label: fr ? "5 quêtes terminées" : "5 quests completed",
+    });
+  }
+  if (data.casinoStatsState === "available" && data.casino && data.casino.gamesPlayed >= 1) {
+    badges.push({
+      id: "first-game",
+      emoji: "🎲",
+      label: fr ? "Première partie" : "First game",
+    });
+  }
+  if (data.casinoStatsState === "available" && data.casino && data.casino.wins >= 5) {
+    badges.push({
+      id: "five-wins",
+      emoji: "🏆",
+      label: fr ? "5 victoires" : "5 wins",
+    });
+  }
+
+  return badges;
+}
+
 const LEVEL_PALETTE = [
   0x64748b,
   0x3b82f6,
@@ -106,6 +148,16 @@ function casinoField(
   ].join("\n");
 }
 
+function badgesField(data: PlayerProfileCardData): string {
+  const fr = data.language === "fr";
+  const badges = getEarnedPlayerBadges(data);
+  return badges.length > 0
+    ? badges.map(badge => `${badge.emoji} ${badge.label}`).join("\n")
+    : fr
+      ? "Aucun badge gagné pour le moment."
+      : "No badges earned yet.";
+}
+
 export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuilder {
   const fr = data.language === "fr";
   const name = escapeMarkdown(data.displayName).replace(/@/g, "@\u200b");
@@ -147,6 +199,11 @@ export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuild
           : (fr ? "🎲 JEUX" : "🎲 GAMES"),
         value: casinoField(data.casino, data.casinoStatsState, data.language),
         inline: true,
+      },
+      {
+        name: fr ? "🏅 BADGES GAGNÉS" : "🏅 EARNED BADGES",
+        value: badgesField(data),
+        inline: false,
       },
       {
         name: fr ? "🪪 SUR DISCORD" : "🪪 ON DISCORD",

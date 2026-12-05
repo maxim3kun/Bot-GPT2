@@ -87,7 +87,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 
 ### Profil joueur
 - `!profile [@membre]` — fiche avec avatar Discord, progression XP et quêtes, statistiques de jeux limitées au serveur, langue et dates Discord
-- `!profile shop|inventory|buy <nom>|equip <nom>|unequip <slot>` et `/profile shop|inventory|buy|equip|unequip` — boutique, inventaire et équipement de cosmétiques
+- `!profile shop|inventory|buy <nom|id>|equip <nom|id>|unequip <slot>` et `/profile shop|inventory|buy|equip|unequip` — boutique, inventaire et équipement de cosmétiques
 - Le profil ne révèle ni le solde global ni les préférences privées de rappel; `!quest profile` reste la fiche détaillée des quêtes.
 
 ### Musique (Suno AI)
