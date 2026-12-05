@@ -10,6 +10,11 @@ interface LocalParts {
   minute: number;
 }
 
+export interface LocalDateTimeParts {
+  date: string;
+  time: string;
+}
+
 function getLocalParts(epochMs: number, timezone: string): LocalParts {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone,
@@ -52,6 +57,53 @@ export function isValidTimeZone(timezone: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function localDateTimeAt(epochMs: number, timezone: string): LocalDateTimeParts | null {
+  if (!Number.isFinite(epochMs) || !isValidTimeZone(timezone)) return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      calendar: "gregory",
+      numberingSystem: "latn",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(epochMs));
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return {
+      date: `${values["year"]}-${values["month"]}-${values["day"]}`,
+      time: `${values["hour"]}:${values["minute"]}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function addLocalCalendarDays(date: string, count: number): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match || !Number.isSafeInteger(count)) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const value = new Date(Date.UTC(year, month - 1, day));
+  if (value.getUTCFullYear() !== year || value.getUTCMonth() + 1 !== month || value.getUTCDate() !== day) return null;
+  value.setUTCDate(value.getUTCDate() + count);
+  return `${String(value.getUTCFullYear()).padStart(4, "0")}-${String(value.getUTCMonth() + 1).padStart(2, "0")}-${String(value.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function weekdayForLocalDate(date: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const value = new Date(Date.UTC(year, month - 1, day));
+  if (value.getUTCFullYear() !== year || value.getUTCMonth() + 1 !== month || value.getUTCDate() !== day) return null;
+  return value.getUTCDay();
 }
 
 /** Resolves a wall-clock time only when it maps to exactly one instant. */

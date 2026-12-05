@@ -13,6 +13,7 @@ import {
   getPrivateAgendaTimezone,
   listPendingConversationReminders,
   reschedulePrivateAgendaReminder,
+  snoozePrivateAgendaReminder,
   type PrivateAgendaDependencies,
 } from "./private-agenda.js";
 import { formatAgendaTime, parseDurationMs, resolveLocalDateTime } from "./private-agenda-time.js";
@@ -104,18 +105,19 @@ export type ConversationReminderManagementParse =
   | { kind: "none" }
   | {
       kind: "clarify";
-      action: "cancel" | "reschedule";
-      reason: "target" | "time" | "invalid-time";
+      action: "cancel" | "reschedule" | "snooze";
+      reason: "target" | "time" | "interval" | "invalid-time";
       requestText: string;
       eventId?: string;
     }
   | {
       kind: "ready";
-      action: "cancel" | "reschedule";
+      action: "cancel" | "reschedule" | "snooze";
       eventId?: string;
       targetDate?: string;
       titleTerms: string[];
       dueAtMs?: number;
+      durationMs?: number;
     };
 
 function addCalendarDays(date: string, count: number): string {
@@ -335,8 +337,23 @@ const reminderManagementStopWords = new Set([
   "mon", "ma", "mes", "moi", "le", "la", "les", "l", "un", "une", "de", "du", "des", "d",
   "a", "au", "aux", "pour", "dans", "demain", "today", "tomorrow", "aujourdhui", "celui", "celle",
   "ce", "cet", "cette", "ça", "cela", "the", "my", "me", "it", "this", "that", "to", "for", "of", "from",
-  "cancel", "cancellation", "delete", "remove", "move", "postpone", "reschedule",
+  "cancel", "cancellation", "delete", "remove", "move", "postpone", "reschedule", "delay", "later",
+  "snooze", "snoozed", "reporter", "reporte", "repousser", "repousse", "repoussez",
 ]);
+
+function requestedSnoozeDuration(text: string): number | null {
+  const introduced = /\b(?:for|by|pendant|pour|de)\s+(\d{1,4})\s*(seconds?|secondes?|secs?|s|minutes?|mins?|m|hours?|heures?|hrs?|h|days?|jours?|d)\b/i.exec(text);
+  const match = introduced
+    ?? (!requestedTime(text)
+      ? /\b(\d{1,4})\s*(seconds?|secondes?|secs?|s|minutes?|mins?|m|hours?|heures?|hrs?|h|days?|jours?|d)\b/i.exec(text)
+      : null);
+  if (!match) return null;
+  const unit = match[2]!.toLowerCase();
+  const suffix = /^(?:s|sec|secs|second|seconds|seconde|secondes)$/.test(unit) ? "s"
+    : /^(?:m|min|mins|minute|minutes)$/.test(unit) ? "m"
+      : /^(?:h|hr|hrs|hour|hours|heure|heures)$/.test(unit) ? "h" : "d";
+  return parseDurationMs(`${match[1]}${suffix}`);
+}
 
 function normalizedReminderWords(value: string): string[] {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -363,7 +380,12 @@ export function parseConversationReminderManagement(
 ): ConversationReminderManagementParse {
   const cancel = /\b(?:annule(?:r)?|supprime(?:r)?|stoppe(?:r)?|arrête(?:r)?|retire(?:r)?|cancel|delete|remove|stop)\b/i.test(text);
   const reschedule = /\b(?:décale(?:r)?|reporte(?:r)?|repousse(?:r)?|déplace(?:r)?|change(?:r)?|modifie(?:r)?|retarde(?:r)?|move|postpone|reschedule)\b/i.test(text);
-  const action = reschedule ? "reschedule" : cancel ? "cancel" : null;
+  const snoozeDurationMs = requestedSnoozeDuration(text);
+  const explicitSnooze = /\b(?:snooze|snooz(?:e|ed|ing))\b/i.test(text)
+    || (snoozeDurationMs !== null && /\b(?:reporte(?:r)?|repousse(?:r)?|décale(?:r)?|déplace(?:r)?|retarde(?:r)?|postpone(?:d)?|delay(?:ed)?|move)\b|push\s+back/i.test(text));
+  const action = explicitSnooze
+    ? "snooze"
+    : reschedule ? "reschedule" : cancel ? "cancel" : null;
   if (!action) return { kind: "none" };
 
   const explicitId = /\b([a-f\d]{6})\b/i.exec(text)?.[1]?.toUpperCase();
@@ -387,6 +409,7 @@ export function parseConversationReminderManagement(
     ...dates.map(date => date.match),
     time?.match,
     duration?.match,
+    ...[...text.matchAll(/\b(?:for|by|pendant|pour|de)\s+\d{1,4}\s*(?:seconds?|secondes?|secs?|s|minutes?|mins?|m|hours?|heures?|hrs?|h|days?|jours?|d)\b|\b\d{1,4}\s*(?:seconds?|secondes?|secs?|s|minutes?|mins?|m|hours?|heures?|hrs?|h|days?|jours?|d)\b/gi)].map(match => match[0]),
   ]);
 
   if (action === "cancel") {
@@ -396,6 +419,20 @@ export function parseConversationReminderManagement(
       ...(eventId ? { eventId } : {}),
       ...(firstDate ? { targetDate: firstDate.date } : {}),
       titleTerms,
+    };
+  }
+
+  if (action === "snooze") {
+    if (snoozeDurationMs === null) {
+      return { kind: "clarify", action, reason: "interval", requestText: text, ...(eventId ? { eventId } : {}) };
+    }
+    return {
+      kind: "ready",
+      action,
+      ...(eventId ? { eventId } : {}),
+      ...(firstDate ? { targetDate: firstDate.date } : {}),
+      titleTerms,
+      durationMs: snoozeDurationMs,
     };
   }
 
@@ -439,16 +476,18 @@ export function parseConversationReminderManagement(
 }
 
 function reminderManagementClarification(
-  reason: "target" | "time" | "invalid-time",
+  reason: "target" | "time" | "interval" | "invalid-time",
   language: UserLang,
 ): string {
   if (language === "fr") {
     if (reason === "invalid-time") return "Je n’arrive pas à interpréter cette heure. Donne-moi une date et une heure futures, par exemple « demain à 16h ».";
+    if (reason === "interval") return "De combien de temps veux-tu reporter le rappel ? Par exemple : « de 10 minutes » ou « d’une heure ».";
     return reason === "time"
       ? "À quelle date et à quelle heure déplacer le rappel ? Par exemple : « décale le rappel du dentiste à demain 16h »."
       : "Je ne peux pas identifier le rappel. Précise son titre ou son ID, ou utilise `!agenda list`.";
   }
   if (reason === "invalid-time") return "I couldn't interpret that time. Give me a future date and time, such as “tomorrow at 4pm”.";
+  if (reason === "interval") return "How long should I snooze the reminder? For example: “for 10 minutes” or “for an hour”.";
   return reason === "time"
     ? "What date and time should I move the reminder to? For example: “move my dentist reminder to tomorrow at 4pm”."
     : "I can't identify the reminder. Specify its title or ID, or use `!agenda list`.";
@@ -824,9 +863,9 @@ async function handleConversationReminderManagement(
   }
 
   try {
-    const agenda = await listPendingConversationReminders(message.author.id);
+    const agenda = await listPendingConversationReminders(message.author.id, undefined, request.action === "snooze");
     const queryWords = new Set(request.titleTerms);
-    const matching = agenda.events
+    let matching = agenda.events
       .filter(event => {
         if (request.eventId && event.id !== request.eventId) return false;
         if (request.targetDate) {
@@ -840,6 +879,21 @@ async function handleConversationReminderManagement(
         return true;
       })
       .sort((left, right) => Date.parse(left.reminderAt ?? left.startsAt) - Date.parse(right.reminderAt ?? right.startsAt));
+
+    if (request.action === "snooze") {
+      if (request.eventId) {
+        const series = matching.find(event => event.id === request.eventId && event.recurrence);
+        if (series) {
+          const deliveredOccurrence = agenda.events
+            .filter(event => event.seriesId === series.id && event.reminderStatus === "sent")
+            .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+          if (deliveredOccurrence) matching = [deliveredOccurrence];
+        }
+      } else if (!request.targetDate) {
+        const delivered = matching.filter(event => event.reminderStatus === "sent");
+        if (delivered.length) matching = delivered;
+      }
+    }
 
     if (matching.length === 0) {
       await reply(isFrench
@@ -863,12 +917,14 @@ async function handleConversationReminderManagement(
     const event = matching[0]!;
     const result = request.action === "cancel"
       ? await cancelPrivateAgendaReminder(message.author.id, event.id, isFrench)
-      : await reschedulePrivateAgendaReminder(message.author.id, event.id, request.dueAtMs!, isFrench);
+      : request.action === "snooze"
+        ? await snoozePrivateAgendaReminder(message.author.id, event.id, request.durationMs!, isFrench)
+        : await reschedulePrivateAgendaReminder(message.author.id, event.id, request.dueAtMs!, isFrench);
     if (result.startsWith("✅")) {
       if (request.action === "cancel") clearRecentReminderReference(message, event.id);
       else rememberRecentReminder(message, event.id);
     }
-    await reply(result, result.startsWith("✅") && request.action === "reschedule"
+    await reply(result, result.startsWith("✅") && request.action !== "cancel"
       ? [buildReminderCancelRow(event.id, language)]
       : []);
   } catch (error) {

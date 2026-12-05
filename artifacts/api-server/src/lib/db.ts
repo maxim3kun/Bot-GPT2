@@ -91,6 +91,13 @@ export interface UserData {
 }
 
 export type PrivateAgendaReminderStatus = "pending" | "sending" | "sent" | "cancelled" | "failed";
+export interface PrivateAgendaRecurrence {
+  frequency: "daily" | "weekly";
+  weekdays?: number[];
+  timezone: string;
+  localTime: string;
+  endsOn?: string;
+}
 export interface PrivateAgendaEvent {
   id: string;
   kind: "event" | "timer";
@@ -100,6 +107,9 @@ export interface PrivateAgendaEvent {
   reminderLeadMs: number;
   reminderStatus: PrivateAgendaReminderStatus;
   reminderClaimedAt?: string;
+  recurrence?: PrivateAgendaRecurrence;
+  currentOccurrenceId?: string;
+  seriesId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1137,6 +1147,22 @@ function isPrivateAgendaPayload(value: unknown): value is PrivateAgendaData {
   return data.events.every((candidate) => {
     if (!candidate || typeof candidate !== "object") return false;
     const event = candidate as Partial<PrivateAgendaEvent>;
+    const recurrence = event.recurrence;
+    const validRecurrence = recurrence === undefined || (
+      !!recurrence && typeof recurrence === "object"
+      && (recurrence.frequency === "daily" || recurrence.frequency === "weekly")
+      && typeof recurrence.timezone === "string" && recurrence.timezone.length > 0 && recurrence.timezone.length <= 100
+      && typeof recurrence.localTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(recurrence.localTime)
+      && (recurrence.endsOn === undefined || (typeof recurrence.endsOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(recurrence.endsOn)))
+      && (recurrence.frequency !== "weekly" || Array.isArray(recurrence.weekdays))
+      && (recurrence.weekdays === undefined || (
+        recurrence.frequency === "weekly" && Array.isArray(recurrence.weekdays)
+        && recurrence.weekdays.length > 0 && recurrence.weekdays.length <= 7
+        && recurrence.weekdays.every(day => Number.isInteger(day) && day >= 0 && day <= 6)
+        && new Set(recurrence.weekdays).size === recurrence.weekdays.length
+      ))
+      && (recurrence.frequency !== "daily" || recurrence.weekdays === undefined)
+    );
     return typeof event.id === "string" && event.id.length > 0 && event.id.length <= 32
       && (event.kind === "event" || event.kind === "timer")
       && typeof event.title === "string" && event.title.length > 0 && event.title.length <= 120
@@ -1144,6 +1170,9 @@ function isPrivateAgendaPayload(value: unknown): value is PrivateAgendaData {
       && (event.reminderAt === null || (typeof event.reminderAt === "string" && Number.isFinite(Date.parse(event.reminderAt))))
       && Number.isSafeInteger(event.reminderLeadMs) && (event.reminderLeadMs ?? -1) >= 0
       && ["pending", "sending", "sent", "cancelled", "failed"].includes(event.reminderStatus ?? "")
+      && validRecurrence
+      && (event.currentOccurrenceId === undefined || (typeof event.currentOccurrenceId === "string" && event.currentOccurrenceId.length > 0 && event.currentOccurrenceId.length <= 32))
+      && (event.seriesId === undefined || (typeof event.seriesId === "string" && event.seriesId.length > 0 && event.seriesId.length <= 32))
       && typeof event.createdAt === "string" && Number.isFinite(Date.parse(event.createdAt))
       && typeof event.updatedAt === "string" && Number.isFinite(Date.parse(event.updatedAt));
   });

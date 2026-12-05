@@ -49,7 +49,7 @@ import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/perso
 import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "./lib/ai-functions.js";
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
-import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
+import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
 import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
 import { handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
 import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
@@ -1659,6 +1659,34 @@ export function startBot(): void {
 
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
+
+    if (interaction.customId.startsWith("private_agenda_snooze:")) {
+      const match = /^private_agenda_snooze:([A-F0-9]{6}):(10m|1h|1d)$/.exec(interaction.customId);
+      if (!match || interaction.guildId) {
+        await interaction.reply({
+          content: "Private reminder controls only work in the owner’s direct messages.",
+          ephemeral: true,
+        }).catch(() => null);
+        return;
+      }
+      const durationMs = match[2] === "10m" ? 10 * 60_000 : match[2] === "1h" ? 60 * 60_000 : 24 * 60 * 60_000;
+      try {
+        const language = getEffectiveLanguage(null, interaction.user.id);
+        const result = await snoozePrivateAgendaReminder(interaction.user.id, match[1]!, durationMs, language === "fr");
+        await interaction.update({
+          content: result,
+          components: [],
+          allowedMentions: { parse: [] },
+        });
+      } catch (error) {
+        logger.error({ error }, "Private agenda snooze button failed");
+        await interaction.reply({
+          content: "Je n’ai pas pu reporter ce rappel. / I couldn't snooze this reminder.",
+          ephemeral: true,
+        }).catch(() => null);
+      }
+      return;
+    }
 
     if (interaction.customId.startsWith("private_agenda_cancel:")) {
       const eventId = interaction.customId.slice("private_agenda_cancel:".length);

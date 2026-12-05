@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import type { Client, Message } from "discord.js";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  type Client,
+  type Message,
+} from "discord.js";
 import {
   getAiTimezone,
   getAllPrivateAgendas,
@@ -8,15 +14,19 @@ import {
   savePrivateAgenda,
   type PrivateAgendaData,
   type PrivateAgendaEvent,
+  type PrivateAgendaRecurrence,
   type PrivateAgendaReminderStatus,
 } from "../lib/db.js";
 import { logger } from "../lib/logger.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import {
   formatAgendaTime,
+  addLocalCalendarDays,
   isValidTimeZone,
+  localDateTimeAt,
   parseDurationMs,
   resolveLocalDateTime,
+  weekdayForLocalDate,
 } from "./private-agenda-time.js";
 
 const DEFAULT_TIMEZONE = "Europe/Paris";
@@ -29,7 +39,7 @@ export interface PrivateAgendaDependencies {
   list: () => Promise<PrivateAgendaData[]>;
   suggestedTimezone: (userId: string) => Promise<string | null>;
   now: () => number;
-  sendReminder: (client: Client, userId: string, content: string) => Promise<void>;
+  sendReminder: (client: Client, userId: string, content: string, buttonEventId?: string, french?: boolean) => Promise<void>;
 }
 
 const defaultDependencies: PrivateAgendaDependencies = {
@@ -38,10 +48,11 @@ const defaultDependencies: PrivateAgendaDependencies = {
   list: getAllPrivateAgendas,
   suggestedTimezone: async userId => (await getAiTimezone(userId))?.timezone ?? null,
   now: () => Date.now(),
-  sendReminder: async (client, userId, content) => {
+  sendReminder: async (client, userId, content, buttonEventId, french = false) => {
     const user = await client.users.fetch(userId);
     if (user.id !== userId) throw new Error("Recipient identity did not match");
-    await user.send({ content, allowedMentions: { parse: [] } });
+    const components = buttonEventId ? [buildReminderSnoozeRow(buttonEventId, french)] : [];
+    await user.send({ content, components, allowedMentions: { parse: [] } });
   },
 };
 
@@ -54,11 +65,11 @@ function language(message: Message): "fr" | "en" {
   return getEffectiveLanguage(message.guildId, message.author.id) === "fr" ? "fr" : "en";
 }
 
-function freshId(events: PrivateAgendaEvent[]): string {
+function freshId(events: PrivateAgendaEvent[], reservedIds: string[] = []): string {
   let id = "";
   do {
     id = randomBytes(4).toString("hex").slice(0, 6).toUpperCase();
-  } while (events.some(event => event.id === id));
+  } while (reservedIds.includes(id) || events.some(event => event.id === id || event.currentOccurrenceId === id));
   return id;
 }
 
@@ -125,8 +136,8 @@ async function sendPrivateReply(
 
 function usage(french: boolean, prefix: string): string {
   return french
-    ? `📅 **Agenda privé**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add AAAA-MM-JJ HH:MM [--rappel 10m] <titre>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> AAAA-MM-JJ HH:MM <titre>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <libellé>\` · \`${prefix}timer cancel <ID>\`\nEn mention ou en MP : « annule le rappel de demain » ou « décale-le à 16h ». Les détails restent privés.`
-    : `📅 **Private agenda**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add YYYY-MM-DD HH:MM [--remind 10m] <title>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> YYYY-MM-DD HH:MM <title>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <label>\` · \`${prefix}timer cancel <ID>\`\nIn a bot mention or DM: “cancel tomorrow’s reminder” or “move it to 4pm”. Details stay private.`;
+    ? `📅 **Agenda privé**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add AAAA-MM-JJ HH:MM [--rappel 10m] [--repeat daily|weekly] [--days lun,mer] [--until AAAA-MM-JJ] <titre>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> AAAA-MM-JJ HH:MM <titre>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <libellé>\` · \`${prefix}timer cancel <ID>\`\nEn mention ou en MP : « annule le rappel de demain », « décale-le à 16h » ou « reporte ce rappel de 10 minutes ». Les détails restent privés.`
+    : `📅 **Private agenda**\n\`${prefix}agenda timezone Europe/Paris\`\n\`${prefix}agenda add YYYY-MM-DD HH:MM [--remind 10m] [--repeat daily|weekly] [--days mon,wed] [--until YYYY-MM-DD] <title>\`\n\`${prefix}agenda list\`\n\`${prefix}agenda edit <ID> YYYY-MM-DD HH:MM <title>\`\n\`${prefix}agenda cancel <ID>\` · \`${prefix}agenda remind <ID>\` · \`${prefix}agenda delete <ID>\`\n⏱️ \`${prefix}timer 20m <label>\` · \`${prefix}timer cancel <ID>\`\nIn a bot mention or DM: “cancel tomorrow’s reminder”, “move it to 4pm”, or “snooze this reminder for 10 minutes”. Details stay private.`;
 }
 
 function parseReminderAndTitle(
@@ -189,7 +200,13 @@ function buildList(agenda: PrivateAgendaData, french: boolean, nowMs: number): s
       ? `📭 Ton agenda est vide. Fuseau : **${agenda.timezone}**.`
       : `📭 Your agenda is empty. Time zone: **${agenda.timezone}**.`;
   }
-  const events = [...agenda.events].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)).slice(0, 10);
+  const events = [...agenda.events].sort((a, b) => {
+    const aStart = Date.parse(a.startsAt);
+    const bStart = Date.parse(b.startsAt);
+    const aFuture = aStart >= nowMs;
+    const bFuture = bStart >= nowMs;
+    return aFuture !== bFuture ? (aFuture ? -1 : 1) : aFuture ? aStart - bStart : bStart - aStart;
+  }).slice(0, 10);
   const lines = events.map(event => {
     const time = formatAgendaTime(Date.parse(event.startsAt), agenda.timezone, french);
     const label = event.kind === "timer" ? (french ? "Minuteur" : "Timer") : (french ? "Événement" : "Event");
@@ -203,9 +220,105 @@ function buildList(agenda: PrivateAgendaData, french: boolean, nowMs: number): s
             ? (french ? "rappel en cours" : "reminder in progress")
             : (french ? "rappel désactivé" : "reminder disabled");
     const overdue = Date.parse(event.startsAt) <= nowMs ? ` · ${french ? "passé" : "past"}` : "";
-    return `• \`${event.id}\` · **${label}** · ${event.title}\n  ${time}${overdue}\n  ${reminder}`;
+    const recurrence = event.recurrence
+      ? french
+        ? ` · répété ${event.recurrence.frequency === "daily" ? "chaque jour" : `chaque ${event.recurrence.weekdays?.map(day => ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."][day]).join(", ") ?? "semaine"}`}${event.recurrence.endsOn ? ` jusqu’au ${event.recurrence.endsOn}` : ""}`
+        : ` · repeats ${event.recurrence.frequency === "daily" ? "daily" : `weekly on ${event.recurrence.weekdays?.map(day => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]).join(", ") ?? "selected days"}`}${event.recurrence.endsOn ? ` until ${event.recurrence.endsOn}` : ""}`
+      : "";
+    return `• \`${event.id}\` · **${label}** · ${event.title}${recurrence}\n  ${time}${overdue}\n  ${reminder}`;
   });
   return `${french ? `📅 **Ton agenda · ${agenda.timezone}**` : `📅 **Your agenda · ${agenda.timezone}**`}\n${lines.join("\n")}${agenda.events.length > events.length ? `\n${french ? `… et ${agenda.events.length - events.length} autre(s)` : `… and ${agenda.events.length - events.length} more`}` : ""}`;
+}
+
+const weekdayAliases: Record<string, number> = {
+  sun: 0, sunday: 0, dim: 0, dimanche: 0,
+  mon: 1, monday: 1, lun: 1, lundi: 1,
+  tue: 2, tues: 2, tuesday: 2, mar: 2, mardi: 2,
+  wed: 3, weds: 3, wednesday: 3, mer: 3, mercredi: 3,
+  thu: 4, thur: 4, thurs: 4, thursday: 4, jeu: 4, jeudi: 4,
+  fri: 5, friday: 5, ven: 5, vendredi: 5,
+  sat: 6, saturday: 6, sam: 6, samedi: 6,
+};
+
+function parseWeekdays(value: string): number[] | null {
+  const names = value.toLowerCase().split(/[,+]/).map(day => day.trim()).filter(Boolean);
+  if (!names.length) return null;
+  const days = names.map(day => weekdayAliases[day]);
+  if (days.some(day => day === undefined) || new Set(days).size !== days.length) return null;
+  return days.sort((a, b) => a! - b!) as number[];
+}
+
+function parseEventOptions(
+  parts: string[],
+  defaultLeadMs: number,
+  timezone: string,
+  startAtMs: number,
+  french: boolean,
+): { title: string; leadMs: number; recurrence?: PrivateAgendaRecurrence } | { error: string } {
+  let leadMs = defaultLeadMs;
+  let frequency: "daily" | "weekly" | undefined;
+  let weekdays: number[] | undefined;
+  let endsOn: string | undefined;
+  const titleParts: string[] = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!.toLowerCase();
+    if (part === "--remind" || part === "--rappel") {
+      const parsed = parseDurationMs(parts[index + 1] ?? "", true);
+      if (parsed === null) return { error: french ? "Le rappel doit être une durée comme `10m`, `2h` ou `0m`." : "Reminder lead time must look like `10m`, `2h` or `0m`." };
+      leadMs = parsed;
+      index += 1;
+    } else if (part === "--repeat" || part === "--répéter" || part === "--repeter") {
+      const repeat = parts[index + 1]?.toLowerCase();
+      if (repeat !== "daily" && repeat !== "weekly" && repeat !== "quotidien" && repeat !== "quotidienne" && repeat !== "hebdo" && repeat !== "weekly") {
+        return { error: french ? "Choisis `daily` ou `weekly` pour la répétition." : "Choose `daily` or `weekly` for repetition." };
+      }
+      frequency = repeat === "daily" || repeat === "quotidien" || repeat === "quotidienne" ? "daily" : "weekly";
+      index += 1;
+    } else if (part === "--days" || part === "--jours") {
+      const parsed = parseWeekdays(parts[index + 1] ?? "");
+      if (!parsed) return { error: french ? "Indique les jours, par exemple `--jours lun,mer,ven`." : "List weekdays, for example `--days mon,wed,fri`." };
+      weekdays = parsed;
+      index += 1;
+    } else if (part === "--until" || part === "--jusquau") {
+      endsOn = parts[index + 1];
+      if (!endsOn || !/^\d{4}-\d{2}-\d{2}$/.test(endsOn) || !resolveLocalDateTime(endsOn, "12:00", timezone).ok) {
+        return { error: french ? "La fin doit être une date valide au format `AAAA-MM-JJ`." : "The end date must be valid and use `YYYY-MM-DD`." };
+      }
+      index += 1;
+    } else {
+      titleParts.push(parts[index]!);
+    }
+  }
+  const title = titleParts.join(" ").replace(/\s+/g, " ").trim();
+  if (!title || title.length > 120 || /[\r\n]/.test(title)) {
+    return { error: french ? "Ajoute un titre de 1 à 120 caractères." : "Add a title between 1 and 120 characters." };
+  }
+  if (!frequency && (weekdays || endsOn)) {
+    return { error: french ? "Les options de jours et de fin nécessitent `--repeat daily` ou `--repeat weekly`." : "Weekday and end-date options require `--repeat daily` or `--repeat weekly`." };
+  }
+  if (!frequency) return { title, leadMs };
+  const local = localDateTimeAt(startAtMs, timezone);
+  if (!local) return { error: french ? "Impossible de lire l’heure locale de l’événement." : "Could not read the event's local time." };
+  if (endsOn && endsOn < local.date) return { error: french ? "La date de fin doit être le jour de l’événement ou après." : "The end date must be on or after the event date." };
+  if (frequency === "weekly") {
+    weekdays ??= [weekdayForLocalDate(local.date)!];
+    if (!weekdays.includes(weekdayForLocalDate(local.date)!)) {
+      return { error: french ? "Le premier événement doit tomber sur l’un des jours choisis." : "The first event must fall on one of the selected weekdays." };
+    }
+  } else if (weekdays) {
+    return { error: french ? "Les jours précis s’utilisent avec une répétition `weekly`." : "Selected weekdays are only used with `weekly` repetition." };
+  }
+  return {
+    title,
+    leadMs,
+    recurrence: {
+      frequency,
+      ...(weekdays ? { weekdays } : {}),
+      timezone,
+      localTime: local.time,
+      ...(endsOn ? { endsOn } : {}),
+    },
+  };
 }
 
 async function addEvent(
@@ -217,20 +330,25 @@ async function addEvent(
   dependencies: PrivateAgendaDependencies,
 ): Promise<string> {
   return withAgendaLock(userId, dependencies, agenda => {
-    const parsed = parseReminderAndTitle(reminderParts, DEFAULT_REMINDER_LEAD_MS, french);
-    if ("error" in parsed) return { changed: false, value: parsed.error };
     const resolved = resolveAppointment(date, time, agenda.timezone, dependencies.now(), french);
     if ("error" in resolved) return { changed: false, value: resolved.error };
+    const parsed = parseEventOptions(reminderParts, DEFAULT_REMINDER_LEAD_MS, agenda.timezone, resolved.epochMs, french);
+    if ("error" in parsed) return { changed: false, value: parsed.error };
     const startsAt = new Date(resolved.epochMs).toISOString();
     const reminderAt = new Date(resolved.epochMs - parsed.leadMs).toISOString();
+    const id = freshId(agenda.events);
     const event: PrivateAgendaEvent = {
-      id: freshId(agenda.events),
+      id,
       kind: "event",
       title: parsed.title,
       startsAt,
       reminderAt,
       reminderLeadMs: parsed.leadMs,
       reminderStatus: "pending",
+      ...(parsed.recurrence ? {
+        recurrence: parsed.recurrence,
+        currentOccurrenceId: freshId(agenda.events, [id]),
+      } : {}),
       createdAt: new Date(dependencies.now()).toISOString(),
       updatedAt: new Date(dependencies.now()).toISOString(),
     };
@@ -238,8 +356,72 @@ async function addEvent(
     return {
       changed: true,
       value: french
-        ? `✅ **Événement ajouté** · \`${event.id}\`\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, true)}\nRappel : ${formatAgendaTime(resolved.epochMs - parsed.leadMs, agenda.timezone, true)}`
-        : `✅ **Event added** · \`${event.id}\`\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, false)}\nReminder: ${formatAgendaTime(resolved.epochMs - parsed.leadMs, agenda.timezone, false)}`,
+        ? `✅ **Événement ajouté** · \`${event.id}\`\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, true)}${parsed.recurrence ? `\nRépétition : ${parsed.recurrence.frequency === "daily" ? "chaque jour" : `chaque ${parsed.recurrence.weekdays?.map(day => ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"][day]).join(", ")}`}${parsed.recurrence.endsOn ? ` jusqu’au ${parsed.recurrence.endsOn}` : ""}` : ""}\nRappel : ${formatAgendaTime(resolved.epochMs - parsed.leadMs, agenda.timezone, true)}`
+        : `✅ **Event added** · \`${event.id}\`\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, false)}${parsed.recurrence ? `\nRepeats: ${parsed.recurrence.frequency === "daily" ? "daily" : `weekly on ${parsed.recurrence.weekdays?.map(day => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day]).join(", ")}`}${parsed.recurrence.endsOn ? ` until ${parsed.recurrence.endsOn}` : ""}` : ""}\nReminder: ${formatAgendaTime(resolved.epochMs - parsed.leadMs, agenda.timezone, false)}`,
+    };
+  });
+}
+
+function nextRecurringStart(
+  recurrence: PrivateAgendaRecurrence,
+  currentStartMs: number,
+  reminderLeadMs: number,
+  nowMs: number,
+): number | null {
+  const current = localDateTimeAt(currentStartMs, recurrence.timezone);
+  if (!current) return null;
+  let date = current.date;
+  for (let offset = 1; offset <= 3660; offset += 1) {
+    const candidateDate = addLocalCalendarDays(current.date, offset);
+    if (!candidateDate) return null;
+    date = candidateDate;
+    if (recurrence.endsOn && date > recurrence.endsOn) return null;
+    if (recurrence.frequency === "weekly" && !recurrence.weekdays?.includes(weekdayForLocalDate(date) ?? -1)) continue;
+    const resolved = resolveLocalDateTime(date, recurrence.localTime, recurrence.timezone);
+    if (!resolved.ok || resolved.epochMs <= currentStartMs) continue;
+    if (resolved.epochMs - reminderLeadMs <= nowMs) continue;
+    return resolved.epochMs;
+  }
+  return null;
+}
+
+export function buildReminderSnoozeRow(eventId: string, french = false): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`private_agenda_snooze:${eventId}:10m`).setLabel(french ? "Reporter 10 min" : "Snooze 10m").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`private_agenda_snooze:${eventId}:1h`).setLabel(french ? "Reporter 1 h" : "Snooze 1h").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`private_agenda_snooze:${eventId}:1d`).setLabel(french ? "Reporter 1 jour" : "Snooze 1d").setStyle(ButtonStyle.Secondary),
+  );
+}
+
+export async function snoozePrivateAgendaReminder(
+  userId: string,
+  eventId: string,
+  durationMs: number,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<string> {
+  return withAgendaLock(userId, dependencies, agenda => {
+    const event = agenda.events.find(item => item.id === eventId.toUpperCase() && item.kind === "event");
+    if (!event) return { changed: false, value: french ? "❌ Rappel introuvable dans ton agenda." : "❌ Reminder not found in your agenda." };
+    if (event.reminderStatus === "sending") {
+      return { changed: false, value: french ? "⏳ L’envoi de ce rappel a déjà commencé." : "⏳ This reminder is already being sent." };
+    }
+    if (event.reminderStatus === "cancelled") {
+      return { changed: false, value: french ? "🔕 Ce rappel est désactivé. Réactive-le avant de le reporter." : "🔕 This reminder is disabled. Re-enable it before snoozing." };
+    }
+    if (!Number.isSafeInteger(durationMs) || durationMs < 10_000 || durationMs > 30 * 86_400_000) {
+      return { changed: false, value: french ? "❌ Choisis un délai entre 10 secondes et 30 jours." : "❌ Choose an interval between 10 seconds and 30 days." };
+    }
+    const reminderAtMs = dependencies.now() + durationMs;
+    event.reminderAt = new Date(reminderAtMs).toISOString();
+    event.reminderStatus = "pending";
+    delete event.reminderClaimedAt;
+    event.updatedAt = new Date(dependencies.now()).toISOString();
+    return {
+      changed: true,
+      value: french
+        ? `⏰ Rappel reporté · \`${event.id}\`\n${event.title}\n${formatAgendaTime(reminderAtMs, agenda.timezone, true)}`
+        : `⏰ Reminder snoozed · \`${event.id}\`\n${event.title}\n${formatAgendaTime(reminderAtMs, agenda.timezone, false)}`,
     };
   });
 }
@@ -263,6 +445,7 @@ export interface PendingConversationReminderList {
 export async function listPendingConversationReminders(
   userId: string,
   dependencies: PrivateAgendaDependencies = defaultDependencies,
+  includeRecentlySent = false,
 ): Promise<PendingConversationReminderList> {
   const agenda = await readAgenda(userId, dependencies);
   return {
@@ -270,7 +453,9 @@ export async function listPendingConversationReminders(
     events: agenda.events.filter(event =>
       event.kind === "event" &&
       event.reminderAt !== null &&
-      (event.reminderStatus === "pending" || event.reminderStatus === "failed"),
+      (event.reminderStatus === "pending" || event.reminderStatus === "failed"
+        || (includeRecentlySent && event.reminderStatus === "sent"
+          && dependencies.now() - Date.parse(event.updatedAt) <= 7 * 86_400_000)),
     ),
   };
 }
@@ -370,12 +555,22 @@ async function editEvent(
   dependencies: PrivateAgendaDependencies,
 ): Promise<string> {
   return withAgendaLock(userId, dependencies, agenda => {
-    const event = agenda.events.find(item => item.id === id.toUpperCase() && item.kind === "event");
+    const event = agenda.events.find(item => item.id === id.toUpperCase() && item.kind === "event" && !item.seriesId);
     if (!event) return { changed: false, value: french ? "❌ Événement introuvable dans ton agenda." : "❌ Event not found in your agenda." };
     const parsed = parseReminderAndTitle(reminderParts, event.reminderLeadMs, french);
     if ("error" in parsed) return { changed: false, value: parsed.error };
     const resolved = resolveAppointment(date, time, agenda.timezone, dependencies.now(), french);
     if ("error" in resolved) return { changed: false, value: resolved.error };
+    if (event.recurrence) {
+      const local = localDateTimeAt(resolved.epochMs, agenda.timezone);
+      if (!local || (event.recurrence.endsOn && local.date > event.recurrence.endsOn)) {
+        return { changed: false, value: french ? "❌ La prochaine occurrence doit précéder la date de fin de la répétition." : "❌ The next occurrence must be on or before the repeat end date." };
+      }
+      if (event.recurrence.frequency === "weekly" && !event.recurrence.weekdays?.includes(weekdayForLocalDate(local.date) ?? -1)) {
+        return { changed: false, value: french ? "❌ Choisis un jour inclus dans la répétition hebdomadaire." : "❌ Choose a day included in the weekly repeat." };
+      }
+      event.recurrence = { ...event.recurrence, timezone: agenda.timezone, localTime: local.time };
+    }
     event.title = parsed.title;
     event.startsAt = new Date(resolved.epochMs).toISOString();
     event.updatedAt = new Date(dependencies.now()).toISOString();
@@ -405,6 +600,9 @@ async function mutateEvent(
     const index = agenda.events.findIndex(item => item.id === id.toUpperCase());
     if (index < 0) return { changed: false, value: french ? "❌ Élément introuvable dans ton agenda." : "❌ Item not found in your agenda." };
     const event = agenda.events[index]!;
+    if (event.seriesId) {
+      return { changed: false, value: french ? "ℹ️ Une occurrence passée d’une répétition ne peut pas être modifiée ni supprimée." : "ℹ️ A past occurrence in a repeating series can't be edited or deleted." };
+    }
     if (action === "delete") {
       agenda.events.splice(index, 1);
       return { changed: true, value: french ? `🗑️ Élément \`${event.id}\` supprimé.` : `🗑️ Item \`${event.id}\` deleted.` };
@@ -686,6 +884,32 @@ async function finishReminder(
     }
     event.reminderStatus = status;
     event.updatedAt = new Date(nowMs).toISOString();
+    if (status === "sent" && event.recurrence) {
+      const occurrenceId = event.currentOccurrenceId ?? freshId(agenda.events);
+      const completed: PrivateAgendaEvent = {
+        ...event,
+        id: occurrenceId,
+        seriesId: event.id,
+        reminderStatus: "sent",
+        updatedAt: new Date(nowMs).toISOString(),
+      };
+      delete completed.recurrence;
+      delete completed.currentOccurrenceId;
+      delete completed.reminderClaimedAt;
+      agenda.events.push(completed);
+
+      const nextStart = nextRecurringStart(event.recurrence, Date.parse(event.startsAt), event.reminderLeadMs, nowMs);
+      if (nextStart === null) {
+        delete event.recurrence;
+        delete event.currentOccurrenceId;
+      } else {
+        event.startsAt = new Date(nextStart).toISOString();
+        event.reminderAt = new Date(nextStart - event.reminderLeadMs).toISOString();
+        event.reminderStatus = "pending";
+        event.currentOccurrenceId = freshId(agenda.events);
+      }
+    }
+    delete event.reminderClaimedAt;
     return { changed: true, value: undefined };
   });
 }
@@ -728,7 +952,13 @@ export async function runPrivateAgendaReminderCycle(
           ) ?? false;
           if (stillPending && hashUserId(current!.userId) === hashUserId(agenda.userId)) {
             const french = getEffectiveLanguage(null, agenda.userId) === "fr";
-            await dependencies.sendReminder(client, agenda.userId, reminderMessage(claim.event, claim.agenda.timezone, french));
+            await dependencies.sendReminder(
+              client,
+              agenda.userId,
+              reminderMessage(claim.event, claim.agenda.timezone, french),
+              claim.event.kind === "event" ? claim.event.currentOccurrenceId ?? claim.event.id : undefined,
+              french,
+            );
             sent = true;
           }
         } catch (err) {

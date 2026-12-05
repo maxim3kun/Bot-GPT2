@@ -4,6 +4,7 @@ import {
   createConversationAgendaEvent,
   createConversationReminder,
   listPendingConversationReminders,
+  buildReminderSnoozeRow,
   type PrivateAgendaDependencies,
   type PrivateAgendaData,
 } from "../src/discord/private-agenda.js";
@@ -215,10 +216,59 @@ test("Natural reminder rescheduling asks for a time instead of guessing", () => 
   );
 });
 
+test("Natural snooze requests parse an interval and preserve the reminder reference", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminderManagement("Snooze it for 10 minutes", now, "Europe/Paris", "A1B2C3"),
+    {
+      kind: "ready",
+      action: "snooze",
+      eventId: "A1B2C3",
+      titleTerms: [],
+      durationMs: 10 * 60_000,
+    },
+  );
+  assert.deepEqual(
+    parseConversationReminderManagement("Reporte le rappel du dentiste de 1 heure", now, "Europe/Paris"),
+    {
+      kind: "ready",
+      action: "snooze",
+      titleTerms: ["dentiste"],
+      durationMs: 60 * 60_000,
+    },
+  );
+  assert.deepEqual(
+    parseConversationReminderManagement("Postpone my reminder by 30 minutes", now, "Europe/Paris"),
+    {
+      kind: "ready",
+      action: "snooze",
+      titleTerms: [],
+      durationMs: 30 * 60_000,
+    },
+  );
+  assert.deepEqual(
+    parseConversationReminderManagement("Snooze my reminder", now, "Europe/Paris"),
+    { kind: "clarify", action: "snooze", reason: "interval", requestText: "Snooze my reminder" },
+  );
+});
+
 test("Private reminder cancellation button is tied to the reminder ID", () => {
   const row = buildReminderCancelRow("A1B2C3", "fr").toJSON();
   assert.equal(row.components[0]?.custom_id, "private_agenda_cancel:A1B2C3");
   assert.equal(row.components[0]?.label, "Annuler ce rappel");
+});
+
+test("Private reminder snooze buttons use owner-scoped event controls", () => {
+  const row = buildReminderSnoozeRow("A1B2C3", "fr").toJSON();
+  assert.deepEqual(
+    row.components.map(component => component.custom_id),
+    [
+      "private_agenda_snooze:A1B2C3:10m",
+      "private_agenda_snooze:A1B2C3:1h",
+      "private_agenda_snooze:A1B2C3:1d",
+    ],
+  );
+  assert.equal(row.components[0]?.label, "Reporter 10 min");
 });
 
 test("Explicit reminders ask for missing or invalid date and time instead of guessing", () => {

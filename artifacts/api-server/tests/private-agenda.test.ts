@@ -6,6 +6,7 @@ import {
   handlePrivateAgendaCommand,
   handlePrivateTimerCommand,
   reschedulePrivateAgendaReminder,
+  snoozePrivateAgendaReminder,
   runPrivateAgendaReminderCycle,
   type PrivateAgendaDependencies,
 } from "../src/discord/private-agenda.js";
@@ -238,12 +239,163 @@ async function assertTimerAndRestartedReminder(): Promise<void> {
   assert.equal(delivered.length, 1);
 }
 
+async function assertRecurringSeriesSnoozeAndDst(): Promise<void> {
+  const nowMs = Date.parse("2026-03-27T08:00:00.000Z");
+  const { dependencies, records, delivered } = makeDependencies(nowMs);
+  let clock = nowMs;
+  dependencies.now = () => clock;
+  const ownerMessage = fakeMessage("recurring-owner");
+  await handlePrivateAgendaCommand(
+    ownerMessage.message,
+    ["add", "2026-03-28", "09:00", "--remind", "0m", "--repeat", "daily", "Daily", "standup"],
+    "!",
+    dependencies,
+  );
+  const agenda = records.get("recurring-owner")!;
+  const series = agenda.events[0]!;
+  assert.equal(series.title, "Daily standup");
+  assert.equal(series.recurrence?.frequency, "daily");
+  assert.equal(series.recurrence?.timezone, "Europe/Paris");
+  assert.ok(series.currentOccurrenceId);
+
+  await handlePrivateAgendaCommand(
+    ownerMessage.message,
+    ["add", "2026-03-30", "10:00", "--repeat", "weekly", "--days", "mon,wed,fri", "--until", "2026-04-30", "Weekly", "review"],
+    "!",
+    dependencies,
+  );
+  const weekly = records.get("recurring-owner")!.events.find(event => event.title === "Weekly review")!;
+  assert.deepEqual(weekly.recurrence?.weekdays, [1, 3, 5]);
+  assert.equal(weekly.recurrence?.endsOn, "2026-04-30");
+
+  const fakeClient = { users: { fetch: async () => { throw new Error("injected sender should be used"); } } } as unknown as Client;
+  const firstOccurrenceId = series.currentOccurrenceId!;
+  const firstStart = series.startsAt;
+  clock = Date.parse("2026-03-28T08:00:00.000Z");
+  await runPrivateAgendaReminderCycle(fakeClient, new Date(clock), dependencies);
+  assert.equal(delivered.length, 1);
+  const afterFirstReminder = records.get("recurring-owner")!;
+  const next = afterFirstReminder.events.find(event => event.id === series.id)!;
+  const archived = afterFirstReminder.events.find(event => event.id === firstOccurrenceId)!;
+  assert.equal(archived.seriesId, series.id);
+  assert.equal(archived.startsAt, firstStart);
+  assert.equal(archived.reminderStatus, "sent");
+  assert.equal(next.startsAt, "2026-03-29T07:00:00.000Z", "daily recurrence stays at 09:00 across the Paris DST transition");
+  assert.equal(next.reminderStatus, "pending");
+  await runPrivateAgendaReminderCycle(fakeClient, new Date(clock), dependencies);
+  assert.equal(delivered.length, 1, "a scheduler restart cannot deliver the same occurrence twice");
+
+  assert.match(
+    await snoozePrivateAgendaReminder("another-user", firstOccurrenceId, 10 * 60_000, false, dependencies),
+    /not found|introuvable/i,
+  );
+  assert.match(
+    await snoozePrivateAgendaReminder("recurring-owner", firstOccurrenceId, 10 * 60_000, false, dependencies),
+    /snoozed|reporté/i,
+  );
+  assert.equal(records.get("recurring-owner")!.events.find(event => event.id === firstOccurrenceId)?.startsAt, firstStart);
+
+  clock += 10 * 60_000;
+  await runPrivateAgendaReminderCycle(fakeClient, new Date(clock), dependencies);
+  assert.equal(delivered.length, 2, "the archived occurrence can be snoozed without changing the next series occurrence");
+  clock += 10 * 60_000;
+  await runPrivateAgendaReminderCycle(fakeClient, new Date(clock), dependencies);
+  assert.equal(delivered.length, 2, "a snoozed notification is not delivered twice after another scheduler cycle");
+
+  const dstCases = [
+    {
+      userId: "spring-gap-user",
+      id: "A1B2C3",
+      occurrenceId: "A1B2C4",
+      title: "Skip the missing local time",
+      startsAt: "2026-03-07T07:30:00.000Z",
+      expectedNext: "2026-03-09T06:30:00.000Z",
+      cycleAt: "2026-03-07T07:30:00.000Z",
+      localTime: "02:30",
+    },
+    {
+      userId: "fall-fold-user",
+      id: "B1C2D3",
+      occurrenceId: "B1C2D4",
+      title: "Skip the repeated local time",
+      startsAt: "2026-10-31T05:30:00.000Z",
+      expectedNext: "2026-11-02T06:30:00.000Z",
+      cycleAt: "2026-10-31T05:30:00.000Z",
+      localTime: "01:30",
+    },
+    {
+      userId: "ended-series-user",
+      id: "C1D2E3",
+      occurrenceId: "C1D2E4",
+      title: "Stop at the local end date",
+      startsAt: "2026-03-07T14:00:00.000Z",
+      expectedNext: null,
+      cycleAt: "2026-03-07T14:00:00.000Z",
+      localTime: "09:00",
+      endsOn: "2026-03-07",
+    },
+  ];
+  for (const item of dstCases) {
+    const dstState = makeDependencies(Date.parse(item.cycleAt));
+    dstState.records.set(item.userId, {
+      userId: item.userId,
+      timezone: "America/New_York",
+      updatedAt: new Date(nowMs).toISOString(),
+      events: [{
+        id: item.id,
+        currentOccurrenceId: item.occurrenceId,
+        kind: "event",
+        title: item.title,
+        startsAt: item.startsAt,
+        reminderAt: item.startsAt,
+        reminderLeadMs: 0,
+        reminderStatus: "pending",
+        recurrence: {
+          frequency: "daily",
+          timezone: "America/New_York",
+          localTime: item.localTime,
+          ...(item.endsOn ? { endsOn: item.endsOn } : {}),
+        },
+        createdAt: item.startsAt,
+        updatedAt: item.startsAt,
+      }],
+    });
+    await runPrivateAgendaReminderCycle(fakeClient, new Date(item.cycleAt), dstState.dependencies);
+    assert.equal(dstState.delivered.length, 1);
+    const updatedSeries = dstState.records.get(item.userId)?.events.find(event => event.id === item.id);
+    if (item.expectedNext) {
+      assert.equal(updatedSeries?.startsAt, item.expectedNext);
+    } else {
+      assert.equal(updatedSeries?.recurrence, undefined, "a series ends after its final local calendar date");
+      assert.equal(updatedSeries?.reminderStatus, "sent");
+    }
+    await runPrivateAgendaReminderCycle(fakeClient, new Date(item.cycleAt), dstState.dependencies);
+    assert.equal(dstState.delivered.length, 1, "nonexistent or ambiguous wall times do not create duplicate occurrences");
+  }
+
+  const historyBeforeEdit = records.get("recurring-owner")!.events.find(event => event.id === firstOccurrenceId)!.startsAt;
+  await handlePrivateAgendaCommand(
+    ownerMessage.message,
+    ["edit", series.id, "2026-03-29", "09:30", "Daily standup moved"],
+    "!",
+    dependencies,
+  );
+  const afterEdit = records.get("recurring-owner")!;
+  assert.equal(afterEdit.events.find(event => event.id === firstOccurrenceId)?.startsAt, historyBeforeEdit);
+  assert.equal(afterEdit.events.find(event => event.id === series.id)?.startsAt, "2026-03-29T07:30:00.000Z");
+  await handlePrivateAgendaCommand(ownerMessage.message, ["delete", series.id], "!", dependencies);
+  const afterDelete = records.get("recurring-owner")!;
+  assert.equal(afterDelete.events.some(event => event.id === series.id), false);
+  assert.equal(afterDelete.events.find(event => event.id === firstOccurrenceId)?.startsAt, historyBeforeEdit);
+}
+
 async function main(): Promise<void> {
   assertTimezoneConversion();
   assertEncryptedPersistencePrimitives();
   await assertPrivateCrudAndIsolation();
   await assertTimerAndRestartedReminder();
-  console.log("private agenda: time zones, DST, private CRUD, user isolation, storage failure, timers, restart delivery, and duplicate prevention passed");
+  await assertRecurringSeriesSnoozeAndDst();
+  console.log("private agenda: recurrence, DST, private CRUD, user isolation, snoozes, restart delivery, and duplicate prevention passed");
 }
 
 void main().catch(error => {
