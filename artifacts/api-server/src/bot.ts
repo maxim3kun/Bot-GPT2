@@ -36,7 +36,7 @@ import { handleNewCommand } from "./discord/new-commands";
 import { handleFood, handleFoodRate, handleFoodVisionButton } from "./discord/food";
 import { handleUnknownCommand, checkCommandBlock, sendBlockedMessage } from "./discord/command-suggest";
 import { getSuggestPref } from "./discord/suggest-prefs";
-import { getAiTimezone, isMongoConnected, getDbStats, saveAiTimezone } from "./lib/db";
+import { getAiTimezone, getUserProfileVisibility, isMongoConnected, getDbStats, saveAiTimezone } from "./lib/db";
 import { setBotStats, getGroqCallCount } from "./lib/bot-stats";
 import { getStoreStats, setBrandApproval, addBrandToStore, removeBrandFromStore } from "./discord/logo-brand-store";
 import { loadDynamicBrands } from "./discord/logo-brands";
@@ -4077,6 +4077,12 @@ export function startBot(): void {
           const isSelf = target.id === message.author.id;
           const lang = getEffectiveLanguage(message.guildId, isSelf ? message.author.id : target.id);
           const questData = getUserQuestData(target.id);
+          let profileVisibility: { quests: boolean; games: boolean } = { quests: false, games: false };
+          try {
+            profileVisibility = await getUserProfileVisibility(target.id);
+          } catch (err) {
+            logger.warn({ err, guildId: message.guildId }, "Could not load player profile visibility preferences");
+          }
           let style = null;
           let bannerAttachment = null;
           try {
@@ -4117,6 +4123,7 @@ export function startBot(): void {
             quests: questData,
             casino: casinoStats,
             casinoStatsState,
+            profileVisibility,
             style: style ?? undefined,
           });
 

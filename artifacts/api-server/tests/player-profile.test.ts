@@ -68,6 +68,68 @@ test("player card explains missing quests and avoids inventing unavailable game 
   assert.ok(embed.fields?.find(field => field.name.includes("DISCORD"))?.value.includes("No server join date"));
 });
 
+test("hidden quest stats are omitted without leaking quest badges or XP", () => {
+  const embed = buildPlayerProfileEmbed({
+    displayName: "Player",
+    avatarUrl: "https://cdn.discordapp.com/avatars/3/avatar.png",
+    language: "en",
+    languageLabel: "🇬🇧 English",
+    isSelf: false,
+    accountCreatedAt: new Date("2025-01-01T00:00:00.000Z"),
+    guildJoinedAt: null,
+    guildName: "Server",
+    quests: {
+      totalPoints: 900,
+      completedCount: 5,
+      activeCount: 2,
+      levelTitle: "Expert",
+      levelNum: 5,
+      nextThreshold: 1000,
+      progressBar: "████████░░",
+    },
+    casino: { gamesPlayed: 2, wins: 1, netCoins: 50 },
+    casinoStatsState: "available",
+    profileVisibility: { quests: false, games: true },
+  }).toJSON();
+
+  assert.doesNotMatch(embed.description ?? "", /900|1000|████/);
+  const fields = embed.fields ?? [];
+  assert.ok(!fields.some(field => field.name.includes("QUESTS")));
+  assert.ok(fields.some(field => field.name.includes("Server") && field.value.includes("2 games")));
+  const badges = fields.find(field => field.name.includes("EARNED BADGES"))?.value ?? "";
+  assert.match(badges, /First game/);
+  assert.doesNotMatch(badges, /quest/i);
+});
+
+test("hiding both stat sections omits them and their combined badges", () => {
+  const embed = buildPlayerProfileEmbed({
+    displayName: "Player",
+    avatarUrl: "https://cdn.discordapp.com/avatars/3/avatar.png",
+    language: "en",
+    languageLabel: "🇬🇧 English",
+    isSelf: false,
+    accountCreatedAt: new Date("2025-01-01T00:00:00.000Z"),
+    guildJoinedAt: null,
+    guildName: "Server",
+    quests: {
+      totalPoints: 900,
+      completedCount: 5,
+      activeCount: 2,
+      levelTitle: "Expert",
+      levelNum: 5,
+      nextThreshold: 1000,
+      progressBar: "████████░░",
+    },
+    casino: { gamesPlayed: 2, wins: 1, netCoins: 50 },
+    casinoStatsState: "available",
+    profileVisibility: { quests: false, games: false },
+  }).toJSON();
+
+  assert.doesNotMatch(embed.description ?? "", /900|1000|████/);
+  assert.deepEqual((embed.fields ?? []).map(field => field.name), ["🪪 ON DISCORD"]);
+  assert.doesNotMatch(JSON.stringify(embed), /Expert|First quest|First game|900 XP/);
+});
+
 test("equipped profile cosmetics decorate the embed and attach an animated banner", () => {
   const style = resolveProfileStyle({
     ownedItemIds: ["banner-nebula", "theme-cyber", "title-legend", "badge-crown"],

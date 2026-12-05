@@ -2,6 +2,11 @@ import { EmbedBuilder, escapeMarkdown } from "discord.js";
 import type { ResolvedProfileStyle } from "./player-profile-cosmetics.js";
 import { profileCosmeticTitle } from "./profile-cosmetics-catalog.js";
 
+export interface PlayerProfileVisibility {
+  quests?: boolean;
+  games?: boolean;
+}
+
 export interface PlayerQuestSummary {
   totalPoints: number;
   completedCount: number;
@@ -31,6 +36,7 @@ export interface PlayerProfileCardData {
   quests: PlayerQuestSummary | null;
   casino: PlayerCasinoSummary | null;
   casinoStatsState: "available" | "unavailable" | "no-server";
+  profileVisibility?: PlayerProfileVisibility;
   style?: ResolvedProfileStyle;
 }
 
@@ -43,29 +49,31 @@ export interface EarnedPlayerBadge {
 export function getEarnedPlayerBadges(data: PlayerProfileCardData): EarnedPlayerBadge[] {
   const badges: EarnedPlayerBadge[] = [];
   const fr = data.language === "fr";
+  const showQuests = data.profileVisibility?.quests !== false;
+  const showGames = data.profileVisibility?.games !== false;
 
-  if (data.quests && data.quests.completedCount >= 1) {
+  if (showQuests && data.quests && data.quests.completedCount >= 1) {
     badges.push({
       id: "first-quest",
       emoji: "🌱",
       label: fr ? "Première quête" : "First quest",
     });
   }
-  if (data.quests && data.quests.completedCount >= 5) {
+  if (showQuests && data.quests && data.quests.completedCount >= 5) {
     badges.push({
       id: "five-quests",
       emoji: "📚",
       label: fr ? "5 quêtes terminées" : "5 quests completed",
     });
   }
-  if (data.casinoStatsState === "available" && data.casino && data.casino.gamesPlayed >= 1) {
+  if (showGames && data.casinoStatsState === "available" && data.casino && data.casino.gamesPlayed >= 1) {
     badges.push({
       id: "first-game",
       emoji: "🎲",
       label: fr ? "Première partie" : "First game",
     });
   }
-  if (data.casinoStatsState === "available" && data.casino && data.casino.wins >= 5) {
+  if (showGames && data.casinoStatsState === "available" && data.casino && data.casino.wins >= 5) {
     badges.push({
       id: "five-wins",
       emoji: "🏆",
@@ -160,8 +168,10 @@ function badgesField(data: PlayerProfileCardData): string {
 
 export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuilder {
   const fr = data.language === "fr";
+  const showQuests = data.profileVisibility?.quests !== false;
+  const showGames = data.profileVisibility?.games !== false;
   const name = escapeMarkdown(data.displayName).replace(/@/g, "@\u200b");
-  const questLevel = data.quests?.levelNum ?? 1;
+  const questLevel = showQuests ? (data.quests?.levelNum ?? 1) : 1;
   const roleColor = data.roleColor && data.roleColor !== 0 ? data.roleColor : undefined;
   const color = data.style?.theme?.color
     ?? roleColor
@@ -182,29 +192,29 @@ export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuild
     .setTitle(fr ? "✦ FICHE DE JOUEUR" : "✦ PLAYER CARD")
     .setThumbnail(data.avatarUrl)
     .setDescription([
-      questProgress(data.quests, data.language),
+      ...(showQuests ? [questProgress(data.quests, data.language)] : []),
       ...(titleLine ? [titleLine] : []),
-      "",
+      ...(showQuests || titleLine ? [""] : []),
       `**${fr ? "Langue" : "Language"}** · ${data.languageLabel}`,
     ].join("\n"))
     .addFields(
-      {
+      ...(showQuests ? [{
         name: fr ? "🗺️ QUÊTES" : "🗺️ QUESTS",
         value: questField(data.quests, data.language),
         inline: true,
-      },
-      {
+      }] : []),
+      ...(showGames ? [{
         name: data.guildName
           ? `🎲 ${escapeMarkdown(data.guildName).slice(0, 80)}`
           : (fr ? "🎲 JEUX" : "🎲 GAMES"),
         value: casinoField(data.casino, data.casinoStatsState, data.language),
         inline: true,
-      },
-      {
+      }] : []),
+      ...(showQuests || showGames ? [{
         name: fr ? "🏅 BADGES GAGNÉS" : "🏅 EARNED BADGES",
         value: badgesField(data),
         inline: false,
-      },
+      }] : []),
       {
         name: fr ? "🪪 SUR DISCORD" : "🪪 ON DISCORD",
         value: [

@@ -25,6 +25,9 @@ import {
 } from "./profile-cosmetics-catalog.js";
 import { logger } from "../lib/logger.js";
 
+import { getPrefix } from "./prefix-store.js";
+import { getUserProfileVisibility, isDbReady, patchUserData } from "../lib/db.js";
+
 export interface ProfileCosmeticSnapshot {
   ownedItemIds: string[];
   equipped: Partial<Record<ProfileCosmeticSlot, string>>;
@@ -625,10 +628,65 @@ async function replyPrefix(message: Message, content: string): Promise<void> {
 
 export async function handleProfilePrefixSubcommand(message: Message, args: string[]): Promise<boolean> {
   const action = args[0]?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  if (!action || !["shop", "boutique", "inventory", "inventaire", "buy", "acheter", "equip", "equiper", "unequip", "desequiper"].includes(action)) {
+  if (!action || !["shop", "boutique", "inventory", "inventaire", "buy", "acheter", "equip", "equiper", "unequip", "desequiper", "privacy", "confidentialite", "stats", "statistiques"].includes(action)) {
     return false;
   }
   const french = getEffectiveLanguage(message.guildId, message.author.id) === "fr";
+  if (["privacy", "confidentialite", "stats", "statistiques"].includes(action)) {
+    if (!isDbReady()) {
+      await replyPrefix(message, localized(
+        french,
+        "Je ne peux pas enregistrer ce réglage pour le moment. Réessaie quand le stockage sera disponible.",
+        "I can’t save this setting right now. Try again when storage is available.",
+      ));
+      return true;
+    }
+    const visibility = await getUserProfileVisibility(message.author.id).catch(() => null);
+    if (!visibility) {
+      await replyPrefix(message, localized(
+        french,
+        "Je ne peux pas lire tes réglages de fiche pour le moment. Réessaie plus tard.",
+        "I can’t read your profile settings right now. Try again later.",
+      ));
+      return true;
+    }
+    const section = args[1]?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const value = args[2]?.toLowerCase();
+    const sectionKey = ["quests", "quest", "quetes", "quête", "questes"].includes(section ?? "")
+      ? "quests"
+      : ["games", "game", "jeux", "jeu"].includes(section ?? "")
+        ? "games"
+        : null;
+    const enabled = ["on", "show", "visible", "oui", "yes"].includes(value ?? "")
+      ? true
+      : ["off", "hide", "hidden", "masque", "masquer", "non", "no"].includes(value ?? "")
+        ? false
+        : null;
+    if (sectionKey && enabled !== null) {
+      const saved = await patchUserData(message.author.id, {
+        profileVisibility: sectionKey === "quests" ? { quests: enabled } : { games: enabled },
+      });
+      await replyPrefix(message, saved
+        ? localized(
+          french,
+          `${sectionKey === "quests" ? "Quêtes" : "Jeux"} : ${enabled ? "visibles" : "masquées"} sur ta fiche publique.`,
+          `${sectionKey === "quests" ? "Quests" : "Games"}: ${enabled ? "shown" : "hidden"} on your public card.`,
+        )
+        : localized(
+          french,
+          "Le réglage n’a pas pu être enregistré. Réessaie plus tard.",
+          "The setting could not be saved. Try again later.",
+        ));
+      return true;
+    }
+    const usage = localized(
+      french,
+      `Stats de ta fiche (visibles par défaut) : quêtes ${visibility.quests ? "visibles" : "masquées"}, jeux ${visibility.games ? "visibles" : "masqués"}.\nUsage : \`${getPrefix(message.guildId)}profile privacy quests|games on|off\`.`,
+      `Your card stats (shown by default): quests ${visibility.quests ? "shown" : "hidden"}, games ${visibility.games ? "shown" : "hidden"}.\nUsage: \`${getPrefix(message.guildId)}profile privacy quests|games on|off\`.`,
+    );
+    await replyPrefix(message, usage);
+    return true;
+  }
   if (action === "shop" || action === "boutique") {
     const shopMessage = await message.reply(await buildProfileCosmeticShopPayload(
       message.author.id,

@@ -103,9 +103,18 @@ export interface UserData {
   discordId?: string;
   userLang?: string;
   questProfile?: Record<string, unknown>;
+  profileVisibility?: {
+    quests?: boolean;
+    games?: boolean;
+  };
   suggestPref?: boolean;
   birthday?: { day: number; month: number; userName: string };
   likes?: LikedTrack[];
+}
+
+export interface UserProfileVisibility {
+  quests: boolean;
+  games: boolean;
 }
 
 export type PrivateAgendaReminderStatus = "pending" | "sending" | "sent" | "cancelled" | "failed";
@@ -1339,6 +1348,25 @@ export async function getUserData(discordId: string): Promise<UserData | null> {
   }
 }
 
+/** Profile statistics are public by default; fail explicitly if preferences cannot be read. */
+export async function getUserProfileVisibility(discordId: string): Promise<UserProfileVisibility> {
+  if (!usersCol || !encKey) {
+    throw new Error("Profile visibility storage is unavailable");
+  }
+  try {
+    const doc = await usersCol.findOne({ _id: hashUserId(discordId) });
+    if (!doc) return { quests: true, games: true };
+    const data = JSON.parse(decrypt(doc.encryptedData)) as UserData;
+    return {
+      quests: data.profileVisibility?.quests !== false,
+      games: data.profileVisibility?.games !== false,
+    };
+  } catch (err) {
+    logger.error({ err }, "getUserProfileVisibility failed");
+    throw new Error("Profile visibility preferences could not be read");
+  }
+}
+
 export async function upsertUserData(discordId: string, data: UserData): Promise<boolean> {
   if (!usersCol || !encKey) return false;
   try {
@@ -1380,6 +1408,12 @@ export async function patchUserData(discordId: string, patch: Partial<UserData>)
     try {
       const existing = (await getUserData(discordId)) ?? {};
       const merged: UserData = { ...existing, ...patch };
+      if (patch.profileVisibility) {
+        merged.profileVisibility = {
+          ...existing.profileVisibility,
+          ...patch.profileVisibility,
+        };
+      }
       return await upsertUserData(discordId, merged);
     } catch (err) {
       logger.error({ err }, "patchUserData failed");
