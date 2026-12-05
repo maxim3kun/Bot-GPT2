@@ -81,6 +81,10 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - Les anciens compteurs « Coins Earned » du Shell Game restent des statistiques historiques; les soldes du nouveau portefeuille commencent à zéro.
 - `pnpm --filter @workspace/api-server run test:casino` vérifie les soldes, les récompenses quotidiennes, les tips, la boutique, les règles de jeu, les commandes et les résultats visibles des animations.
 
+### Profil joueur
+- `!profile [@membre]` — fiche avec avatar Discord, progression XP et quêtes, statistiques de jeux limitées au serveur, langue et dates Discord
+- Le profil ne révèle ni le solde global ni les préférences privées de rappel; `!quest profile` reste la fiche détaillée des quêtes.
+
 ### Musique (Suno AI)
 - `!music generator <prompt>` — génère une chanson
 - `!music prompt` — exemples de prompts

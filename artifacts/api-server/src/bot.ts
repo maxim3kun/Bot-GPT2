@@ -12,7 +12,9 @@ import { startKaraoke, stopKaraoke, setGuildKaraokeSource, getGuildKaraokeSource
 import { addToPlaylist, removePlaylist, listPlaylists, showPlaylist, playPlaylist } from "./discord/playlist";
 import { generateMusicTrack, handleSunoBalanceCommand } from "./discord/music-generation-commands.js";
 import { handleBirthday, startBirthdayScheduler } from "./discord/birthdays";
-import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, MAX_WEEKLY_QUEST_REMINDERS, buildQuestCommandHelp } from "./discord/quests";
+import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, buildQuestCommandHelp } from "./discord/quests";
+import { getCasinoUserStats } from "./discord/casino-store.js";
+import { buildPlayerProfileEmbed } from "./discord/player-profile.js";
 import { shazam } from "./discord/shazam";
 import { registerSlashCommands } from "./discord/slash";
 import { getPrefix } from "./discord/prefix-store";
@@ -4024,95 +4026,39 @@ export function startBot(): void {
         // ── Profile ───────────────────────────────────────────────────────────────
         case "profile":
         case "profil": {
-          const target = message.mentions.users.first() ?? message.author;
+          const targetMember = message.mentions.members?.first() ?? null;
+          const target = targetMember?.user ?? message.mentions.users.first() ?? message.author;
           const isSelf = target.id === message.author.id;
-
           const lang = getEffectiveLanguage(message.guildId, isSelf ? message.author.id : target.id);
-          const langLabel = USER_LANG_LABELS[lang] ?? "🇬🇧 English";
-
           const questData = getUserQuestData(target.id);
-          const displayName = target.displayName ?? target.username;
-          const level = questData?.levelNum ?? 1;
-
-          // Expression & color evolve with level (DiceBear avataaars)
-          const MII_FACES: Record<number, { mouth: string; eyes: string; eyebrows: string }> = {
-            1: { mouth: "sad",     eyes: "cry",     eyebrows: "sadConcernedNatural"  },
-            2: { mouth: "serious", eyes: "default",  eyebrows: "defaultNatural"       },
-            3: { mouth: "default", eyes: "default",  eyebrows: "defaultNatural"       },
-            4: { mouth: "smile",   eyes: "squint",   eyebrows: "defaultNatural"       },
-            5: { mouth: "smile",   eyes: "happy",    eyebrows: "raisedExcited"        },
-            6: { mouth: "twinkle", eyes: "happy",    eyebrows: "raisedExcited"        },
-            7: { mouth: "twinkle", eyes: "happy",    eyebrows: "raisedExcitedNatural" },
-            8: { mouth: "twinkle", eyes: "hearts",   eyebrows: "raisedExcited"        },
-            9: { mouth: "twinkle", eyes: "hearts",   eyebrows: "raisedExcited"        },
-          };
-          const LEVEL_COLORS: Record<number, number> = {
-            1: 0x7f8c8d, 2: 0x95a5a6,
-            3: 0x3498db, 4: 0x2980b9,
-            5: 0x2ecc71, 6: 0x27ae60,
-            7: 0xf1c40f, 8: 0xe67e22,
-            9: 0x9b59b6,
-          };
-          const face = MII_FACES[level] ?? MII_FACES[1]!;
-          const embedColor = LEVEL_COLORS[level] ?? 0x9b59b6;
-
-          const miiUrl = [
-            `https://api.dicebear.com/9.x/avataaars/png`,
-            `?seed=${target.id}`,
-            `&backgroundColor=b6e3f4,c0aede,d1d4f9,ffdfbf,ffd5dc`,
-            `&radius=50&size=256`,
-            `&mouth=${face.mouth}`,
-            `&eyes=${face.eyes}`,
-            `&eyebrows=${face.eyebrows}`,
-          ].join("");
-
-          const embed = new EmbedBuilder()
-            .setTitle(`🎮 ${displayName}'s Profile`)
-            .setColor(embedColor)
-            .setThumbnail(miiUrl);
-
-          if (questData) {
-            // XP progress bar
-            if (questData.progressBar && questData.nextThreshold !== null) {
-              embed.setDescription(
-                `\`[${questData.progressBar}]\` **${questData.totalPoints}** / ${questData.nextThreshold} XP`,
-              );
-            } else {
-              embed.setDescription("🌌 **Max level reached! You are Transcendent!**");
+          let casinoStats = null;
+          let casinoStatsState: "available" | "unavailable" | "no-server" = "no-server";
+          if (message.guildId) {
+            try {
+              casinoStats = await getCasinoUserStats(message.guildId, target.id);
+              casinoStatsState = "available";
+            } catch (err) {
+              logger.warn({ err, guildId: message.guildId }, "Could not load public profile game statistics");
+              casinoStatsState = "unavailable";
             }
-            embed.addFields(
-              { name: "🏅 Level", value: `${questData.levelTitle} (Lv. ${questData.levelNum})`, inline: true },
-              { name: "⚡ Total XP", value: `${questData.totalPoints} pts`, inline: true },
-              { name: "\u200b", value: "\u200b", inline: true },
-              { name: "✅ Quests done", value: `${questData.completedCount}`, inline: true },
-              { name: "📋 Active", value: `${questData.activeCount}`, inline: true },
-              { name: "\u200b", value: "\u200b", inline: true },
-              { name: "💬 Reminder mode", value: questData.bullying ? "🔥 Bully mode" : "🕊️ Normal", inline: true },
-              {
-                name: "🔔 Reminders",
-                value: questData.reminderActive
-                  ? `Active (up to ${MAX_WEEKLY_QUEST_REMINDERS} per week, varied times)`
-                  : "Disabled or not configured",
-                inline: true,
-              },
-              { name: "\u200b", value: "\u200b", inline: true },
-            );
-          } else {
-            embed.setDescription("No quest data yet — start your journey with `!quest start`! 🚀");
           }
 
-          embed.addFields(
-            { name: "🌐 Language", value: langLabel, inline: true },
-            {
-              name: "📅 Member since",
-              value: questData ? new Date(questData.createdAt).toLocaleDateString(lang) : "—",
-              inline: true,
-            },
-          );
+          const embed = buildPlayerProfileEmbed({
+            displayName: target.displayName ?? target.username,
+            avatarUrl: target.displayAvatarURL({ size: 512 }),
+            language: lang,
+            languageLabel: USER_LANG_LABELS[lang] ?? "🇬🇧 English",
+            isSelf,
+            accountCreatedAt: target.createdAt,
+            guildJoinedAt: targetMember?.joinedAt ?? null,
+            guildName: message.guild?.name ?? null,
+            roleColor: targetMember?.displayColor,
+            quests: questData,
+            casino: casinoStats,
+            casinoStatsState,
+          });
 
-          embed.setFooter({ text: isSelf ? "Use !language [en|fr|es|de|pt|it|ja|nl|ru|pl|tr] to change your language" : `Viewing ${displayName}'s profile` });
-
-          await message.reply({ embeds: [embed] });
+          await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
           break;
         }
 

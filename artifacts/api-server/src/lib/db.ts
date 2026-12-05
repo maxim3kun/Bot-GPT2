@@ -632,6 +632,7 @@ export async function connectDb(): Promise<void> {
     casinoRolePurchasesCol = db.collection<CasinoRolePurchaseDoc>("casino_role_purchases");
     await casinoGamesCol.createIndex({ guildId: 1, status: 1, updatedAt: -1 });
     await casinoGamesCol.createIndex({ userId: 1, status: 1, game: 1 });
+    await casinoGamesCol.createIndex({ guildId: 1, userId: 1, status: 1 });
     await casinoRolePurchasesCol.createIndex({ guildId: 1, userId: 1, status: 1 });
     await logoBrandsCol.createIndex({ tier: 1, approved: 1 });
     await usersCol.createIndex({ birthdayDay: 1, birthdayMonth: 1 }, { sparse: true });

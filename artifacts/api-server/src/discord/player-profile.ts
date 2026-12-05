@@ -1,0 +1,159 @@
+import { EmbedBuilder, escapeMarkdown } from "discord.js";
+
+export interface PlayerQuestSummary {
+  totalPoints: number;
+  completedCount: number;
+  activeCount: number;
+  levelTitle: string;
+  levelNum: number;
+  nextThreshold: number | null;
+  progressBar: string;
+}
+
+export interface PlayerCasinoSummary {
+  gamesPlayed: number;
+  wins: number;
+  netCoins: number;
+}
+
+export interface PlayerProfileCardData {
+  displayName: string;
+  avatarUrl: string;
+  language: string;
+  languageLabel: string;
+  isSelf: boolean;
+  accountCreatedAt: Date;
+  guildJoinedAt: Date | null;
+  guildName: string | null;
+  roleColor?: number;
+  quests: PlayerQuestSummary | null;
+  casino: PlayerCasinoSummary | null;
+  casinoStatsState: "available" | "unavailable" | "no-server";
+}
+
+const LEVEL_PALETTE = [
+  0x64748b,
+  0x3b82f6,
+  0x06b6d4,
+  0x10b981,
+  0x84cc16,
+  0xeab308,
+  0xf97316,
+  0xec4899,
+  0xa855f7,
+];
+
+function localizedDate(date: Date, language: string): string {
+  return date.toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function number(value: number, language: string): string {
+  return value.toLocaleString(language);
+}
+
+function questProgress(data: PlayerQuestSummary | null, language: string): string {
+  const fr = language === "fr";
+  if (!data) {
+    return fr
+      ? "Ta progression commencera quand tu créeras tes premières quêtes avec `!quest start`."
+      : "Your progress starts when you create your first quests with `!quest start`.";
+  }
+  if (data.nextThreshold === null) {
+    return fr
+      ? `**${number(data.totalPoints, language)} XP** · niveau maximum atteint`
+      : `**${number(data.totalPoints, language)} XP** · maximum level reached`;
+  }
+  return [
+    `\`${data.progressBar}\``,
+    `**${number(data.totalPoints, language)} / ${number(data.nextThreshold, language)} XP**`,
+    `${fr ? "Niveau" : "Level"} ${data.levelNum} · ${data.levelTitle}`,
+  ].join("\n");
+}
+
+function questField(data: PlayerQuestSummary | null, language: string): string {
+  const fr = language === "fr";
+  if (!data) return fr ? "Aucune quête créée" : "No quests created yet";
+  return [
+    `${fr ? "Terminées" : "Completed"}  **${number(data.completedCount, language)}**`,
+    `${fr ? "En cours" : "Active"}  **${number(data.activeCount, language)}**`,
+  ].join("\n");
+}
+
+function casinoField(
+  data: PlayerCasinoSummary | null,
+  state: PlayerProfileCardData["casinoStatsState"],
+  language: string,
+): string {
+  const fr = language === "fr";
+  if (state === "no-server") {
+    return fr ? "Les statistiques de jeux s’affichent dans un serveur." : "Game stats are shown inside a server.";
+  }
+  if (state === "unavailable") {
+    return fr ? "Statistiques temporairement indisponibles." : "Stats are temporarily unavailable.";
+  }
+  if (!data || data.gamesPlayed === 0) {
+    return fr ? "Aucune partie terminée sur ce serveur." : "No completed games on this server.";
+  }
+  const winRate = Math.round((data.wins / data.gamesPlayed) * 100);
+  const net = `${data.netCoins > 0 ? "+" : ""}${number(data.netCoins, language)}`;
+  return [
+    `${number(data.gamesPlayed, language)} ${fr ? "parties" : "games"} · ${number(data.wins, language)} ${fr ? "victoires" : "wins"}`,
+    `${winRate}% ${fr ? "de victoires" : "win rate"}`,
+    `${net} ${fr ? "pièces nettes" : "net coins"}`,
+  ].join("\n");
+}
+
+export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuilder {
+  const fr = data.language === "fr";
+  const name = escapeMarkdown(data.displayName).replace(/@/g, "@\u200b");
+  const questLevel = data.quests?.levelNum ?? 1;
+  const roleColor = data.roleColor && data.roleColor !== 0 ? data.roleColor : undefined;
+  const color = roleColor ?? LEVEL_PALETTE[Math.min(LEVEL_PALETTE.length - 1, questLevel - 1)]!;
+  const memberLine = data.guildJoinedAt
+    ? `${fr ? "Sur ce serveur" : "On this server"} · ${localizedDate(data.guildJoinedAt, data.language)}`
+    : fr
+      ? "Pas de date d’arrivée sur ce serveur"
+      : "No server join date";
+
+  return new EmbedBuilder()
+    .setColor(color)
+    .setAuthor({ name, iconURL: data.avatarUrl })
+    .setTitle(fr ? "✦ FICHE DE JOUEUR" : "✦ PLAYER CARD")
+    .setThumbnail(data.avatarUrl)
+    .setDescription([
+      questProgress(data.quests, data.language),
+      "",
+      `**${fr ? "Langue" : "Language"}** · ${data.languageLabel}`,
+    ].join("\n"))
+    .addFields(
+      {
+        name: fr ? "🗺️ QUÊTES" : "🗺️ QUESTS",
+        value: questField(data.quests, data.language),
+        inline: true,
+      },
+      {
+        name: data.guildName
+          ? `🎲 ${escapeMarkdown(data.guildName).slice(0, 80)}`
+          : (fr ? "🎲 JEUX" : "🎲 GAMES"),
+        value: casinoField(data.casino, data.casinoStatsState, data.language),
+        inline: true,
+      },
+      {
+        name: fr ? "🪪 SUR DISCORD" : "🪪 ON DISCORD",
+        value: [
+          `${fr ? "Compte créé" : "Account created"} · ${localizedDate(data.accountCreatedAt, data.language)}`,
+          memberLine,
+        ].join("\n"),
+        inline: false,
+      },
+    )
+    .setFooter({
+      text: data.isSelf
+        ? (fr
+          ? "Le solde global reste privé · Change ta langue avec !language"
+          : "Global wallet balance stays private · Change language with !language")
+        : (fr
+          ? "Solde global privé · Stats de jeux limitées à ce serveur"
+          : "Global wallet balance is private · Game stats are server-only"),
+    });
+}

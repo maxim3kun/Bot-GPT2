@@ -990,6 +990,14 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
     case "general":
       embed.setTitle({ en: "🌐 General & Fun", fr: "🌐 Général & Fun", es: "🌐 General & Diversión", de: "🌐 Allgemein & Spaß", pt: "🌐 Geral & Diversão", it: "🌐 Generale & Divertimento" }[tl] ?? "🌐 General");
       embed.addFields(
+        { name: `\`${p}profile [@member]\``, value: {
+          en: "A styled player card with quest progress, this server's game stats, language and Discord dates. Global coin balance stays private.",
+          fr: "Une fiche stylée avec ta progression, tes stats de jeu sur ce serveur, ta langue et tes dates Discord. Le solde global reste privé.",
+          es: "Una ficha de jugador con progreso, estadísticas de juegos de este servidor, idioma y fechas de Discord. El saldo global sigue siendo privado.",
+          de: "Eine Spielerkarte mit Questfortschritt, Spielstatistik dieses Servers, Sprache und Discord-Daten. Das globale Guthaben bleibt privat.",
+          pt: "Um perfil estilizado com progresso, estatísticas de jogos deste servidor, idioma e datas do Discord. O saldo global continua privado.",
+          it: "Una scheda giocatore con progressi, statistiche di gioco di questo server, lingua e date Discord. Il saldo globale resta privato.",
+        }[tl] ?? "A styled player card with progress and server game stats; global balance stays private." },
         { name: `\`${p}say <msg>\``, value: { en: "Make the bot say something (deletes your message).", fr: "Fait dire quelque chose au bot (supprime ton message).", es: "Hace que el bot diga algo (borra tu mensaje).", de: "Lässt den Bot etwas sagen (löscht deine Nachricht).", pt: "Faz o bot dizer algo (apaga sua mensagem).", it: "Fa dire qualcosa al bot (cancella il tuo messaggio)." }[tl] ?? "" },
         { name: `\`${p}poll <${args.question}> | opt1 | opt2\``, value: { en: "Create a poll with up to 9 options.", fr: "Créer un sondage avec jusqu'à 9 options.", es: "Crear una encuesta con hasta 9 opciones.", de: "Erstelle eine Umfrage mit bis zu 9 Optionen.", pt: "Criar uma enquete com até 9 opções.", it: "Crea un sondaggio con fino a 9 opzioni." }[tl] ?? "" },
         { name: `\`${p}joke\`  \`${p}compliment\`  \`${p}hug\`  \`${p}encouragement\``, value: { en: "Fun responses. Append a lang code: `!joke fr`, `!joke ja`, `!joke ru`, `!joke nl`…", fr: "Réponses fun. Ajoute un code langue : `!joke fr`, `!joke ja`, `!joke ru`…", es: "Respuestas divertidas. Añade código de idioma: `!joke fr`, `!joke ja`, `!joke ru`…", de: "Spaßige Antworten. Sprachkürzel anhängen: `!joke fr`, `!joke ja`, `!joke ru`…", pt: "Respostas divertidas. Adicione o código do idioma: `!joke fr`, `!joke ja`, `!joke ru`…", it: "Risposte divertenti. Aggiungi il codice lingua: `!joke fr`, `!joke ja`, `!joke ru`…" }[tl] ?? "" },
