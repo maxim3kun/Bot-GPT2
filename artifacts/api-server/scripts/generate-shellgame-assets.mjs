@@ -518,7 +518,8 @@ async function generateFinalPng(W, H, finalCupXs, slotPositions, style) {
 
 // ── Reveal GIF ────────────────────────────────────────────────────────────────
 
-// positions here are the FINAL cup X positions (after shuffle) — also used as slot labels
+// positions here map original cup identities to their FINAL X positions.
+// revealCupIdx is an original cup identity; slot labels stay fixed separately.
 async function generateRevealGif(numCups, W, H, positions, revealCupIdx, hasBall, glowType, style) {
   const LIFT_FRAMES = 10, HOLD_FRAMES = 6, FRAME_DELAY = 50;
   // Slot positions for the reveal = the final resting positions of the cups

@@ -59,7 +59,7 @@
     "test:crypto-strategy": "esbuild tests/crypto-strategy.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/crypto-strategy.test.mjs && node node_modules/.cache/crypto-strategy.test.mjs",
     "test:crypto-autopilot": "esbuild tests/crypto-paper-autopilot.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/crypto-paper-autopilot.test.mjs && node node_modules/.cache/crypto-paper-autopilot.test.mjs",
     "test:crypto-live-connection": "esbuild tests/binance-live-connection.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/binance-live-connection.test.mjs && node node_modules/.cache/binance-live-connection.test.mjs",
-    "test:casino": "esbuild tests/game-economy.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/game-economy.test.mjs && node node_modules/.cache/game-economy.test.mjs && node tests/shellgame-animation-manifest.test.mjs && pnpm run test:slash-registration",
+    "test:casino": "esbuild tests/game-economy.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/game-economy.test.mjs && node node_modules/.cache/game-economy.test.mjs && esbuild tests/shellgame-logic.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/shellgame-logic.test.mjs && node node_modules/.cache/shellgame-logic.test.mjs && node tests/shellgame-animation-manifest.test.mjs && pnpm run test:slash-registration",
     "test:images": "node tests/run-images.mjs",
     "test:improvements": "node tests/run-bot-improvements.mjs",
     "test:quests": "node tests/run-quests-language.mjs",

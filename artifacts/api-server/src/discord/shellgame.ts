@@ -30,6 +30,7 @@ import {
   updateCasinoGame,
 } from "./casino-store.js";
 import { recoverOrphanedShellGame } from "./casino.js";
+import { shellGameRevealAssetFilename } from "./shellgame-logic.js";
 
 // ── Asset paths ───────────────────────────────────────────────────────────────
 
@@ -559,7 +560,7 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
       logger.error({ err, gameId: session.gameId }, "shellgame: timeout refund failed");
     }
 
-    const revealGif = await loadFile(path.join(animationDir, `reveal_lose_${winningCup}.gif`));
+    const revealGif = await loadFile(path.join(animationDir, shellGameRevealAssetFilename("lose")));
     const revealFiles = revealGif ? [{ attachment: revealGif, name: "reveal.gif" }] : [];
     try {
       await interaction.editReply({
@@ -596,7 +597,7 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
       logger.error({ err, gameId: session.gameId }, "shellgame: win payout settlement failed");
     }
 
-    const revealGif = await loadFile(path.join(animationDir, `reveal_win_${winningCup}.gif`));
+    const revealGif = await loadFile(path.join(animationDir, shellGameRevealAssetFilename("win")));
     const revealFiles = revealGif ? [{ attachment: revealGif, name: "reveal.gif" }] : [];
     try {
       await interaction.editReply({
@@ -639,7 +640,7 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
     // Step 2: After 1.5s, reveal the winning cup with ball
     await new Promise(r => setTimeout(r, 1500));
 
-    const revealGif = await loadFile(path.join(animationDir, `reveal_lose_${winningCup}.gif`));
+    const revealGif = await loadFile(path.join(animationDir, shellGameRevealAssetFilename("lose")));
     const revealFiles = revealGif ? [{ attachment: revealGif, name: "reveal.gif" }] : [];
     try {
       await interaction.editReply({
