@@ -121,6 +121,7 @@ import { handleTierlistButton } from "./discord/tierlist.js";
 import { handleBlindtestButton, handleBlindtestMessage } from "./discord/blindtest.js";
 import { handleMgButton } from "./discord/milliongame.js";
 import { startShellGame, handleShellGameButton, showShellGameStats, handleAnimationTest } from "./discord/shellgame.js";
+import { handleCasinoButton, handleCasinoCommand } from "./discord/casino.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
 import { handleMessageLookupConsentReply, handleMessageLookupRequest } from "./discord/ai-message-retrieval.js";
 import { handleDirectMessageRequest } from "./discord/direct-message-request.js";
@@ -1075,7 +1076,8 @@ export function startBot(): void {
     const failureBefore = getModuleLastFailureAt(commandModule);
 
     try {
-      if (interaction.commandName === "crypto") {
+      if (interaction.commandName === "crypto"
+        || (interaction.commandName === "casino" && ["solde", "quotidien"].includes(interaction.options.getSubcommand()))) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       } else {
         await interaction.deferReply();
@@ -1638,6 +1640,11 @@ export function startBot(): void {
           }
           break;
         }
+
+        case "casino": {
+          await handleCasinoCommand(interaction);
+          break;
+        }
       }
       if (getModuleLastFailureAt(commandModule) === failureBefore) {
         recordModuleSuccess(commandModule, moduleDependencyForCommand(interaction.commandName, []));
@@ -1891,6 +1898,19 @@ export function startBot(): void {
       try { await handleShellGameButton(interaction); } catch (err) {
         logger.error({ err }, "shellgame button error");
         await interaction.reply({ content: "❌ Something went wrong.", ephemeral: true }).catch(() => null);
+      }
+      return;
+    }
+
+    if (interaction.customId.startsWith("casino:blackjack:")) {
+      try { await handleCasinoButton(interaction); } catch (err) {
+        logger.error({ err }, "casino button error");
+        const errorReply = { content: "La partie n’a pas pu être mise à jour. Réessaie ou consulte `/casino solde`.", ephemeral: true };
+        if (interaction.deferred || interaction.replied) {
+          await interaction.followUp(errorReply).catch(() => null);
+        } else {
+          await interaction.reply(errorReply).catch(() => null);
+        }
       }
       return;
     }

@@ -662,7 +662,7 @@ export function buildHelpEmbed(lang: HelpLanguage, page: HelpPage, prefix = "!")
     embed.addFields(
       {
         name: sections.games,
-        value: `\`${p}minesweeper\` · \`${p}geo\` · \`${p}trivia\`\n\`${p}${hangmanCommand}\` · \`${p}connect4\` · \`${p}guessnumber\`\n\`${p}guessthelogo\` · \`${p}tierlist\` · \`${p}blindtest\`\n\`/shellgame\``,
+        value: `\`${p}minesweeper\` · \`${p}geo\` · \`${p}trivia\`\n\`${p}${hangmanCommand}\` · \`${p}connect4\` · \`${p}guessnumber\`\n\`${p}guessthelogo\` · \`${p}tierlist\` · \`${p}blindtest\`\n\`/casino\` · \`/shellgame\``,
       },
       {
         name: sections.tools,
@@ -1009,6 +1009,22 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
         { name: `\`${p}guessnumber\` 🎯`, value: { en: "Guess the secret number.", fr: "Devine le nombre secret.", es: "Adivina el número secreto.", de: "Errate die geheime Zahl.", pt: "Adivinhe o número secreto.", it: "Indovina il numero segreto." }[tl] ?? "" },
         { name: `\`${p}connect4 solo|@user\` 🔴🟡`, value: { en: "Connect 4 vs bot or another player. React with 1️⃣–7️⃣ to play.", fr: "Puissance 4 contre le bot ou un joueur. Réagis 1️⃣–7️⃣.", es: "Conecta 4 contra el bot o un jugador. Reacciona 1️⃣–7️⃣.", de: "Vier gewinnt gegen Bot oder Spieler. Reagiere mit 1️⃣–7️⃣.", pt: "Conecte 4 contra bot ou jogador. Reaja com 1️⃣–7️⃣.", it: "Forza 4 contro bot o giocatore. Reagisci con 1️⃣–7️⃣." }[tl] ?? "" },
         { name: `\`${p}guessthelogo [easy|medium|hard]\` 🏷️`, value: { en: "Guess the brand logo. `!guessthelogo stop` to cancel.", fr: "Devine le logo de la marque. `!guessthelogo stop` pour annuler.", es: "Adivina el logo de la marca. `!guessthelogo stop` para cancelar.", de: "Errate das Markenlogo. `!guessthelogo stop` zum Abbrechen.", pt: "Adivinhe o logo da marca. `!guessthelogo stop` para cancelar.", it: "Indovina il logo del marchio. `!guessthelogo stop` per annullare." }[tl] ?? "" },
+        { name: "`/casino`", value: {
+          en: "Commands: `/casino solde`, `/casino quotidien`, `/casino roulette`, `/casino blackjack`, `/casino classement`. Global virtual wallet, private balance, 200 free coins daily, 5,000 max bet; no purchases, transfers or cash value. Rankings are server-only.",
+          fr: "Commandes : `/casino solde`, `/casino quotidien`, `/casino roulette`, `/casino blackjack`, `/casino classement`. Portefeuille global virtuel, solde privé, 200 pièces gratuites par jour, mise max. 5 000; aucun achat, transfert ni valeur réelle. Classement par serveur.",
+          es: "Comandos: `/casino solde`, `/casino quotidien`, `/casino roulette`, `/casino blackjack`, `/casino classement`. Cartera virtual global, saldo privado, 200 monedas diarias y apuesta máxima de 5.000; sin compras, transferencias ni valor real. Clasificación por servidor.",
+          de: "Befehle: `/casino solde`, `/casino quotidien`, `/casino roulette`, `/casino blackjack`, `/casino classement`. Globales virtuelles Guthaben, privater Kontostand, täglich 200 Münzen, Höchsteinsatz 5.000; kein Kauf, Transfer oder Geldwert. Rangliste pro Server.",
+          pt: "Comandos: `/casino solde`, `/casino quotidien`, `/casino roulette`, `/casino blackjack`, `/casino classement`. Carteira virtual global, saldo privado, 200 moedas diárias, aposta máxima de 5.000; sem compras, transferências ou valor real. Ranking por servidor.",
+          it: "Comandi: `/casino solde`, `/casino quotidien`, `/casino roulette`, `/casino blackjack`, `/casino classement`. Portafoglio virtuale globale, saldo privato, 200 monete al giorno, puntata massima 5.000; senza acquisti, trasferimenti o valore reale. Classifica per server.",
+        }[tl] ?? "" },
+        { name: "`/shellgame [mise]`", value: {
+          en: "Follow the ball and choose a cup. Play for free or wager up to 5,000 coins; an interrupted game returns its wager.",
+          fr: "Suis la balle et choisis un gobelet. Partie gratuite ou mise jusqu’à 5 000 pièces; une partie interrompue rend sa mise.",
+          es: "Sigue la bola y elige un vaso. Gratis o con hasta 5.000 monedas; las partidas interrumpidas devuelven la apuesta.",
+          de: "Folge der Kugel und wähle einen Becher. Kostenlos oder mit bis zu 5.000 Münzen; bei Unterbrechung wird der Einsatz erstattet.",
+          pt: "Siga a bola e escolha um copo. Jogue grátis ou aposte até 5.000 moedas; partidas interrompidas devolvem a aposta.",
+          it: "Segui la pallina e scegli un bicchiere. Gratis o con una puntata fino a 5.000 monete; le partite interrotte rimborsano la puntata.",
+        }[tl] ?? "" },
       );
       break;
 

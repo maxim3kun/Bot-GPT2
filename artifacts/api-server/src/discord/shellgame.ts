@@ -17,7 +17,19 @@ import {
   type ChatInputCommandInteraction, type ButtonInteraction,
 } from "discord.js";
 import { logger } from "../lib/logger.js";
-import { sgStatsCol } from "../lib/db.js";
+import { sgStatsCol, type CasinoGameDoc } from "../lib/db.js";
+import { MAX_GAME_WAGER } from "./game-economy-logic.js";
+import {
+  CasinoStorageUnavailableError,
+  InsufficientCoinsError,
+  casinoWallet,
+  cancelAndRefundCasinoGame,
+  completeCasinoSettlement,
+  createCasinoGame,
+  recoverUserCasinoGame,
+  updateCasinoGame,
+} from "./casino-store.js";
+import { recoverOrphanedShellGame } from "./casino.js";
 
 // ── Asset paths ───────────────────────────────────────────────────────────────
 
@@ -33,6 +45,8 @@ interface SGSession {
   userId: string;
   username: string;
   guildId: string;
+  gameId: string;
+  wager: number;
   difficulty: Difficulty;
   numCups: number;
   animationDir: string;   // full path to the chosen animation folder
@@ -276,7 +290,8 @@ function buildAnimEmbed(session: SGSession): EmbedBuilder {
     .setTitle("🎩 Shell Game")
     .setDescription(
       `**${session.username}** is playing on ${DIFF_EMOJI[session.difficulty]} **${DIFF_LABEL[session.difficulty]}**\n\n` +
-      `👀 **Watch carefully!** The ball starts under **Cup 1** — follow it through the shuffle!`,
+      `👀 **Watch carefully!** The ball starts under **Cup 1** — follow it through the shuffle!` +
+      (session.wager > 0 ? `\n🪙 Mise : **${session.wager.toLocaleString("fr-FR")} pièces**` : ""),
     )
     .addFields(
       { name: "Cups",       value: `${session.numCups}`,           inline: true },
@@ -300,13 +315,17 @@ function buildChoiceEmbed(session: SGSession): EmbedBuilder {
     .setFooter({ text: "Shell Game • Only you can interact with your game" });
 }
 
-function buildWinEmbed(session: SGSession, chosen: number, reward: RewardResult): EmbedBuilder {
+function buildWinEmbed(session: SGSession, chosen: number, reward: RewardResult, coinsSettled: boolean): EmbedBuilder {
+  const wagerResult = session.wager > 0
+    ? `\n🪙 Mise gagnante : **+${session.wager.toLocaleString("fr-FR")} pièces nettes**`
+    : "";
+  const pending = coinsSettled ? "" : "\n⚠️ Le solde est temporairement indisponible; la partie sera régularisée automatiquement.";
   return new EmbedBuilder()
     .setColor(COLORS.win)
     .setTitle("🎉 You found the ball!")
     .setDescription(
       `**${session.username}** correctly chose **Cup ${chosen}**! 🏆\n\n` +
-      `**Reward:** ${reward.label}`,
+      `**Reward:** ${reward.label}${wagerResult}${pending}`,
     )
     .setImage("attachment://reveal.gif")
     .setFooter({ text: "Shell Game • Well done!" });
@@ -320,26 +339,29 @@ function buildLoseStep1Embed(session: SGSession, chosen: number): EmbedBuilder {
     .setFooter({ text: "Shell Game • Better luck next time!" });
 }
 
-function buildLoseStep2Embed(session: SGSession, chosen: number, winning: number, consolation: string): EmbedBuilder {
+function buildLoseStep2Embed(session: SGSession, chosen: number, winning: number, consolation: string, coinsSettled: boolean): EmbedBuilder {
+  const wagerResult = session.wager > 0 ? `\n🪙 Mise perdue : **${session.wager.toLocaleString("fr-FR")} pièces**.` : "";
+  const pending = coinsSettled ? "" : "\n⚠️ Le solde est temporairement indisponible; la partie sera régularisée automatiquement.";
   return new EmbedBuilder()
     .setColor(COLORS.lose)
     .setTitle("❌ Wrong cup!")
     .setDescription(
       `The ball was under **Cup ${winning}** the whole time! 🔮\n\n` +
-      `**${session.username}** chose Cup ${chosen}.\n\n` +
-      `**Consolation:** ${consolation}`,
+      `**${session.username}** chose Cup ${chosen}.${wagerResult}\n\n` +
+      `**Consolation:** ${consolation}${pending}`,
     )
     .setImage("attachment://reveal.gif")
     .setFooter({ text: "Shell Game • Keep practicing!" });
 }
 
-function buildTimeoutEmbed(session: SGSession, winning: number): EmbedBuilder {
+function buildTimeoutEmbed(session: SGSession, winning: number, refunded: boolean): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(0x747f8d)
     .setTitle("⏰ Time's up!")
     .setDescription(
       `**${session.username}** ran out of time!\n` +
-      `The ball was under **Cup ${winning}**.`,
+      `The ball was under **Cup ${winning}**.\n` +
+      (refunded ? "Ta mise a été rendue." : "⚠️ Le remboursement est en attente de la banque de pièces."),
     )
     .setImage("attachment://reveal.gif")
     .setFooter({ text: "Shell Game • React faster next time!" });
@@ -347,11 +369,11 @@ function buildTimeoutEmbed(session: SGSession, winning: number): EmbedBuilder {
 
 // ── Cup selection buttons ─────────────────────────────────────────────────────
 
-function buildCupButtons(numCups: number, disabled = false): ActionRowBuilder<ButtonBuilder>[] {
+function buildCupButtons(numCups: number, disabled = false, gameId?: string): ActionRowBuilder<ButtonBuilder>[] {
   const CUP_EMOJIS = ["1️⃣","2️⃣","3️⃣","4️⃣","5️⃣"];
   const buttons = Array.from({ length: numCups }, (_, i) =>
     new ButtonBuilder()
-      .setCustomId(`sg:cup:${i + 1}`)
+      .setCustomId(gameId ? `sg:cup:${gameId}:${i + 1}` : `sg:cup:${i + 1}`)
       .setLabel(`Cup ${i + 1}`)
       .setEmoji(CUP_EMOJIS[i]!)
       .setStyle(ButtonStyle.Primary)
@@ -381,6 +403,12 @@ export async function startShellGame(interaction: ChatInputCommandInteraction): 
     return;
   }
 
+  const wager = interaction.options.getInteger("mise") ?? 0;
+  if (!Number.isSafeInteger(wager) || wager < 0 || wager > MAX_GAME_WAGER) {
+    await interaction.editReply(`La mise facultative doit être comprise entre 0 et ${MAX_GAME_WAGER.toLocaleString("fr-FR")} pièces.`);
+    return;
+  }
+  const gameId = interaction.id;
   const difficulty = (interaction.options.getString("difficulty") ?? "easy") as Difficulty;
   const numCups = NUM_CUPS[difficulty];
 
@@ -396,10 +424,50 @@ export async function startShellGame(interaction: ChatInputCommandInteraction): 
     return;
   }
 
+  try {
+    await recoverUserCasinoGame(userId);
+    if (!await casinoWallet.lockGame(userId, gameId)) {
+      await interaction.editReply("Tu as déjà une partie avec mise en cours. Termine-la avant d’en lancer une autre.");
+      return;
+    }
+    const game: CasinoGameDoc = {
+      _id: gameId,
+      userId,
+      guildId: interaction.guildId,
+      username: interaction.user.displayName,
+      game: "shellgame",
+      wager,
+      status: "starting",
+      revision: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    if (!await createCasinoGame(game)) throw new Error("Shell Game record already exists.");
+    if (wager > 0) await casinoWallet.change(userId, -wager, `wager:${gameId}`);
+    const activated = await updateCasinoGame(gameId, { status: "active", revision: 1 }, "starting", 0);
+    if (!activated) throw new Error("Shell Game wager could not be activated.");
+  } catch (err) {
+    await cancelAndRefundCasinoGame(gameId, userId, "Could not start; wager returned.").catch(() => null);
+    await casinoWallet.unlockGame(userId, gameId).catch(() => null);
+    if (err instanceof InsufficientCoinsError) {
+      await interaction.editReply(`Solde insuffisant : tu as **${err.balance.toLocaleString("fr-FR")}** pièces.`);
+      return;
+    }
+    if (err instanceof CasinoStorageUnavailableError) {
+      await interaction.editReply("Le portefeuille de pièces est indisponible. Aucune partie n’a été lancée.");
+      return;
+    }
+    logger.error({ err }, "shellgame: economy setup failed");
+    await interaction.editReply("La partie n’a pas pu être enregistrée. Aucune mise n’a été prélevée.");
+    return;
+  }
+
   const session: SGSession = {
     userId,
     username: interaction.user.displayName,
     guildId: interaction.guildId,
+    gameId,
+    wager,
     difficulty,
     numCups,
     animationDir: animDir,
@@ -415,13 +483,15 @@ export async function startShellGame(interaction: ChatInputCommandInteraction): 
   const animFiles = animGif ? [{ attachment: animGif, name: "animation.gif" }] : [];
 
   try {
-    await interaction.editReply({
+    const sent = await interaction.editReply({
       embeds: [buildAnimEmbed(session)],
       files: animFiles,
     });
+    await updateCasinoGame(gameId, { messageId: sent.id });
   } catch (err) {
     logger.error({ err }, "shellgame: anim send failed");
     sessions.delete(userId);
+    await cancelAndRefundCasinoGame(gameId, userId, "The animation could not be sent; wager returned.").catch(() => null);
     return;
   }
 
@@ -442,12 +512,15 @@ export async function startShellGame(interaction: ChatInputCommandInteraction): 
       await interaction.editReply({
         embeds: [buildChoiceEmbed(session)],
         files: finalFiles,
-        components: buildCupButtons(numCups),
+        components: buildCupButtons(numCups, false, gameId),
       });
     } catch (err) {
       logger.error({ err }, "shellgame: choice edit failed — cleaning up session");
       session.active = false;
       sessions.delete(userId);
+      await cancelAndRefundCasinoGame(gameId, userId, "The choice could not be shown; wager returned.").catch(refundError => {
+        logger.error({ err: refundError, gameId }, "shellgame: failed to refund after choice message error");
+      });
       return;
     }
 
@@ -478,17 +551,21 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
 
   // Timeout: no choice was made
   if (chosenCup === null) {
-    stats.losses++;
-    stats.currentStreak = 0;
     await saveStats(stats);
+    let refunded = false;
+    try {
+      refunded = await cancelAndRefundCasinoGame(session.gameId, userId, "The player did not choose in time; wager returned.");
+    } catch (err) {
+      logger.error({ err, gameId: session.gameId }, "shellgame: timeout refund failed");
+    }
 
     const revealGif = await loadFile(path.join(animationDir, `reveal_lose_${winningCup}.gif`));
     const revealFiles = revealGif ? [{ attachment: revealGif, name: "reveal.gif" }] : [];
     try {
       await interaction.editReply({
-        embeds: [buildTimeoutEmbed(session, winningCup)],
+        embeds: [buildTimeoutEmbed(session, winningCup, refunded)],
         files: revealFiles,
-        components: buildCupButtons(session.numCups, true),
+        components: buildCupButtons(session.numCups, true, session.gameId),
       });
     } catch (err) { logger.error({ err }, "shellgame: timeout reveal failed"); }
     return;
@@ -505,14 +582,27 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
     const reward = await grantWinReward(userId, stats, difficulty);
     stats.dailyRewardsClaimed++;
     await saveStats(stats);
+    const coinReward = reward.type === "coins" || reward.type === "jackpot" ? (reward.amount ?? 0) : 0;
+    let coinsSettled = false;
+    try {
+      await completeCasinoSettlement(session.gameId, {
+        payout: session.wager * 2 + coinReward,
+        netCoins: session.wager + coinReward,
+        result: "win",
+        won: true,
+      });
+      coinsSettled = true;
+    } catch (err) {
+      logger.error({ err, gameId: session.gameId }, "shellgame: win payout settlement failed");
+    }
 
     const revealGif = await loadFile(path.join(animationDir, `reveal_win_${winningCup}.gif`));
     const revealFiles = revealGif ? [{ attachment: revealGif, name: "reveal.gif" }] : [];
     try {
       await interaction.editReply({
-        embeds: [buildWinEmbed(session, chosenCup, reward)],
+        embeds: [buildWinEmbed(session, chosenCup, reward, coinsSettled)],
         files: revealFiles,
-        components: buildCupButtons(session.numCups, true),
+        components: buildCupButtons(session.numCups, true, session.gameId),
       });
     } catch (err) { logger.error({ err }, "shellgame: win reveal failed"); }
 
@@ -524,13 +614,25 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
     // Grant consolation XP (not from reward table — rewards are win-only per spec)
     const consolation = grantLossConsolation(stats, difficulty);
     await saveStats(stats);
+    let coinsSettled = false;
+    try {
+      await completeCasinoSettlement(session.gameId, {
+        payout: 0,
+        netCoins: -session.wager,
+        result: "lose",
+        won: false,
+      });
+      coinsSettled = true;
+    } catch (err) {
+      logger.error({ err, gameId: session.gameId }, "shellgame: loss settlement failed");
+    }
 
     // Step 1: Show the chosen (wrong) cup revealed as empty
     try {
       await interaction.editReply({
         embeds: [buildLoseStep1Embed(session, chosenCup)],
         files: [],
-        components: buildCupButtons(session.numCups, true),
+        components: buildCupButtons(session.numCups, true, session.gameId),
       });
     } catch (err) { logger.error({ err }, "shellgame: lose step1 failed"); }
 
@@ -541,9 +643,9 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
     const revealFiles = revealGif ? [{ attachment: revealGif, name: "reveal.gif" }] : [];
     try {
       await interaction.editReply({
-        embeds: [buildLoseStep2Embed(session, chosenCup, winningCup, consolation)],
+        embeds: [buildLoseStep2Embed(session, chosenCup, winningCup, consolation, coinsSettled)],
         files: revealFiles,
-        components: buildCupButtons(session.numCups, true),
+        components: buildCupButtons(session.numCups, true, session.gameId),
       });
     } catch (err) { logger.error({ err }, "shellgame: lose step2 failed"); }
   }
@@ -554,9 +656,21 @@ async function finishGame(session: SGSession, chosenCup: number | null): Promise
 export async function handleShellGameButton(interaction: ButtonInteraction): Promise<void> {
   const userId = interaction.user.id;
   const session = sessions.get(userId);
+  const customParts = interaction.customId.split(":");
+  const gameId = customParts.length >= 4 ? customParts[2] : undefined;
 
   // Not the session owner
   if (!session) {
+    if (gameId) {
+      const refunded = await recoverOrphanedShellGame(gameId, userId).catch(() => false);
+      if (refunded) {
+        await interaction.reply({
+          content: "La partie a été interrompue par un redémarrage. Son solde a été régularisé; si elle n’était pas terminée, la mise a été rendue.",
+          ephemeral: true,
+        });
+        return;
+      }
+    }
     await interaction.reply({
       content: "❌ You don't have an active Shell Game. Start one with `/shellgame`!",
       ephemeral: true,
@@ -572,6 +686,10 @@ export async function handleShellGameButton(interaction: ButtonInteraction): Pro
     });
     return;
   }
+  if (gameId && gameId !== session.gameId) {
+    await interaction.reply({ content: "Ce bouton correspond à une ancienne partie.", ephemeral: true });
+    return;
+  }
 
   // Not in choice phase yet
   if (session.phase !== "choice") {
@@ -584,7 +702,7 @@ export async function handleShellGameButton(interaction: ButtonInteraction): Pro
 
   // Parse chosen cup from customId: "sg:cup:N"
   const parts = interaction.customId.split(":");
-  const chosenCup = parseInt(parts[2] ?? "0", 10);
+  const chosenCup = parseInt(parts[3] ?? parts[2] ?? "0", 10);
   if (!chosenCup || chosenCup < 1 || chosenCup > session.numCups) {
     await interaction.reply({ content: "❌ Invalid cup choice.", ephemeral: true });
     return;

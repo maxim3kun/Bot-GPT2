@@ -18,6 +18,7 @@ import GIFEncoder from "gif-encoder-2";
 import { writeFile, mkdir } from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
+import { GAME_ANIMATIONS, TEST_SWAPS, shellGameWinningCup } from "./shellgame-animation-manifest.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = path.resolve(__dirname, "../public/shellgame");
@@ -452,7 +453,6 @@ async function encodeGif(frames, W, H) {
 async function generateCombinedGif(numCups, W, H, positions, swaps, style) {
   const frames = [];
   let cupXs = [...positions];
-  let ballAt = 0;
 
   // Intro: cup 0 raised, ball visible
   const INTRO_FRAMES = 9, INTRO_DELAY = 115, LIFT_MAX = 90;
@@ -491,7 +491,6 @@ async function generateCombinedGif(numCups, W, H, positions, swaps, style) {
     }
 
     [cupXs[a], cupXs[b]] = [cupXs[b], cupXs[a]];
-    if (ballAt === a) ballAt = b; else if (ballAt === b) ballAt = a;
 
     const pauseSvg = sceneSVG(W, H, cupXs.map(cx => ({ cx, liftPx: 0, hasBall: false })), positions, "Follow the ball!", style);
     const pauseFrame = await svgToRgba(pauseSvg, W, H);
@@ -505,7 +504,8 @@ async function generateCombinedGif(numCups, W, H, positions, swaps, style) {
 
   const totalMs = frames.reduce((s, f) => s + f.delay, 0);
   const gif = await encodeGif(frames, W, H);
-  return { gif, totalMs, finalCupXs: cupXs, ballAt };
+  const winningCup = positions.indexOf(cupXs[0]!) + 1;
+  return { gif, totalMs, finalCupXs: cupXs, winningCup };
 }
 
 // ── Final static PNG ──────────────────────────────────────────────────────────
@@ -545,42 +545,6 @@ async function generateRevealGif(numCups, W, H, positions, revealCupIdx, hasBall
   return encodeGif(frames, W, H);
 }
 
-// ── Game animation swap sequences ─────────────────────────────────────────────
-
-const GAME_ANIMATIONS = {
-  easy: [
-    { swaps: [[0,1],[1,2],[0,2],[0,1],[1,2],[0,2],[1,2],[0,1],[0,2],[0,1]] },
-    { swaps: [[1,2],[0,1],[0,2],[1,2],[0,1],[1,2],[0,2],[0,1],[1,2],[0,2]] },
-    { swaps: [[0,2],[0,1],[1,2],[0,2],[1,2],[0,1],[0,2],[1,2],[0,1],[1,2]] },
-    { swaps: [[0,1],[0,2],[1,2],[0,1],[0,2],[1,2],[0,2],[0,1],[1,2],[0,1]] },
-    { swaps: [[1,2],[0,2],[0,1],[0,2],[1,2],[0,1],[0,2],[0,1],[1,2],[0,2]] },
-  ],
-  medium: [
-    { swaps: [[0,1],[2,3],[1,2],[0,3],[1,3],[0,2],[1,2],[0,1],[2,3],[0,3],[1,2],[0,1]] },
-    { swaps: [[0,2],[1,3],[0,1],[2,3],[1,2],[0,3],[2,3],[0,1],[1,3],[0,2],[1,2],[2,3]] },
-    { swaps: [[1,2],[0,3],[0,2],[1,3],[0,1],[2,3],[1,2],[0,3],[0,1],[1,3],[2,3],[0,2]] },
-    { swaps: [[0,2],[0,1],[1,3],[2,3],[0,2],[1,2],[0,3],[1,3],[0,1],[2,3],[1,2],[0,2]] },
-    { swaps: [[0,1],[1,2],[2,3],[0,3],[1,3],[0,2],[1,2],[0,1],[2,3],[0,3],[1,3],[0,2]] },
-  ],
-  hard: [
-    { swaps: [[0,1],[3,4],[1,2],[2,4],[0,3],[1,3],[0,2],[1,4],[0,1],[3,4],[1,2],[2,3],[0,4],[1,3]] },
-    { swaps: [[0,4],[1,3],[0,2],[2,4],[0,1],[3,4],[1,2],[0,3],[2,3],[1,4],[0,2],[3,4],[1,3],[0,4]] },
-    { swaps: [[0,2],[1,4],[0,3],[2,4],[1,3],[0,4],[2,3],[0,1],[1,2],[3,4],[0,3],[1,4],[2,4],[0,2]] },
-    { swaps: [[1,2],[0,4],[2,3],[0,2],[1,4],[3,4],[0,3],[1,3],[0,2],[2,4],[0,1],[1,4],[3,4],[0,3]] },
-    { swaps: [[0,3],[1,2],[0,4],[2,3],[1,4],[0,1],[3,4],[0,2],[1,3],[2,4],[0,1],[3,4],[1,2],[0,3]] },
-  ],
-};
-
-const TEST_SWAPS = [[0,1],[1,2],[0,2],[0,1],[1,2],[0,2],[1,2],[0,1],[0,2],[1,2]];
-
-function computeWinningCup(swaps) {
-  let ball = 0;
-  for (const [a, b] of swaps) {
-    if (ball === a) ball = b; else if (ball === b) ball = a;
-  }
-  return ball + 1;
-}
-
 // ── Main generator ────────────────────────────────────────────────────────────
 
 async function generateAll() {
@@ -597,13 +561,16 @@ async function generateAll() {
 
     for (let animIdx = 0; animIdx < animList.length; animIdx++) {
       const { swaps } = animList[animIdx];
-      const winningCup = computeWinningCup(swaps);
+      const winningCup = shellGameWinningCup(numCups, swaps);
       const animDir = path.join(OUT_DIR, diff, `animation${String(animIdx + 1).padStart(3, "0")}`);
       await mkdir(animDir, { recursive: true });
 
       console.log(`  [${diff}] animation${animIdx + 1} → winningCup=${winningCup}`);
 
-      const { gif, totalMs, finalCupXs } = await generateCombinedGif(numCups, W, H, positions, swaps, gameStyle);
+      const { gif, totalMs, finalCupXs, winningCup: visualWinningCup } = await generateCombinedGif(numCups, W, H, positions, swaps, gameStyle);
+      if (visualWinningCup !== winningCup) {
+        throw new Error(`[${diff}] animation${animIdx + 1}: expected cup ${winningCup}, rendered cup ${visualWinningCup}`);
+      }
       await writeFile(path.join(animDir, "animation.gif"), gif);
 
       const finalPng = await generateFinalPng(W, H, finalCupXs, positions, gameStyle);
@@ -627,12 +594,15 @@ async function generateAll() {
   const numCups = 3;
   const { W, H } = getDims(numCups);
   const positions = cupPositions(numCups, W);
-  const winningCup = computeWinningCup(TEST_SWAPS);
+  const winningCup = shellGameWinningCup(numCups, TEST_SWAPS);
 
   for (const style of STYLES) {
     const testDir = path.join(OUT_DIR, "test", `style${style.id}`);
     await mkdir(testDir, { recursive: true });
-    const { gif, totalMs } = await generateCombinedGif(numCups, W, H, positions, TEST_SWAPS, style);
+    const { gif, totalMs, winningCup: visualWinningCup } = await generateCombinedGif(numCups, W, H, positions, TEST_SWAPS, style);
+    if (visualWinningCup !== winningCup) {
+      throw new Error(`[test] style${style.id}: expected cup ${winningCup}, rendered cup ${visualWinningCup}`);
+    }
     await writeFile(path.join(testDir, "animation.gif"), gif);
     await writeFile(path.join(testDir, "metadata.json"),
       JSON.stringify({ styleId: style.id, name: style.name, description: style.description, durationMs: totalMs, winningCup }));

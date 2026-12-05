@@ -477,6 +477,34 @@ export let sgStatsCol: Collection<{
   dailyRewardsClaimed: number; lastPlayed: Date;
   dailyCoinDate: string | null; dailyCoinCount: number;
 }> | null = null;
+export interface CasinoWalletDoc {
+  _id: string;
+  balance: number;
+  recentOperationIds: string[];
+  activeGameId?: string | null;
+  dailyClaimAt?: Date;
+  updatedAt: Date;
+}
+export interface CasinoGameDoc {
+  _id: string;
+  userId: string;
+  guildId: string;
+  username: string;
+  game: "roulette" | "blackjack" | "shellgame";
+  wager: number;
+  status: "starting" | "active" | "settling" | "settled" | "rejected" | "cancelled";
+  state?: Record<string, unknown>;
+  result?: string;
+  payout?: number;
+  netCoins?: number;
+  won?: boolean;
+  revision: number;
+  messageId?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+export let casinoWalletsCol: Collection<CasinoWalletDoc> | null = null;
+export let casinoGamesCol: Collection<CasinoGameDoc> | null = null;
 
 /** True when MongoDB is connected AND encryption key is ready (required for user-data CRUD). */
 export function isDbReady(): boolean {
@@ -576,6 +604,10 @@ export async function connectDb(): Promise<void> {
     await mgLeaderboardCol.createIndex({ userId: 1, guildId: 1 }, { unique: true });
     sgStatsCol = db.collection("sg_stats");
     await sgStatsCol.createIndex({ userId: 1 }, { unique: true });
+    casinoWalletsCol = db.collection<CasinoWalletDoc>("casino_wallets");
+    casinoGamesCol = db.collection<CasinoGameDoc>("casino_games");
+    await casinoGamesCol.createIndex({ guildId: 1, status: 1, updatedAt: -1 });
+    await casinoGamesCol.createIndex({ userId: 1, status: 1, game: 1 });
     await logoBrandsCol.createIndex({ tier: 1, approved: 1 });
     await usersCol.createIndex({ birthdayDay: 1, birthdayMonth: 1 }, { sparse: true });
     logger.info("MongoDB connected");
@@ -593,6 +625,8 @@ export async function connectDb(): Promise<void> {
     commandFavoritesCol = null;
     discordActivitySessionsCol = null;
     discordActivityStoriesCol = null;
+    casinoWalletsCol = null;
+    casinoGamesCol = null;
     betaTestersCol = null;
   }
 }

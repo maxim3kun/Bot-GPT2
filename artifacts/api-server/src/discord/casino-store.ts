@@ -1,0 +1,346 @@
+import type { Collection } from "mongodb";
+import {
+  casinoGamesCol,
+  casinoWalletsCol,
+  isMongoConnected,
+  type CasinoGameDoc,
+  type CasinoWalletDoc,
+} from "../lib/db.js";
+import { DAILY_GAME_COINS, DAILY_GAME_COOLDOWN_MS } from "./game-economy-logic.js";
+
+export const ACTIVE_GAME_EXPIRY_MS = 10 * 60 * 1000;
+
+export class CasinoStorageUnavailableError extends Error {
+  constructor() {
+    super("Game coin storage is unavailable. Try again when the database is back online.");
+    this.name = "CasinoStorageUnavailableError";
+  }
+}
+
+export class InsufficientCoinsError extends Error {
+  constructor(readonly balance: number) {
+    super("Not enough coins for that wager.");
+    this.name = "InsufficientCoinsError";
+  }
+}
+
+type WalletCollection = Pick<Collection<CasinoWalletDoc>, "findOne" | "updateOne">;
+
+export interface CasinoWalletService {
+  balance(userId: string): Promise<number>;
+  change(userId: string, amount: number, operationId: string): Promise<{ balance: number; applied: boolean }>;
+  claimDaily(userId: string, operationId: string): Promise<{ status: "claimed"; balance: number } | { status: "cooldown"; nextAt: Date }>;
+  lockGame(userId: string, gameId: string): Promise<boolean>;
+  unlockGame(userId: string, gameId: string): Promise<void>;
+  activeGame(userId: string): Promise<string | null>;
+}
+
+function duplicateKey(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === 11000;
+}
+
+export function createCasinoWalletService(
+  getCollection: () => WalletCollection | null,
+  isReady: () => boolean,
+  now: () => Date = () => new Date(),
+): CasinoWalletService {
+  function requireCollection(): WalletCollection {
+    const collection = getCollection();
+    if (!isReady() || !collection) throw new CasinoStorageUnavailableError();
+    return collection;
+  }
+
+  async function ensureWallet(collection: WalletCollection, userId: string): Promise<CasinoWalletDoc> {
+    const timestamp = now();
+    try {
+      await collection.updateOne(
+        { _id: userId },
+        { $setOnInsert: { balance: 0, recentOperationIds: [], updatedAt: timestamp } },
+        { upsert: true },
+      );
+    } catch (error) {
+      if (!duplicateKey(error)) throw error;
+    }
+    const wallet = await collection.findOne({ _id: userId });
+    if (!wallet) throw new CasinoStorageUnavailableError();
+    return wallet;
+  }
+
+  return {
+    async balance(userId) {
+      const collection = requireCollection();
+      const wallet = await ensureWallet(collection, userId);
+      return wallet.balance;
+    },
+
+    async change(userId, amount, operationId) {
+      if (!Number.isSafeInteger(amount) || amount === 0) throw new RangeError("Coin change must be a non-zero integer.");
+      if (!operationId || operationId.length > 120) throw new RangeError("A valid operation ID is required.");
+      const collection = requireCollection();
+      await ensureWallet(collection, userId);
+      const filter: Record<string, unknown> = {
+        _id: userId,
+        recentOperationIds: { $ne: operationId },
+      };
+      if (amount < 0) filter.balance = { $gte: Math.abs(amount) };
+      const result = await collection.updateOne(
+        filter as never,
+        {
+          $inc: { balance: amount },
+          $set: { updatedAt: now() },
+          $push: { recentOperationIds: { $each: [operationId], $slice: -500 } },
+        } as never,
+      );
+      const wallet = await collection.findOne({ _id: userId });
+      if (!wallet) throw new CasinoStorageUnavailableError();
+      if (result.matchedCount > 0) return { balance: wallet.balance, applied: true };
+      if (wallet.recentOperationIds?.includes(operationId)) return { balance: wallet.balance, applied: false };
+      if (amount < 0 && wallet.balance < Math.abs(amount)) throw new InsufficientCoinsError(wallet.balance);
+      throw new CasinoStorageUnavailableError();
+    },
+
+    async claimDaily(userId, operationId) {
+      const collection = requireCollection();
+      const timestamp = now();
+      const cutoff = new Date(timestamp.getTime() - DAILY_GAME_COOLDOWN_MS);
+      await ensureWallet(collection, userId);
+      const result = await collection.updateOne(
+        {
+          _id: userId,
+          recentOperationIds: { $ne: operationId },
+          $or: [{ dailyClaimAt: { $exists: false } }, { dailyClaimAt: { $lte: cutoff } }],
+        } as never,
+        {
+          $inc: { balance: DAILY_GAME_COINS },
+          $set: { dailyClaimAt: timestamp, updatedAt: timestamp },
+          $push: { recentOperationIds: { $each: [operationId], $slice: -500 } },
+        } as never,
+      );
+      const wallet = await collection.findOne({ _id: userId });
+      if (!wallet) throw new CasinoStorageUnavailableError();
+      if (result.matchedCount > 0 || wallet.recentOperationIds?.includes(operationId)) {
+        return { status: "claimed", balance: wallet.balance };
+      }
+      return {
+        status: "cooldown",
+        nextAt: new Date((wallet.dailyClaimAt?.getTime() ?? timestamp.getTime()) + DAILY_GAME_COOLDOWN_MS),
+      };
+    },
+
+    async lockGame(userId, gameId) {
+      const collection = requireCollection();
+      await ensureWallet(collection, userId);
+      const result = await collection.updateOne(
+        {
+          _id: userId,
+          $or: [{ activeGameId: { $exists: false } }, { activeGameId: null }, { activeGameId: gameId }],
+        } as never,
+        { $set: { activeGameId: gameId, updatedAt: now() } } as never,
+      );
+      return result.matchedCount > 0;
+    },
+
+    async unlockGame(userId, gameId) {
+      const collection = requireCollection();
+      await collection.updateOne(
+        { _id: userId, activeGameId: gameId } as never,
+        { $set: { activeGameId: null, updatedAt: now() } } as never,
+      );
+    },
+
+    async activeGame(userId) {
+      const collection = requireCollection();
+      const wallet = await ensureWallet(collection, userId);
+      return wallet.activeGameId ?? null;
+    },
+  };
+}
+
+export const casinoWallet = createCasinoWalletService(
+  () => casinoWalletsCol,
+  () => isMongoConnected(),
+);
+
+export async function createCasinoGame(game: CasinoGameDoc): Promise<boolean> {
+  if (!isMongoConnected() || !casinoGamesCol) throw new CasinoStorageUnavailableError();
+  try {
+    await casinoGamesCol.insertOne(game);
+    return true;
+  } catch (error) {
+    if (!duplicateKey(error)) throw error;
+    return false;
+  }
+}
+
+export async function findCasinoGame(gameId: string, userId?: string): Promise<CasinoGameDoc | null> {
+  if (!isMongoConnected() || !casinoGamesCol) throw new CasinoStorageUnavailableError();
+  return casinoGamesCol.findOne(userId ? { _id: gameId, userId } : { _id: gameId });
+}
+
+export async function updateCasinoGame(
+  gameId: string,
+  update: Partial<CasinoGameDoc>,
+  expectedStatus?: CasinoGameDoc["status"],
+  expectedRevision?: number,
+): Promise<boolean> {
+  if (!isMongoConnected() || !casinoGamesCol) throw new CasinoStorageUnavailableError();
+  const filter: Record<string, unknown> = { _id: gameId };
+  if (expectedStatus) filter.status = expectedStatus;
+  if (expectedRevision !== undefined) filter.revision = expectedRevision;
+  const { _id: _ignored, ...fields } = update;
+  const result = await casinoGamesCol.updateOne(
+    filter as never,
+    { $set: { ...fields, updatedAt: new Date() } } as never,
+  );
+  return result.matchedCount > 0;
+}
+
+export async function completeCasinoSettlement(
+  gameId: string,
+  settlement: Pick<CasinoGameDoc, "payout" | "netCoins" | "result" | "won">,
+): Promise<CasinoGameDoc> {
+  let game = await findCasinoGame(gameId);
+  if (!game) throw new CasinoStorageUnavailableError();
+  if (game.status === "settled") return game;
+
+  if (game.status === "active" || game.status === "starting") {
+    await updateCasinoGame(gameId, {
+      ...settlement,
+      status: "settling",
+      revision: game.revision + 1,
+    }, game.status, game.revision);
+    game = await findCasinoGame(gameId);
+    if (!game) throw new CasinoStorageUnavailableError();
+  }
+
+  if (game.status !== "settling") return game;
+  const payout = game.payout ?? 0;
+  if (payout > 0) {
+    await casinoWallet.change(game.userId, payout, `payout:${gameId}`);
+  }
+  const cancelled = game.state?.settlementType === "refund";
+  await updateCasinoGame(gameId, {
+    status: cancelled ? "cancelled" : "settled",
+    revision: game.revision + 1,
+  }, "settling", game.revision);
+  const settled = await findCasinoGame(gameId);
+  if (!settled) throw new CasinoStorageUnavailableError();
+  if (settled.status === "settled" || settled.status === "cancelled") {
+    await casinoWallet.unlockGame(settled.userId, gameId);
+  }
+  return settled;
+}
+
+export async function cancelAndRefundCasinoGame(gameId: string, userId: string, reason: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const game = await findCasinoGame(gameId, userId);
+    if (!game || !["starting", "active"].includes(game.status)) return false;
+
+    if (game.wager > 0) {
+      // Reapply the idempotent debit first. This distinguishes an interrupted
+      // start (no debit yet) from a wager that was already taken.
+      try {
+        await casinoWallet.change(userId, -game.wager, `wager:${gameId}`);
+      } catch (error) {
+        if (error instanceof InsufficientCoinsError) {
+          const rejected = await updateCasinoGame(
+            gameId,
+            { status: "rejected", result: "Insufficient balance", revision: game.revision + 1 },
+            game.status,
+            game.revision,
+          );
+          if (rejected) await casinoWallet.unlockGame(userId, gameId);
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    const claimed = await updateCasinoGame(gameId, {
+      status: "settling",
+      state: { ...game.state, settlementType: "refund" },
+      result: reason,
+      payout: game.wager,
+      netCoins: 0,
+      won: false,
+      revision: game.revision + 1,
+    }, game.status, game.revision);
+    if (!claimed) continue;
+
+    const cancelled = await completeCasinoSettlement(gameId, {
+      payout: game.wager,
+      netCoins: 0,
+      result: reason,
+      won: false,
+    });
+    return cancelled.status === "cancelled";
+  }
+  return false;
+}
+
+export async function recoverUserCasinoGame(userId: string, now = new Date()): Promise<void> {
+  const gameId = await casinoWallet.activeGame(userId);
+  if (!gameId) return;
+  const game = await findCasinoGame(gameId, userId);
+  if (!game) {
+    await casinoWallet.unlockGame(userId, gameId);
+    return;
+  }
+
+  if (game.status === "settling") {
+    await completeCasinoSettlement(game._id, {
+      payout: game.payout ?? 0,
+      netCoins: game.netCoins ?? 0,
+      result: game.result ?? "Settled",
+      won: game.won ?? false,
+    });
+    return;
+  }
+
+  if ((game.status === "active" || game.status === "starting")
+    && now.getTime() - game.updatedAt.getTime() >= ACTIVE_GAME_EXPIRY_MS) {
+    await cancelAndRefundCasinoGame(game._id, userId, "Expired; wager refunded.");
+    return;
+  }
+  if (["settled", "rejected", "cancelled"].includes(game.status)) {
+    await casinoWallet.unlockGame(userId, game._id);
+  }
+}
+
+export async function getCasinoLeaderboard(guildId: string): Promise<Array<{
+  userId: string; username: string; netCoins: number; gamesPlayed: number; wins: number;
+}>> {
+  if (!isMongoConnected() || !casinoGamesCol) throw new CasinoStorageUnavailableError();
+  return casinoGamesCol.aggregate<{
+    _id: string; username: string; netCoins: number; gamesPlayed: number; wins: number;
+  }>([
+    { $match: { guildId, status: "settled" } },
+    { $sort: { updatedAt: 1 } },
+    {
+      $group: {
+        _id: "$userId",
+        username: { $last: "$username" },
+        netCoins: { $sum: { $ifNull: ["$netCoins", 0] } },
+        gamesPlayed: { $sum: 1 },
+        wins: { $sum: { $cond: [{ $eq: ["$won", true] }, 1, 0] } },
+      },
+    },
+    { $sort: { netCoins: -1, gamesPlayed: -1, username: 1 } },
+    { $limit: 10 },
+  ]).toArray().then(rows => rows.map(row => ({
+    userId: row._id,
+    username: row.username,
+    netCoins: row.netCoins,
+    gamesPlayed: row.gamesPlayed,
+    wins: row.wins,
+  })));
+}
+
+export async function findExpiredActiveGames(userId: string, cutoff: Date): Promise<CasinoGameDoc[]> {
+  if (!isMongoConnected() || !casinoGamesCol) throw new CasinoStorageUnavailableError();
+  return casinoGamesCol.find({
+    userId,
+    status: "active",
+    updatedAt: { $lte: cutoff },
+  }).toArray();
+}

@@ -211,7 +211,7 @@ export function moduleForMessageCommand(command: string | undefined): Technician
   if (isMessageAiCommand(command)) return "ai";
   if ([
     "minesweeper", "mine", "geo", "trivia", "tierlist", "tier", "blindtest", "musicquiz",
-    "milliongame", "million", "guessnumber", "guess", "connect4", "guessthelogo",
+    "milliongame", "million", "guessnumber", "guess", "connect4", "guessthelogo", "casino",
     "guesslogo", "devinelelogo", "shellgame", "hangman", "pendu",
   ].includes(command)) return "games";
   if ([

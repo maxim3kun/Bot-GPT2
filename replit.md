@@ -18,7 +18,7 @@ Bot Discord complet avec commandes fun, mini-jeux, IA, génération musicale Sun
 - `HUGGINGFACE_TOKEN` — fournisseur d’images de secours facultatif
 - `SUNO_API_KEY` — active `!music generator` et `!credits`
 - `LOGO_DEV_PUBLIC_KEY` — active `!guessthelogo` (clé publique logo.dev)
-- `DATABASE_URL` — adresse MongoDB ; active le stockage persistant de l’IA
+- `DATABASE_URL` — adresse MongoDB ; active le stockage persistant de l’IA et des portefeuilles de jeu
 - `ENCRYPTION_KEY` — clé hexadécimale de 64 caractères pour chiffrer les souvenirs et les réponses classées du propriétaire
 - Le fuseau horaire utilisé pour les demandes d’heure est mémorisé dans MongoDB (`ai_timezones`) après que l’utilisateur a indiqué une ville ou un pays. Sans `DATABASE_URL`, ce réglage ne peut pas survivre à un redémarrage.
 
@@ -68,6 +68,15 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!guessnumber` — Devine un nombre
 - `!connect4` — Puissance 4
 - `!guessthelogo [easy|medium|hard]` — Devine le logo (aussi `!guesslogo`, `!devinelelogo`) — nécessite `LOGO_DEV_TOKEN`
+- `/casino solde` — consulter son solde de pièces virtuelles, en privé
+- `/casino quotidien` — réclamer 200 pièces toutes les 24 heures
+- `/casino roulette mise:<montant> pari:<rouge|noir|pair|impair|numéro>` — roulette européenne, mise plafonnée à 5 000 pièces
+- `/casino blackjack mise:<montant>` — blackjack avec boutons Tirer/Rester et mise plafonnée à 5 000
+- `/shellgame mise:<montant>` — Shell Game avec mise facultative; sans mise, la partie reste gratuite
+- `/casino classement` — classement des résultats de jeux du serveur, sans afficher les soldes globaux
+- Les pièces ne s’achètent pas, ne se transfèrent pas et ne se convertissent pas en argent. Les mises et résultats sont persistants; une partie interrompue est régularisée ou remboursée.
+- Les anciens compteurs « Coins Earned » du Shell Game restent des statistiques historiques; les soldes du nouveau portefeuille commencent à zéro.
+- `pnpm --filter @workspace/api-server run test:casino` vérifie les paiements, les règles de jeu, les commandes et les résultats visibles des animations.
 
 ### Musique (Suno AI)
 - `!music generator <prompt>` — génère une chanson

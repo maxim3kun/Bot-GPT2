@@ -30,6 +30,29 @@ test("crypto command offers private simulation and a read-only Binance balance",
   assert.deepEqual(live?.options?.map(option => option.name), ["solde"]);
 });
 
+test("casino and Shell Game publish the bounded coin economy options", () => {
+  const casino = SLASH_COMMANDS.find(command => command.name === "casino");
+  assert.ok(casino);
+  assert.deepEqual(casino.options?.map(option => option.name), [
+    "solde", "quotidien", "classement", "roulette", "blackjack",
+  ]);
+  const roulette = casino.options?.find(option => option.name === "roulette");
+  assert.deepEqual(roulette?.options?.map(option => option.name), ["mise", "pari", "numero"]);
+  assert.equal(roulette?.options?.[0]?.min_value, 1);
+  assert.equal(roulette?.options?.[0]?.max_value, 5000);
+  assert.deepEqual(roulette?.options?.[1]?.choices?.map(choice => choice.value), [
+    "red", "black", "odd", "even", "number",
+  ]);
+
+  const blackjack = casino.options?.find(option => option.name === "blackjack");
+  assert.equal(blackjack?.options?.[0]?.name, "mise");
+  assert.equal(blackjack?.options?.[0]?.max_value, 5000);
+  const shellgame = SLASH_COMMANDS.find(command => command.name === "shellgame");
+  const wager = shellgame?.options?.find(option => option.name === "mise");
+  assert.equal(wager?.min_value, 0);
+  assert.equal(wager?.max_value, 5000);
+});
+
 test("bulk overwrite preserves the existing Activity Entry Point", () => {
   const result = mergePrimaryEntryPointCommand(localCommands, [
     {

@@ -616,6 +616,58 @@ export const SLASH_COMMANDS = [
 
   // ── Shell Game ────────────────────────────────────────────────────────────
   new SlashCommandBuilder()
+    .setName("casino")
+    .setDescription("Play coin games and check your game wallet")
+    .setDescriptionLocalizations({
+      fr: "Jouer aux jeux avec pièces et consulter ton portefeuille",
+      "es-ES": "Jugar a juegos con monedas y consultar tu cartera",
+    })
+    .addSubcommand(sub =>
+      sub.setName("solde")
+        .setDescription("Privately check your global game coin balance")
+        .setDescriptionLocalizations({ fr: "Consulter en privé ton solde global de pièces" }),
+    )
+    .addSubcommand(sub =>
+      sub.setName("quotidien")
+        .setDescription("Claim 200 free game coins every 24 hours")
+        .setDescriptionLocalizations({ fr: "Réclamer 200 pièces gratuites toutes les 24 heures" }),
+    )
+    .addSubcommand(sub =>
+      sub.setName("classement")
+        .setDescription("Show game results from this server only")
+        .setDescriptionLocalizations({ fr: "Afficher le classement des parties de ce serveur" }),
+    )
+    .addSubcommand(sub =>
+      sub.setName("roulette")
+        .setDescription("Bet game coins on a European roulette spin")
+        .setDescriptionLocalizations({ fr: "Miser des pièces sur un tour de roulette européenne" })
+        .addIntegerOption(opt =>
+          opt.setName("mise").setDescription("Wager from 1 to 5,000 coins").setMinValue(1).setMaxValue(5000).setRequired(true),
+        )
+        .addStringOption(opt =>
+          opt.setName("pari").setDescription("Choose the outcome to bet on").setRequired(true).addChoices(
+            { name: "Red", name_localizations: { fr: "Rouge" }, value: "red" },
+            { name: "Black", name_localizations: { fr: "Noir" }, value: "black" },
+            { name: "Odd", name_localizations: { fr: "Impair" }, value: "odd" },
+            { name: "Even", name_localizations: { fr: "Pair" }, value: "even" },
+            { name: "Exact number", name_localizations: { fr: "Numéro exact" }, value: "number" },
+          ),
+        )
+        .addIntegerOption(opt =>
+          opt.setName("numero").setDescription("Required only for an exact-number bet").setMinValue(0).setMaxValue(36).setRequired(false),
+        ),
+    )
+    .addSubcommand(sub =>
+      sub.setName("blackjack")
+        .setDescription("Play blackjack with hit and stand buttons")
+        .setDescriptionLocalizations({ fr: "Jouer au blackjack avec les boutons Tirer et Rester" })
+        .addIntegerOption(opt =>
+          opt.setName("mise").setDescription("Wager from 1 to 5,000 coins").setMinValue(1).setMaxValue(5000).setRequired(true),
+        ),
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
     .setName("shellgame")
     .setDescription("Play the Shell Game — follow the ball and find the right cup!")
     .addStringOption(opt =>
@@ -634,6 +686,14 @@ export const SLASH_COMMANDS = [
           { name: "Play",  value: "play"  },
           { name: "Stats", value: "stats" },
         ),
+    )
+    .addIntegerOption(opt =>
+      opt.setName("mise")
+        .setDescription("Optional wager from 0 to 5,000 game coins")
+        .setDescriptionLocalizations({ fr: "Mise facultative de 0 à 5 000 pièces" })
+        .setMinValue(0)
+        .setMaxValue(5000)
+        .setRequired(false),
     )
     .toJSON(),
 ] as const;

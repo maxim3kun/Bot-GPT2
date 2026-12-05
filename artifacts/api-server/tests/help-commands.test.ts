@@ -52,7 +52,8 @@ test("Help keeps the overview short and leaves complete command details availabl
   const details = ["general", "memory", "games", "tools", "food", "birthday", "agenda", "quest", "tierlist", "blindtest", "milliongame"]
     .map(topic => JSON.stringify(buildTopicEmbed(topic as HelpTopic, "fr").toJSON())).join("\n");
   for (const command of ["ai memory auto on", "ai memory auto off", "ai forget", "tierlist", "blindtest",
-    "milliongame", "hangman", "pendu", "qr", "echo", "pokemon", "food", "excel <URL>", "pdf <URL>", "quest negotiate", "credits"]) {
+    "milliongame", "hangman", "pendu", "/casino roulette", "/casino blackjack", "/shellgame [mise]",
+    "qr", "echo", "pokemon", "food", "excel <URL>", "pdf <URL>", "quest negotiate", "credits"]) {
     assert.ok(details.includes(command), command);
   }
   const birthdayHelp = JSON.stringify(buildTopicEmbed("birthday", "fr").toJSON());
