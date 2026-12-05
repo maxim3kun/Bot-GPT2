@@ -6,9 +6,10 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { isDbReady, patchUserData, getAllUserDocs } from "../lib/db.js";
-import { USER_LANG_NAMES } from "./user-lang-store.js";
+import { USER_LANG_NAMES, type UserLang } from "./user-lang-store.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { addBotSectionBrand, BOT_EMBED_COLORS, safeEmbedName } from "./bot-visual-style.js";
+import { detectUserLanguage } from "./ai-language-guard.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, "../../data");
@@ -55,18 +56,30 @@ function questLanguage(context: QuestLanguageContext) {
 function qt(context: QuestLanguageContext, english: string, french: string): string {
   return questLanguage(context) === "fr" ? french : english;
 }
+function questContentLanguage(message: Message, text: string): UserLang {
+  return detectUserLanguage(text) ?? questLanguage(message);
+}
+function questText(language: string, english: string, french: string): string {
+  return language === "fr" ? french : english;
+}
 const FRENCH_LEVELS = ["🌱 Novice", "⚡ Apprenti", "🔥 Aventurier", "⚔️ Guerrier", "🏆 Champion", "💎 Maître", "🌟 Expert", "👑 Légende", "🌌 Transcendant"];
 const QUEST_POINTS: Record<Quest["difficulty"], number> = { easy: 10, medium: 25, hard: 50 };
 
 export type NaturalQuestRequest =
   | { action: "add"; text: string }
-  | { action: "edit"; text: string };
+  | { action: "edit"; text: string }
+  | { action: "improve"; text: string };
 
 /** Recognize only direct requests to manage the speaker's own personal quests. */
 export function parseNaturalQuestRequest(input: string): NaturalQuestRequest | null {
   const text = input.trim().replace(/^<@!?\d+>\s*/, "").replace(/[?!.\s]+$/, "").trim();
   const polite = String.raw`(?:(?:s['’]il te plaît|stp|please)\s+)?`;
   const requestLead = String.raw`(?:(?:peux[- ]tu|pourrais[- ]tu|can you|could you)\s+|(?:j'aimerais que tu|je voudrais que tu|je veux que tu)\s+)?(?:me\s+)?`;
+  const improve = new RegExp(
+    `^${polite}${requestLead}(?:améliore|ameliore|améliorer|améliorer|improve|improve all|make)\\s+(?:(?:mes|ma|my|the|all)\\s+)?(?:quêtes?|objectifs?|quests?|goals?)\\b(?:\\s+(?:actives?|en cours|active|current))?$`,
+    "iu",
+  ).exec(text);
+  if (improve) return { action: "improve", text };
   const add = new RegExp(
     `^${polite}${requestLead}(?:crée|cree|créer|ajoute|ajouter|make|create|add)(?:-moi|\\s+(?:moi|me))?\\s+(?:une?\\s+)?(?:nouvelle?\\s+)?(?:quête|objectif|quest|goal)\\b\\s*(?:(?:pour|sur|de|:|about|for)\\s*)?(.*)$`,
     "iu",
@@ -90,8 +103,10 @@ interface QuestEditDraft {
 interface PendingQuestProposal {
   userId: string;
   expiresAt: number;
-  kind: "add" | "edit";
+  kind: "add" | "edit" | "setup";
+  language?: UserLang;
   quest?: Omit<Quest, "id">;
+  quests?: Omit<Quest, "id">[];
   edits?: QuestEditDraft[];
 }
 
@@ -117,6 +132,14 @@ export function normalizeGeneratedQuest(value: unknown, id: number, fallbackGoal
     points: QUEST_POINTS[difficulty],
     completed: false,
   };
+}
+
+function hasUsableQuestDraft(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const draft = value as Record<string, unknown>;
+  return typeof draft["title"] === "string" && draft["title"].trim().length >= 2
+    && typeof draft["description"] === "string" && draft["description"].trim().length >= 12
+    && ["easy", "medium", "hard"].includes(String(draft["difficulty"]));
 }
 
 export function countCompletedQuests(quests: readonly Pick<Quest, "completed">[]): number {
@@ -324,7 +347,7 @@ async function presentQuestProposal(
   message: Message,
   proposal: Omit<PendingQuestProposal, "userId" | "expiresAt">,
 ): Promise<void> {
-  const language = questLanguage(message);
+  const language = proposal.language ?? questLanguage(message);
   const token = randomUUID().replaceAll("-", "").slice(0, 20);
   for (const [key, value] of pendingQuestProposals) {
     if (value.expiresAt <= Date.now()) pendingQuestProposals.delete(key);
@@ -336,12 +359,14 @@ async function presentQuestProposal(
   });
 
   const embed = addBotSectionBrand(new EmbedBuilder()
-    .setColor(proposal.kind === "add" ? BOT_EMBED_COLORS.quests : BOT_EMBED_COLORS.warning)
-    .setTitle(proposal.kind === "add"
-      ? qt(message, "🎯 New quest proposal", "🎯 Nouvelle quête proposée")
-      : qt(message, "✏️ Proposed change", "✏️ Modification proposée"))
-    .setDescription(qt(
-      message,
+    .setColor(proposal.kind === "edit" ? BOT_EMBED_COLORS.warning : BOT_EMBED_COLORS.quests)
+    .setTitle(proposal.kind === "edit"
+      ? questText(language, "✏️ Proposed changes", "✏️ Modifications proposées")
+      : proposal.kind === "setup"
+        ? questText(language, "🎯 Quest plan", "🎯 Plan de quêtes")
+        : questText(language, "🎯 New quest proposal", "🎯 Nouvelle quête proposée"))
+    .setDescription(questText(
+      language,
       "Check the success condition and XP. Nothing changes until you confirm.",
       "Vérifie le résultat attendu et les XP. Rien ne change avant ta confirmation.",
     )),
@@ -353,17 +378,25 @@ async function presentQuestProposal(
     embed.addFields(
       { name: quest.title, value: quest.description.slice(0, 1024) || "—", inline: false },
       {
-        name: qt(message, "Difficulty and reward", "Difficulté et récompense"),
-        value: `${DIFF_EMOJI[quest.difficulty]} ${quest.difficulty} · **${quest.points} XP**`,
+        name: questText(language, "Difficulty and reward", "Difficulté et récompense"),
+        value: `${DIFF_EMOJI[quest.difficulty]} ${questText(language, quest.difficulty, ({ easy: "facile", medium: "moyenne", hard: "difficile" })[quest.difficulty])} · **${quest.points} XP**`,
         inline: true,
       },
     );
+  } else if (proposal.kind === "setup") {
+    for (const [index, quest] of (proposal.quests ?? []).entries()) {
+      embed.addFields({
+        name: `${index + 1}. ${quest.title}`,
+        value: `${quest.description.slice(0, 760) || "—"}\n\n${DIFF_EMOJI[quest.difficulty]} ${questText(language, quest.difficulty, ({ easy: "facile", medium: "moyenne", hard: "difficile" })[quest.difficulty])} · **${quest.points} XP**`,
+        inline: false,
+      });
+    }
   } else {
     for (const edit of (proposal.edits ?? []).slice(0, 9)) {
       const changes = [
         edit.before.title !== edit.after.title ? `**${edit.before.title}** → **${edit.after.title}**` : `**${edit.after.title}**`,
         edit.before.description !== edit.after.description
-          ? `${qt(message, "Before", "Avant")} : ${edit.before.description}\n${qt(message, "After", "Après")} : ${edit.after.description}`
+          ? `${questText(language, "Before", "Avant")} : ${edit.before.description}\n${questText(language, "After", "Après")} : ${edit.after.description}`
           : edit.after.description,
         edit.before.difficulty !== edit.after.difficulty || edit.before.points !== edit.after.points
           ? `${DIFF_EMOJI[edit.before.difficulty]} ${edit.before.points} XP → ${DIFF_EMOJI[edit.after.difficulty]} ${edit.after.points} XP`
@@ -378,6 +411,32 @@ async function presentQuestProposal(
     components: [proposalButtons(token, language)],
     allowedMentions: { parse: [] },
   });
+}
+
+async function chooseQuestReminderStyle(
+  channel: TextChannel,
+  profile: UserProfile,
+  userId: string,
+  language: string,
+): Promise<void> {
+  const prompt = language === "fr"
+    ? `⚡ Choisis le ton de tes rappels. Jusqu’à ${MAX_WEEKLY_QUEST_REMINDERS} rappels par semaine, à des horaires variables.\n🔥 **Exigeant** · direct et sans détour\n💬 **Bienveillant** · positif et encourageant`
+    : `⚡ Choose your reminder tone. Up to ${MAX_WEEKLY_QUEST_REMINDERS} reminders per week at varied times.\n🔥 **Firm** · direct and no-nonsense\n💬 **Supportive** · positive and encouraging`;
+  const modeMessage = await channel.send({ content: prompt, allowedMentions: { parse: [] } });
+  await modeMessage.react("🔥").catch(() => null);
+  await modeMessage.react("💬").catch(() => null);
+  const collected = await modeMessage.awaitReactions({
+    filter: (reaction: MessageReaction, user: User) =>
+      ["🔥", "💬"].includes(reaction.emoji.name ?? "") && user.id === userId,
+    max: 1,
+    time: 30_000,
+  }).catch(() => null);
+  profile.bullying = collected?.first()?.emoji?.name === "🔥";
+  persistUser(profile.userId);
+  await modeMessage.edit(language === "fr"
+    ? profile.bullying ? "🔥 **Mode exigeant activé.**" : "💬 **Mode bienveillant activé.**"
+    : profile.bullying ? "🔥 **Firm reminders enabled.**" : "💬 **Supportive reminders enabled.**",
+  ).catch(() => null);
 }
 
 export async function handleQuestProposalButton(interaction: ButtonInteraction): Promise<void> {
@@ -444,6 +503,21 @@ export async function handleQuestProposalButton(interaction: ButtonInteraction):
     const id = Math.max(0, ...profile.quests.map(quest => quest.id)) + 1;
     profile.quests.push({ ...proposal.quest, id, completed: false });
     persistUser(profile.userId);
+  } else if (proposal.kind === "setup") {
+    const quests = (proposal.quests ?? []).slice(0, Math.max(0, 9 - profile.quests.length));
+    if (profile.quests.length > 0 || quests.length === 0) {
+      await interaction.update({
+        content: (proposal.language ?? getEffectiveLanguage(interaction.guildId, interaction.user.id)) === "fr"
+          ? "Tes quêtes ont changé depuis cette proposition. Rien n’a été ajouté. Relance `!quest start` pour les revoir."
+          : "Your quests changed after this proposal. Nothing was added. Run `!quest start` to review them again.",
+        embeds: [],
+        components: [],
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
+    profile.quests = quests.map((quest, index) => ({ ...quest, id: index + 1, completed: false }));
+    persistUser(profile.userId);
   } else {
     let changed = 0;
     for (const edit of proposal.edits ?? []) {
@@ -473,13 +547,27 @@ export async function handleQuestProposalButton(interaction: ButtonInteraction):
     persistUser(profile.userId);
   }
 
-  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
+  const language = proposal.language ?? getEffectiveLanguage(interaction.guildId, interaction.user.id);
+  const french = language === "fr";
   await interaction.update({
-    content: french ? "✅ C’est enregistré. Ton XP déjà acquis reste inchangé." : "✅ Saved. Your XP already earned is unchanged.",
+    content: proposal.kind === "setup"
+      ? (french ? "✅ Tes quêtes sont enregistrées." : "✅ Your quests are saved.")
+      : (french ? "✅ C’est enregistré. Ton XP déjà acquis reste inchangé." : "✅ Saved. Your XP already earned is unchanged."),
     embeds: [buildQuestEmbed(profile, french ? "fr" : "en")],
     components: [],
     allowedMentions: { parse: [] },
   });
+  if (proposal.kind === "setup") {
+    const channel = interaction.channel;
+    if (channel?.isTextBased() && "isSendable" in channel && channel.isSendable()) {
+      const textChannel = channel as TextChannel;
+      for (let index = 0; index < profile.quests.length; index += 1) {
+        await interaction.message.react(QUEST_NUMS[index]!).catch(() => null);
+      }
+      attachReactionCollector(interaction.message, profile, textChannel);
+      await chooseQuestReminderStyle(textChannel, profile, interaction.user.id, language);
+    }
+  }
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
@@ -745,8 +833,6 @@ export async function startQuestSetup(message: Message, openai: OpenAI | null): 
     return;
   }
 
-  const userLang = USER_LANG_NAMES[questLanguage(message)] ?? "English";
-
   const promptEmbed = new EmbedBuilder()
     .setTitle(qt(message, "🎯 Quest Setup", "🎯 Création des quêtes"))
     .setDescription(
@@ -754,7 +840,7 @@ export async function startQuestSetup(message: Message, openai: OpenAI | null): 
       "What do you want to accomplish? *(work, fitness, projects, habits, learning...)*\n\n" +
       "You have **5 minutes** to reply. 📝", "Décris tes objectifs et je les transformerai en quêtes !\n\nQue veux-tu accomplir ? Travail, sport, projets, habitudes, apprentissage…\n\nTu as **5 minutes** pour répondre. 📝"),
     )
-    .setColor(0x3498db);
+    .setColor(BOT_EMBED_COLORS.quests);
 
   await message.reply({ embeds: [promptEmbed] });
 
@@ -776,79 +862,83 @@ export async function startQuestSetup(message: Message, openai: OpenAI | null): 
   }
 
   const userInput = collected.first()!.content;
+  const generationLanguage = questContentLanguage(message, userInput);
+  const userLang = USER_LANG_NAMES[generationLanguage] ?? "English";
   const waitMsg = await message.channel.send(qt(message, "⚙️ Creating your quests...", "⚙️ Création de tes quêtes…"));
 
   try {
-    const response = await openai.chat.completions.create({
-      model: "openai/gpt-oss-120b",
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are a practical quest designer. Turn only the goals the user explicitly named into a JSON array of quests.\n" +
-            "Return ONLY valid JSON, no markdown, no other text. Max 9 quests.\n" +
-            'Schema: [{"title":"<max 40 chars>","description":"<one sentence>","difficulty":"easy|medium|hard","points":10|25|50}]\n' +
-            "Make each objective concrete, measurable, and achievable from the user's stated goal. State an observable completion criterion in the description. " +
-            "Do not invent a goal, deadline, schedule, health assumption, or personal fact. If the user gave no target, choose a modest first step and keep the wording flexible. " +
-            "Do not split one goal into several quests unless the user explicitly gave multiple goals. " +
-            "Difficulty must match scope: easy=10pts, medium=25pts, hard=50pts. Set points to that exact value; never award more.\n" +
-            `Respond in ${userLang}.`,
-        },
-        { role: "user", content: userInput },
-      ],
-      temperature: 0.7,
-      max_tokens: 800,
-    });
-
-    const raw = response.choices[0]?.message?.content?.trim() ?? "[]";
-    const jsonMatch = raw.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw new Error("No JSON array in response");
-
-    const parsed = JSON.parse(jsonMatch[0]) as unknown;
-    if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("No quests in response");
-
-    profile.quests = parsed.slice(0, 9).map((quest, index) =>
-      normalizeGeneratedQuest(quest, index + 1, userInput, questLanguage(message)),
-    );
-
-    persistUser(profile.userId);
-
-    const questEmbed = buildQuestEmbed(profile, questLanguage(message));
-    const questMsg = await waitMsg.edit({ content: "", embeds: [questEmbed] });
-
-    for (let i = 0; i < profile.quests.length; i++) {
-      await questMsg.react(QUEST_NUMS[i]!).catch(() => null);
+    let goalWithClarification = userInput;
+    let generatedQuests: unknown[] | null = null;
+    for (let attempt = 0; attempt < 2 && !generatedQuests; attempt += 1) {
+      const response = await openai.chat.completions.create({
+        model: "openai/gpt-oss-120b",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a practical personal quest designer. Create quests only from the goals the user explicitly gave.\n" +
+              "Return ONLY valid JSON with no markdown or surrounding text. Use either {\"action\":\"clarify\",\"question\":\"one short question\"} or {\"action\":\"ready\",\"quests\":[...]}.\n" +
+              'Each quest: {"title":"max 40 chars","description":"one sentence, max 240 chars","difficulty":"easy|medium|hard","points":10|25|50}. Maximum 9 quests.\n' +
+              "Every title and description must be entirely in the requested language. Keep the JSON keys and difficulty enum in English.\n" +
+              "Each quest must describe one clear action and a checkable completion result, not vague advice. Make it realistic and small enough to complete. " +
+              "Use only quantities, frequency, deadlines, tools, or places the user supplied. Do not invent goals, schedules, health assumptions, or personal facts. " +
+              "If a goal is too vague to make a checkable task without guessing, ask one concise clarification instead of making up a target. " +
+              "Do not split one goal into several quests unless the user explicitly named separate goals. " +
+              "Difficulty must match the actual scope: easy=10 XP, medium=25 XP, hard=50 XP. Set points to that exact value.\n" +
+              `Write all user-visible text in ${userLang}.`,
+          },
+          { role: "user", content: goalWithClarification },
+        ],
+        temperature: 0.35,
+        max_tokens: 900,
+      });
+      const raw = response.choices[0]?.message?.content?.trim() ?? "";
+      const arrayMatch = raw.match(/\[[\s\S]*\]/);
+      const parsed: unknown = arrayMatch
+        ? JSON.parse(arrayMatch[0])
+        : parseQuestJson(raw);
+      if (Array.isArray(parsed)) {
+        generatedQuests = parsed;
+        break;
+      }
+      const responseObject = parsed as Record<string, unknown> | null;
+      if (responseObject?.["action"] === "clarify" && attempt === 0) {
+        const question = typeof responseObject["question"] === "string" && responseObject["question"].trim()
+          ? responseObject["question"].trim()
+          : questText(generationLanguage, "What result would count as completing this goal?", "Quel résultat concret validerait cet objectif ?");
+        const answer = await askQuestFollowup(message, question, true, "/quest start");
+        if (!answer) return;
+        goalWithClarification += `\nUser clarification: ${answer}`;
+        continue;
+      }
+      if (responseObject?.["action"] === "ready" && Array.isArray(responseObject["quests"])) {
+        generatedQuests = responseObject["quests"];
+        break;
+      }
+      throw new Error("Quest generator did not return a valid draft");
     }
-
-    attachReactionCollector(questMsg, profile, message.channel as TextChannel);
-
-    const modeMsg = await message.channel.send(
-      qt(message, `⚡ Last step — choose your reminder style. You can receive up to ${MAX_WEEKLY_QUEST_REMINDERS} reminders per week, at varied times.\n` +
-      "🔥 **Brutal accountability** — no excuses, no mercy, straight talk\n" +
-      "💬 **Friendly nudges** — supportive and encouraging", `⚡ Dernière étape — choisis le style de tes rappels. Tu peux en recevoir jusqu’à ${MAX_WEEKLY_QUEST_REMINDERS} par semaine, à des horaires variables.\n🔥 **Mode exigeant** — direct, sans excuses\n💬 **Mode bienveillant** — encourageant et positif`),
+    if (!generatedQuests?.length) throw new Error("No quests in response");
+    if (generatedQuests.slice(0, 9).some(quest => !hasUsableQuestDraft(quest))) {
+      throw new Error("Quest generator returned an incomplete quest");
+    }
+    const quests = generatedQuests.slice(0, 9).map((quest, index) =>
+      normalizeGeneratedQuest(quest, index + 1, goalWithClarification, generationLanguage),
     );
-    await modeMsg.react("🔥").catch(() => null);
-    await modeMsg.react("💬").catch(() => null);
 
-    const modeCollected = await modeMsg.awaitReactions({
-      filter: (r: MessageReaction, u: User) => ["🔥", "💬"].includes(r.emoji.name ?? "") && u.id === message.author.id,
-      max: 1,
-      time: 30_000,
-    }).catch(() => null);
-
-    const picked = modeCollected?.first()?.emoji?.name;
-    profile.bullying = picked === "🔥";
-    persistUser(profile.userId);
-
-    await modeMsg.edit(
-      profile.bullying
-        ? qt(message, "🔥 **Brutal mode set.** Expect zero sugar-coating when you're slacking.", "🔥 **Mode exigeant activé.** Les rappels seront directs.")
-        : qt(message, "💬 **Friendly mode set.** I'll keep it supportive.", "💬 **Mode bienveillant activé.** Je resterai encourageant."),
-    ).catch(() => null);
+    await waitMsg.edit(questText(
+      generationLanguage,
+      "✅ I drafted a quest plan. Review the proposal below; nothing is saved until you confirm.",
+      "✅ J’ai préparé un plan de quêtes. Vérifie la proposition ci-dessous; rien n’est enregistré avant ta confirmation.",
+    ));
+    await presentQuestProposal(message, { kind: "setup", quests, language: generationLanguage });
 
   } catch (err) {
     logger.error({ err }, "Quest setup error");
-    await waitMsg.edit(qt(message, "❌ Failed to create quests. Try again with `!quest start`.", "❌ Impossible de créer les quêtes. Réessaie avec `!quest start`."));
+    await waitMsg.edit(questText(
+      generationLanguage,
+      "❌ I couldn't prepare a solid quest plan. Nothing was saved. Try `!quest start` again with clearer goals.",
+      "❌ Je n’ai pas pu préparer un plan de quêtes fiable. Rien n’a été enregistré. Réessaie `!quest start` avec des objectifs plus précis.",
+    ));
   }
 }
 
@@ -1090,9 +1180,12 @@ export async function addQuestWithCoach(
     return;
   }
 
-  const userLangAdd = USER_LANG_NAMES[questLanguage(message)] ?? "English";
   const allowFollowup = options.allowFollowup !== false;
-  const initialGoal = [objective.trim(), options.details?.trim()].filter(Boolean).join("\nAdditional details: ");
+  const generationLanguage = questContentLanguage(message, [objective, options.details ?? ""].join("\n"));
+  const userLangAdd = USER_LANG_NAMES[generationLanguage] ?? "English";
+  const initialGoal = [objective.trim(), options.details?.trim()].filter(Boolean).join(
+    generationLanguage === "fr" ? "\nPrécisions supplémentaires : " : "\nAdditional details: ",
+  );
 
   try {
     let generationInput = initialGoal;
@@ -1107,6 +1200,8 @@ export async function addQuestWithCoach(
               "You are a practical personal quest coach. Assess whether the user's goal includes a clear, observable completion condition. " +
               "If it is ambiguous, return ONLY JSON: {\"action\":\"clarify\",\"question\":\"one short question\"}. " +
               "If it is clear enough, return ONLY JSON: {\"action\":\"ready\",\"quest\":{\"title\":\"max 40 chars\",\"description\":\"max 240 chars\",\"difficulty\":\"easy|medium|hard\"}}. " +
+              `Write the title, description, and clarification entirely in ${userLangAdd}; keep JSON keys and difficulty values in English. ` +
+              "The quest must state one doable action and a checkable completion result, not generic advice. " +
               "Use only the user's stated goal. Do not invent a deadline, schedule, health fact, personal fact, or extra goal. " +
               "The description must state an observable success condition. Difficulty is easy for 10 XP, medium for 25 XP, hard for 50 XP; the application assigns XP. " +
               `Respond in ${userLangAdd}.`,
@@ -1146,8 +1241,9 @@ export async function addQuestWithCoach(
             content:
               "Create ONE concrete, measurable, achievable personal quest using only the user's stated goal and clarification. Return ONLY valid JSON.\n" +
               '{"title":"<max 40 chars>","description":"<observable completion condition, max 240 chars>","difficulty":"easy|medium|hard"}\n' +
-              "Do not invent a deadline, schedule, health fact, personal fact, or extra goal. The application calculates XP: easy=10, medium=25, hard=50.\n" +
-              `Respond in ${userLangAdd}.`,
+              `Write every user-visible word in ${userLangAdd}; keep JSON keys and difficulty values in English. ` +
+              "Use one specific action and an observable completion criterion. Do not give vague advice. " +
+              "Do not invent a deadline, schedule, health fact, personal fact, or extra goal. The application calculates XP: easy=10, medium=25, hard=50.\n",
           },
           { role: "user", content: generationInput },
         ],
@@ -1157,8 +1253,9 @@ export async function addQuestWithCoach(
       generated = parseQuestJson(questRes.choices[0]?.message?.content?.trim() ?? "");
     }
 
-    const quest = normalizeGeneratedQuest(generated, Math.max(0, ...profile.quests.map(item => item.id)) + 1, objective, questLanguage(message));
-    await presentQuestProposal(message, { kind: "add", quest });
+    if (!hasUsableQuestDraft(generated)) throw new Error("Quest generator returned an incomplete quest");
+    const quest = normalizeGeneratedQuest(generated, Math.max(0, ...profile.quests.map(item => item.id)) + 1, objective, generationLanguage);
+    await presentQuestProposal(message, { kind: "add", quest, language: generationLanguage });
   } catch (err) {
     logger.error({ err }, "Quest add error");
     await message.reply(qt(message, "❌ Impossible de préparer cette quête. Tes quêtes n’ont pas changé. Réessaie avec un objectif plus précis.", "❌ Impossible de préparer cette quête. Tes quêtes n’ont pas changé. Réessaie avec un objectif plus précis.")).catch(() => null);
@@ -1195,6 +1292,11 @@ export async function handleNaturalQuestRequest(
       return true;
     }
     await addQuestWithCoach(message, request.text, openai, { allowFollowup: true });
+    return true;
+  }
+
+  if (request.action === "improve") {
+    await improveActiveQuests(message, openai);
     return true;
   }
 
@@ -1332,12 +1434,21 @@ export function getUserQuestData(userId: string): {
   };
 }
 
+export async function improveActiveQuests(message: Message, openai: OpenAI | null): Promise<void> {
+  const language = questContentLanguage(message, message.content);
+  const request = language === "fr"
+    ? "Améliore toutes mes quêtes actives. Garde leur objectif et leur difficulté, écris-les en français, et rends chaque action ainsi que son critère de réussite concrets et vérifiables. N’invente ni objectif, ni quantité, ni date, ni horaire. Montre les changements à confirmer."
+    : "Improve all my active quests. Preserve each goal and difficulty, write them in English, and make every action and completion criterion concrete and checkable. Do not invent a goal, quantity, date, or schedule. Show me the changes for confirmation.";
+  await negotiateQuests(message, openai, request, "", true, false);
+}
+
 export async function negotiateQuests(
   message: Message,
   openai: OpenAI | null,
   request = "",
   details = "",
   allowFollowup = true,
+  allowDifficultyChanges = true,
 ): Promise<void> {
   if (!message.channel.isTextBased() || !message.channel.isSendable()) return;
   if (!openai) {
