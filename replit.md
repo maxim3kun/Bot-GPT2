@@ -93,7 +93,9 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - Le profil ne révèle ni le solde global ni les préférences privées de rappel; `!quest profile` reste la fiche détaillée des quêtes.
 
 ### Quêtes personnelles
+- `!quest start` — l’IA crée les objectifs dans la langue de la réponse, avec une action et un critère vérifiable. La liste est seulement proposée; aucune quête n’est enregistrée avant confirmation.
 - `!quest add <objectif>` ou « @MaximeGPT crée-moi une quête pour … » — l’IA vérifie que le critère de réussite est mesurable, demande une précision si nécessaire et affiche une proposition à confirmer. `/quest action:add goal:... details:...` propose le même parcours en privé.
+- `!quest improve` ou « @MaximeGPT améliore mes quêtes » — propose en aperçu des formulations plus claires pour toutes les quêtes actives, dans la langue de la demande. Les objectifs et difficultés sont conservés; les quêtes terminées restent protégées. `/quest action:improve` est privé.
 - `!quest edit <demande>` ou « @MaximeGPT modifie ma quête … » — propose un changement aux quêtes actives de l’auteur; `/quest action:edit request:... details:...` est privé. La confirmation appartient à l’auteur de la demande; l’IA ne modifie jamais les quêtes terminées ni l’XP déjà acquis, et ne peut pas valider une quête.
 
 ### Musique (Suno AI)

@@ -57,7 +57,13 @@ function qt(context: QuestLanguageContext, english: string, french: string): str
   return questLanguage(context) === "fr" ? french : english;
 }
 function questContentLanguage(message: Message, text: string): UserLang {
-  return detectUserLanguage(text) ?? questLanguage(message);
+  const detected = detectUserLanguage(text);
+  if (detected) return detected;
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/\b(?:ameliore|ameliorer|mes quetes|les quetes|une quete|objectifs?|je veux|j'aimerais)\b/.test(normalized)) {
+    return "fr";
+  }
+  return questLanguage(message);
 }
 function questText(language: string, english: string, french: string): string {
   return language === "fr" ? french : english;
@@ -76,7 +82,7 @@ export function parseNaturalQuestRequest(input: string): NaturalQuestRequest | n
   const polite = String.raw`(?:(?:s['’]il te plaît|stp|please)\s+)?`;
   const requestLead = String.raw`(?:(?:peux[- ]tu|pourrais[- ]tu|can you|could you)\s+|(?:j'aimerais que tu|je voudrais que tu|je veux que tu)\s+)?(?:me\s+)?`;
   const improve = new RegExp(
-    `^${polite}${requestLead}(?:améliore|ameliore|améliorer|améliorer|improve|improve all|make)\\s+(?:(?:mes|ma|my|the|all)\\s+)?(?:quêtes?|objectifs?|quests?|goals?)\\b(?:\\s+(?:actives?|en cours|active|current))?$`,
+    `^${polite}${requestLead}(?:améliore|ameliore|améliorer|improve)\\s+(?:(?:mes|ma|mon|les|toutes?|tous|my|the|all|active|actives|current)\\s+){0,3}(?:quêtes?|objectifs?|quests?|goals?)\\b(?:\\s+(?:actives?|en cours|active|current))?$`,
     "iu",
   ).exec(text);
   if (improve) return { action: "improve", text };
@@ -1096,9 +1102,9 @@ export async function setSchedule(message: Message, input: string): Promise<void
 
 export function buildQuestCommandHelp(language: string, prefix = "!"): string {
   if (language === "fr") {
-    return `📋 **Commandes de quêtes**\n\`${prefix}quest start\` · \`${prefix}quest add <objectif>\` · \`${prefix}quest list\`\n\`${prefix}quest edit <demande>\` · \`${prefix}quest negotiate\` · \`${prefix}quest done <N|all>\`\n\`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nL’IA propose une quête mesurable ou une modification de tes quêtes actives. Rien ne change avant ton clic sur **Confirmer**. Les quêtes terminées et l’XP déjà acquis sont protégés. Les rappels sont irréguliers, jusqu’à trois par semaine.`;
+    return `📋 **Commandes de quêtes**\n\`${prefix}quest start\` · \`${prefix}quest add <objectif>\` · \`${prefix}quest list\`\n\`${prefix}quest improve\` · \`${prefix}quest edit <demande>\` · \`${prefix}quest negotiate\`\n\`${prefix}quest done <N|all>\` · \`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nL’IA rend les quêtes actives plus claires et vérifiables, puis te montre les changements. Rien ne change avant ton clic sur **Confirmer**. Les quêtes terminées, leur difficulté et l’XP acquis sont protégés. Les rappels sont irréguliers, jusqu’à trois par semaine.`;
   }
-  return `📋 **Quest commands**\n\`${prefix}quest start\` · \`${prefix}quest add <goal>\` · \`${prefix}quest list\`\n\`${prefix}quest edit <request>\` · \`${prefix}quest negotiate\` · \`${prefix}quest done <N|all>\`\n\`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nAI suggests a measurable quest or an edit to your active quests. Nothing changes until you click **Confirm**. Completed quests and XP already earned are protected. Reminders are irregular, up to three per week.`;
+  return `📋 **Quest commands**\n\`${prefix}quest start\` · \`${prefix}quest add <goal>\` · \`${prefix}quest list\`\n\`${prefix}quest improve\` · \`${prefix}quest edit <request>\` · \`${prefix}quest negotiate\`\n\`${prefix}quest done <N|all>\` · \`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nAI makes active quests clearer and checkable, then shows you the changes. Nothing changes until you click **Confirm**. Completed quests, difficulty, and earned XP stay unchanged. Reminders are irregular, up to three per week.`;
 }
 
 interface QuestFlowOptions {
@@ -1203,8 +1209,7 @@ export async function addQuestWithCoach(
               `Write the title, description, and clarification entirely in ${userLangAdd}; keep JSON keys and difficulty values in English. ` +
               "The quest must state one doable action and a checkable completion result, not generic advice. " +
               "Use only the user's stated goal. Do not invent a deadline, schedule, health fact, personal fact, or extra goal. " +
-              "The description must state an observable success condition. Difficulty is easy for 10 XP, medium for 25 XP, hard for 50 XP; the application assigns XP. " +
-              `Respond in ${userLangAdd}.`,
+              "The description must state an observable success condition. Difficulty is easy for 10 XP, medium for 25 XP, hard for 50 XP; the application assigns XP.",
           },
           { role: "user", content: initialGoal },
         ],
@@ -1224,7 +1229,7 @@ export async function addQuestWithCoach(
           `/quest action:add goal:${objective.slice(0, 80)} details:<ta précision>`,
         );
         if (!answer) return;
-        generationInput = `${initialGoal}\nUser clarification: ${answer}`;
+        generationInput = `${initialGoal}\n${generationLanguage === "fr" ? "Précision de l’utilisateur" : "User clarification"}: ${answer}`;
       } else if (decisionJson["action"] === "ready") {
         generated = decisionJson["quest"];
       } else {
@@ -1434,12 +1439,16 @@ export function getUserQuestData(userId: string): {
   };
 }
 
-export async function improveActiveQuests(message: Message, openai: OpenAI | null): Promise<void> {
+export async function improveActiveQuests(
+  message: Message,
+  openai: OpenAI | null,
+  allowFollowup = true,
+): Promise<void> {
   const language = questContentLanguage(message, message.content);
   const request = language === "fr"
     ? "Améliore toutes mes quêtes actives. Garde leur objectif et leur difficulté, écris-les en français, et rends chaque action ainsi que son critère de réussite concrets et vérifiables. N’invente ni objectif, ni quantité, ni date, ni horaire. Montre les changements à confirmer."
     : "Improve all my active quests. Preserve each goal and difficulty, write them in English, and make every action and completion criterion concrete and checkable. Do not invent a goal, quantity, date, or schedule. Show me the changes for confirmation.";
-  await negotiateQuests(message, openai, request, "", true, false);
+  await negotiateQuests(message, openai, request, "", allowFollowup, false);
 }
 
 export async function negotiateQuests(
@@ -1489,7 +1498,8 @@ export async function negotiateQuests(
     points: quest.points,
   }));
   const completedTitles = profile.quests.filter(quest => quest.completed).map(quest => quest.title);
-  const userLang = USER_LANG_NAMES[questLanguage(message)] ?? "English";
+  const generationLanguage = questContentLanguage(message, userRequest);
+  const userLang = USER_LANG_NAMES[generationLanguage] ?? "English";
   const conversation: string[] = [userRequest];
 
   for (let round = 0; round < 5; round += 1) {
@@ -1507,7 +1517,7 @@ export async function negotiateQuests(
               "When clear, return ONLY JSON {\"action\":\"proposal\",\"message\":\"short explanation\",\"updatedQuests\":[{\"id\":1,\"title\":\"max 40 chars\",\"description\":\"observable completion condition, max 240 chars\",\"difficulty\":\"easy|medium|hard\"}]}. " +
               "Never include completed quest IDs. Never invent goals, schedules, deadlines, or personal facts. The user controls whether to accept; do not say anything was saved. " +
               "The application calculates fixed XP (easy=10, medium=25, hard=50) and preserves XP already earned. Keep a quest's difficulty/reward unchanged unless the user specifically requests changing difficulty; never lower a reward. " +
-              `Respond in ${userLang}.`,
+              `Write all user-visible text in ${userLang}; keep JSON keys and difficulty enum values in English.`,
           },
           {
             role: "user",
@@ -1570,8 +1580,8 @@ export async function negotiateQuests(
         difficulty: ["easy", "medium", "hard"].includes(String(updated["difficulty"]))
           ? updated["difficulty"]
           : original.difficulty,
-      }, original.id, original.description, questLanguage(message));
-      let difficulty = normalized.difficulty;
+      }, original.id, original.description, generationLanguage);
+      let difficulty = allowDifficultyChanges ? normalized.difficulty : original.difficulty;
       let points = QUEST_POINTS[difficulty];
       if (points < original.points) {
         difficulty = original.difficulty;
@@ -1600,7 +1610,7 @@ export async function negotiateQuests(
       await message.reply(qt(message, "No usable edit was proposed, so your quests stay unchanged. Include the quest number or title and the change you want.", "Aucune modification exploitable n’a été proposée. Tes quêtes restent inchangées. Précise le numéro ou le titre et le changement souhaité."));
       return;
     }
-    await presentQuestProposal(message, { kind: "edit", edits });
+    await presentQuestProposal(message, { kind: "edit", edits, language: generationLanguage });
     return;
   }
 

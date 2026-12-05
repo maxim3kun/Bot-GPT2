@@ -34,7 +34,7 @@ test("profile command offers purchasable items while keeping the challenge boost
   );
 });
 
-test("quest command exposes AI add/edit flows with optional clarification details", () => {
+test("quest command exposes AI add/edit/improve flows with optional clarification details", () => {
   const quest = SLASH_COMMANDS.find(command => command.name === "quest");
   assert.ok(quest);
   const options = quest.options ?? [];
@@ -42,6 +42,7 @@ test("quest command exposes AI add/edit flows with optional clarification detail
   const actions = options[0]?.choices?.map(choice => choice.value);
   assert.ok(actions?.includes("add"));
   assert.ok(actions?.includes("edit"));
+  assert.ok(actions?.includes("improve"));
   assert.ok(actions?.includes("negotiate"));
   assert.equal(options[1]?.required, false);
   assert.equal(options[2]?.required, false);

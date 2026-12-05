@@ -12,7 +12,7 @@ import { startKaraoke, stopKaraoke, setGuildKaraokeSource, getGuildKaraokeSource
 import { addToPlaylist, removePlaylist, listPlaylists, showPlaylist, playPlaylist } from "./discord/playlist";
 import { generateMusicTrack, handleSunoBalanceCommand } from "./discord/music-generation-commands.js";
 import { handleBirthday, startBirthdayScheduler } from "./discord/birthdays";
-import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, handleQuestProposalButton, handleNaturalQuestRequest, buildQuestCommandHelp } from "./discord/quests";
+import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, improveActiveQuests, handleQuestReminderButton, handleQuestProposalButton, handleNaturalQuestRequest, buildQuestCommandHelp } from "./discord/quests";
 import { casinoWallet, getCasinoUserStats } from "./discord/casino-store.js";
 import { buildPlayerProfileEmbed, type PlayerProfileCardData } from "./discord/player-profile.js";
 import {
@@ -1147,7 +1147,7 @@ export function startBot(): void {
         : null;
       if (interaction.commandName === "crypto"
         || interaction.commandName === "profile"
-        || (interaction.commandName === "quest" && ["add", "edit", "negotiate"].includes(questAction ?? ""))
+        || (interaction.commandName === "quest" && ["add", "edit", "improve", "negotiate"].includes(questAction ?? ""))
         || (interaction.commandName === "casino" && (
           ["solde", "quotidien", "defis", "reclamer", "tip"].includes(casinoSubcommand)
           || casinoGroup === "boutique"
@@ -1252,6 +1252,8 @@ export function startBot(): void {
               interaction.options.getString("details") ?? "",
               false,
             );
+          } else if (action === "improve") {
+            await improveActiveQuests(fakeMsg, openai, false);
           } else await startQuestSetup(fakeMsg, openai);
           break;
         }
@@ -4113,6 +4115,8 @@ export function startBot(): void {
             await addQuestWithCoach(message, objective, openai);
           } else if (sub === "edit" || sub === "change" || sub === "modify") {
             await negotiateQuests(message, openai, args.slice(1).join(" "));
+          } else if (sub === "improve" || sub === "ameliore" || sub === "améliore") {
+            await improveActiveQuests(message, openai);
           } else if (sub === "bully") {
             const toggle = args[1]?.toLowerCase();
             if (toggle === "on") await setBullyMode(message, true);

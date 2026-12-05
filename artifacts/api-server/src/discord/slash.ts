@@ -309,6 +309,7 @@ export const SLASH_COMMANDS = [
           { name: "reset — Reset all quests",         value: "reset"   },
           { name: "add — Create one quest with AI",   name_localizations: { fr: "add — Créer une quête avec l’IA" }, value: "add" },
           { name: "edit — Suggest changes to active quests", name_localizations: { fr: "edit — Modifier mes quêtes actives" }, value: "edit" },
+          { name: "improve — Review and clarify active quests", name_localizations: { fr: "improve — Améliorer mes quêtes actives" }, value: "improve" },
           { name: "negotiate — Discuss an edit",      name_localizations: { fr: "negotiate — Décrire une modification" }, value: "negotiate" },
         ),
     )

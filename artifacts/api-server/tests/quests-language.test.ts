@@ -4,7 +4,7 @@ import {
   buildQuestEmbed, initQuestStore, showQuestList, showQuestProfile, showQuestStats, addQuestWithCoach, startQuestSetup,
   createQuestReminderSchedule, getQuestReminderWeekKey, runQuestReminderCycle, handleQuestReminderButton,
   getUserQuestData, MAX_WEEKLY_QUEST_REMINDERS, normalizeGeneratedQuest, buildQuestCommandHelp,
-  handleQuestProposalButton, negotiateQuests, parseNaturalQuestRequest,
+  handleQuestProposalButton, negotiateQuests, improveActiveQuests, parseNaturalQuestRequest,
 } from "../src/discord/quests.js";
 import type { Message } from "discord.js";
 import { questFixture as f } from "./fixtures/quest-language.js";
@@ -108,7 +108,7 @@ test("Quest creation prompts the AI in the server language, with French setup an
     ]) } }] };
   } } } };
   const generatedMessage = {
-    ...message, author: { id: "generated-user", username: "Test" },
+    ...message, guildId: "en-guild", author: { id: "generated-user", username: "Test" },
     channel: { ...message.channel,
       isTextBased: () => true, isSendable: () => true,
       send: async () => sent,
@@ -117,8 +117,8 @@ test("Quest creation prompts the AI in the server language, with French setup an
   } as unknown as Message;
   await startQuestSetup(generatedMessage, model as any);
   assert.equal(calls.length, 1);
-  assert.match(calls[0].messages[0].content, /Respond in French/);
-  assert.match(calls[0].messages[0].content, /concrete, measurable, and achievable/);
+  assert.match(calls[0].messages[0].content, /Write all user-visible text in French/);
+  assert.match(calls[0].messages[0].content, /one clear action and a checkable completion result/);
 });
 
 test("Generated quests keep difficulty rewards bounded and never alter existing quest data", () => {
@@ -148,6 +148,14 @@ test("natural quest requests recognize direct add/edit requests without treating
   assert.deepEqual(
     parseNaturalQuestRequest("Peux-tu modifier ma quête 1 pour lire 15 pages ?"),
     { action: "edit", text: "1 pour lire 15 pages" },
+  );
+  assert.deepEqual(
+    parseNaturalQuestRequest("Améliore toutes mes quêtes actives"),
+    { action: "improve", text: "Améliore toutes mes quêtes actives" },
+  );
+  assert.deepEqual(
+    parseNaturalQuestRequest("Improve all my active quests"),
+    { action: "improve", text: "Improve all my active quests" },
   );
   assert.equal(parseNaturalQuestRequest("Comment créer une quête ?"), null);
   assert.equal(parseNaturalQuestRequest("Imagine que tu modifies ma quête"), null);
@@ -212,6 +220,46 @@ test("AI quest creation asks for missing detail and waits for owner confirmation
   await initQuestStore();
 });
 
+test("quest setup previews in the member's language and saves only after confirmation", async () => {
+  await initQuestStore();
+  const replies: any[] = [];
+  const sent = { edit: async () => sent, react: async () => null, createReactionCollector: () => ({ on() {} }) };
+  const message = {
+    author: { id: "setup-user", username: "Nouveau" }, guildId: "en-guild", channelId: "channel",
+    channel: {
+      isTextBased: () => true, isSendable: () => true,
+      send: async () => sent,
+      awaitMessages: async () => ({ size: 1, first: () => ({ content: "Je veux lire davantage" }) }),
+    },
+    reply: async (payload: any) => { replies.push(payload); return sent; },
+  } as unknown as Message;
+  const model = {
+    chat: { completions: { create: async (params: any) => {
+      assert.match(params.messages[0].content, /Write all user-visible text in French/);
+      return { choices: [{ message: { content: JSON.stringify({
+        action: "ready",
+        quests: [{ title: "Lire chaque jour", description: "Lire dix minutes.", difficulty: "easy", points: 10 }],
+      }) } }] };
+    } } },
+  };
+
+  await startQuestSetup(message, model as any);
+  assert.equal(getUserQuestData("setup-user")?.activeCount, 0);
+  const proposal = replies.at(-1);
+  assert.match(proposal.embeds[0].data.title, /Plan de quêtes/);
+  const confirmId = proposal.components[0].components[0].data.custom_id as string;
+  let saved: any;
+  await handleQuestProposalButton({
+    customId: confirmId,
+    guildId: "en-guild",
+    user: { id: "setup-user" },
+    update: async (payload: any) => { saved = payload; },
+  } as any);
+  assert.equal(getUserQuestData("setup-user")?.activeCount, 1);
+  assert.match(saved.content, /Tes quêtes sont enregistrées/);
+  assert.equal(getUserQuestData("setup-user")?.totalPoints, 0);
+});
+
 test("quest edits refuse unsupported changes and preserve completed quests and earned XP", async () => {
   const before = structuredClone(f.profile);
   const completedQuest = {
@@ -267,6 +315,69 @@ test("quest edits refuse unsupported changes and preserve completed quests and e
   assert.deepEqual(f.profile.quests[1], completedQuest);
   assert.equal(f.profile.totalPoints, 175);
   assert.equal(f.profile.completedCount, 1);
+  Object.assign(f.profile, before);
+  await initQuestStore();
+});
+
+test("improving active quests uses the request language and previews text-only changes", async () => {
+  const before = structuredClone(f.profile);
+  const completedQuest = {
+    id: 2, title: "Déjà terminée", description: "Ne pas modifier", difficulty: "hard" as const,
+    points: 50, completed: true, completedAt: "2026-12-01T12:00:00Z",
+  };
+  Object.assign(f.profile, {
+    ...before,
+    quests: [
+      { id: 1, title: "Objectif conservé", description: "Description", difficulty: "medium" as const, points: 25, completed: false },
+      completedQuest,
+    ],
+    totalPoints: 175,
+    completedCount: 1,
+  });
+  await initQuestStore();
+  const replies: any[] = [];
+  const message = {
+    content: "@MaximeGPT améliore mes quêtes",
+    author: { id: "user", username: "Test" }, guildId: "en-guild", channelId: "channel",
+    channel: { isTextBased: () => true, isSendable: () => true },
+    reply: async (payload: any) => { replies.push(payload); return { id: "improve-proposal" }; },
+  } as unknown as Message;
+  const calls: any[] = [];
+  const model = {
+    chat: { completions: { create: async (params: any) => {
+      calls.push(params);
+      return { choices: [{ message: { content: JSON.stringify({
+        action: "proposal",
+        message: "Critère plus précis",
+        updatedQuests: [{
+          id: 1, title: "Lire régulièrement", description: "Lire 15 pages chaque soir.", difficulty: "hard",
+        }],
+      }) } }] };
+    } } },
+  };
+
+  await improveActiveQuests(message, model as any);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].messages[0].content, /user-visible text in French/i);
+  assert.equal(f.profile.quests[0]?.title, "Objectif conservé");
+  assert.equal(f.profile.quests[0]?.difficulty, "medium");
+  assert.equal(f.profile.totalPoints, 175);
+  assert.deepEqual(f.profile.quests[1], completedQuest);
+  assert.ok(replies[0]?.embeds, `Expected a proposal, got ${JSON.stringify(replies)}`);
+  assert.match(replies[0].embeds[0].toJSON().fields[0].value, /Lire 15 pages/);
+
+  const confirmId = replies[0].components[0].components[0].data.custom_id as string;
+  await handleQuestProposalButton({
+    customId: confirmId,
+    guildId: "en-guild",
+    user: { id: "user" },
+    update: async () => undefined,
+  } as any);
+  assert.equal(f.profile.quests[0]?.title, "Lire régulièrement");
+  assert.equal(f.profile.quests[0]?.difficulty, "medium");
+  assert.equal(f.profile.quests[0]?.points, 25);
+  assert.deepEqual(f.profile.quests[1], completedQuest);
+  assert.equal(f.profile.totalPoints, 175);
   Object.assign(f.profile, before);
   await initQuestStore();
 });
