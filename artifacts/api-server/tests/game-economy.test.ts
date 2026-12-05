@@ -46,6 +46,10 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
     const itemId = (ownedFilter as { $ne: string }).$ne;
     if (wallet.ownedProfileCosmetics?.includes(itemId)) return false;
   }
+  if (ownedFilter && typeof ownedFilter === "object" && "$nin" in ownedFilter) {
+    const itemIds = (ownedFilter as { $nin: string[] }).$nin;
+    if (itemIds.some(itemId => wallet.ownedProfileCosmetics?.includes(itemId))) return false;
+  }
   const boostFilter = filter.challengeRewardBoosts as { $gt?: number; $lt?: number } | undefined;
   if (boostFilter?.$gt !== undefined && (wallet.challengeRewardBoosts ?? 0) <= boostFilter.$gt) return false;
   if (boostFilter?.$lt !== undefined && (wallet.challengeRewardBoosts ?? 0) >= boostFilter.$lt) return false;
@@ -58,9 +62,12 @@ function matches(wallet: FakeWallet, filter: Record<string, unknown>): boolean {
   return orFilter.some(condition => Object.entries(condition).every(([field, testValue]) => {
     const value = wallet[field as keyof FakeWallet];
     if (testValue === null || typeof testValue !== "object") return value === testValue;
-    const operators = testValue as { $exists?: boolean; $lte?: Date | string; $lt?: string; $eq?: unknown };
+    const operators = testValue as { $exists?: boolean; $lte?: Date | string | number; $lt?: string; $eq?: unknown };
     if (operators.$exists !== undefined) return (value !== undefined) === operators.$exists;
-    if (operators.$lte !== undefined) return value instanceof Date && value <= new Date(operators.$lte);
+    if (operators.$lte !== undefined) {
+      if (typeof value === "number" && typeof operators.$lte === "number") return value <= operators.$lte;
+      return value instanceof Date && typeof operators.$lte !== "number" && value <= new Date(operators.$lte);
+    }
     if (operators.$lt !== undefined) {
       if (typeof value === "number" && typeof operators.$lt === "number") return value < operators.$lt;
       return typeof value === "string" && typeof operators.$lt === "string" && value < operators.$lt;
@@ -135,11 +142,13 @@ function fakeCollection() {
           }
         }
       }
-      const addToSet = update.$addToSet as Record<string, string> | undefined;
-      if (addToSet?.ownedProfileCosmetics) {
+      const addToSet = update.$addToSet as Record<string, string | { $each: string[] }> | undefined;
+      const ownedItems = addToSet?.ownedProfileCosmetics;
+      if (ownedItems) {
         wallet.ownedProfileCosmetics ??= [];
-        if (!wallet.ownedProfileCosmetics.includes(addToSet.ownedProfileCosmetics)) {
-          wallet.ownedProfileCosmetics.push(addToSet.ownedProfileCosmetics);
+        const values = typeof ownedItems === "string" ? [ownedItems] : ownedItems.$each;
+        for (const itemId of values) {
+          if (!wallet.ownedProfileCosmetics.includes(itemId)) wallet.ownedProfileCosmetics.push(itemId);
         }
       }
       const unset = update.$unset as Record<string, string> | undefined;
@@ -400,6 +409,82 @@ test("profile cosmetics purchase atomically, equip only after owning, and cannot
     status: "insufficient", balance: 800, applied: false,
   });
   assert.equal(await wallet.balance("member"), 800);
+});
+
+test("profile basket checks out free and paid items atomically and charges only once", async () => {
+  const collection = fakeCollection();
+  const wallet = createCasinoWalletService(() => collection as never, () => true);
+  await wallet.change("member", 1_000, "seed-basket");
+
+  const basket = [
+    { itemId: "theme-classic", price: 0 },
+    { itemId: "badge-flame", price: 600 },
+  ];
+  assert.deepEqual(await wallet.checkoutProfileCosmetics("member", basket, "basket-1"), {
+    status: "purchased",
+    balance: 400,
+    totalCost: 600,
+    boostsAvailable: 0,
+    applied: true,
+  });
+  assert.deepEqual(await wallet.checkoutProfileCosmetics("member", basket, "basket-1"), {
+    status: "purchased",
+    balance: 400,
+    totalCost: 600,
+    boostsAvailable: 0,
+    applied: false,
+  });
+  assert.deepEqual((await wallet.profileCosmetics("member")).ownedItemIds, ["theme-classic", "badge-flame"]);
+
+  assert.deepEqual(await wallet.checkoutProfileCosmetics("member", [
+    { itemId: "title-newcomer", price: 0 },
+    { itemId: "badge-rocket", price: 1_400 },
+  ], "basket-too-expensive"), {
+    status: "insufficient",
+    balance: 400,
+    totalCost: 1_400,
+  });
+  assert.deepEqual(await wallet.profileCosmetics("member"), {
+    ownedItemIds: ["theme-classic", "badge-flame"],
+    equipped: {},
+    challengeRewardBoosts: 0,
+  });
+
+  assert.deepEqual(await wallet.checkoutProfileCosmetics("member", [
+    { itemId: "theme-classic", price: 0 },
+    { itemId: "badge-rocket", price: 1_400 },
+  ], "basket-owned-item"), {
+    status: "already_owned",
+    balance: 400,
+    totalCost: 1_400,
+    itemIds: ["theme-classic"],
+  });
+  await assert.rejects(
+    wallet.checkoutProfileCosmetics("member", [{ itemId: "badge-rocket", price: 1 }], "basket-invalid-price"),
+    RangeError,
+  );
+  assert.equal(await wallet.balance("member"), 400);
+});
+
+test("a full challenge-token inventory blocks the whole basket without charging", async () => {
+  const collection = fakeCollection();
+  const wallet = createCasinoWalletService(() => collection as never, () => true);
+  await wallet.change("member", 4_000, "seed-full-basket");
+  await wallet.buyChallengeRewardBoost("member", "token-1", 100);
+  await wallet.buyChallengeRewardBoost("member", "token-2", 100);
+  await wallet.buyChallengeRewardBoost("member", "token-3", 100);
+
+  assert.deepEqual(await wallet.checkoutProfileCosmetics("member", [
+    { itemId: "badge-rocket", price: 1_400 },
+    { itemId: "boost-challenge-x2", price: 100 },
+  ], "basket-full-boost"), {
+    status: "boost_full",
+    balance: 3_700,
+    totalCost: 1_500,
+    boostsAvailable: 3,
+  });
+  assert.equal(await wallet.balance("member"), 3_700);
+  assert.deepEqual((await wallet.profileCosmetics("member")).ownedItemIds, []);
 });
 
 test("challenge boosts are capped, optional, and double only the chosen fixed reward", async () => {

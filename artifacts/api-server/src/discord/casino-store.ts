@@ -18,7 +18,11 @@ import {
   MAX_GAME_WAGER,
 } from "./game-economy-logic.js";
 import { logger } from "../lib/logger.js";
-import { MAX_CHALLENGE_REWARD_BOOSTS, type ProfileCosmeticSlot } from "./profile-cosmetics-catalog.js";
+import {
+  getProfileCosmeticItem,
+  MAX_CHALLENGE_REWARD_BOOSTS,
+  type ProfileCosmeticSlot,
+} from "./profile-cosmetics-catalog.js";
 
 export const ACTIVE_GAME_EXPIRY_MS = 10 * 60 * 1000;
 
@@ -39,6 +43,17 @@ export class InsufficientCoinsError extends Error {
 type WalletCollection = Pick<Collection<CasinoWalletDoc>, "findOne" | "updateOne">;
 type GameCollection = Pick<Collection<CasinoGameDoc>, "find">;
 
+export interface ProfileCosmeticCheckoutItem {
+  itemId: string;
+  price: number;
+}
+
+export type ProfileCosmeticCheckoutResult =
+  | { status: "purchased"; balance: number; totalCost: number; boostsAvailable: number; applied: boolean }
+  | { status: "already_owned"; balance: number; totalCost: number; itemIds: string[] }
+  | { status: "insufficient"; balance: number; totalCost: number }
+  | { status: "boost_full"; balance: number; totalCost: number; boostsAvailable: number };
+
 export interface CasinoWalletService {
   balance(userId: string): Promise<number>;
   profileCosmetics(userId: string): Promise<{
@@ -52,6 +67,11 @@ export interface CasinoWalletService {
     price: number,
     operationId: string,
   ): Promise<{ status: "purchased" | "already_owned" | "insufficient"; balance: number; applied: boolean }>;
+  checkoutProfileCosmetics(
+    userId: string,
+    items: ProfileCosmeticCheckoutItem[],
+    operationId: string,
+  ): Promise<ProfileCosmeticCheckoutResult>;
   equipProfileCosmetic(userId: string, slot: ProfileCosmeticSlot, itemId: string | null): Promise<boolean>;
   buyChallengeRewardBoost(
     userId: string,
@@ -205,6 +225,78 @@ export function createCasinoWalletService(
       }
       if (wallet.balance < price) {
         return { status: "insufficient", balance: wallet.balance, applied: false };
+      }
+      throw new CasinoStorageUnavailableError();
+    },
+
+    async checkoutProfileCosmetics(userId, items, operationId) {
+      if (!items.length || items.length > 25 || !operationId || operationId.length > 120) {
+        throw new RangeError("Invalid profile cosmetic checkout.");
+      }
+      const itemIds = items.map(item => item.itemId);
+      if (new Set(itemIds).size !== itemIds.length) {
+        throw new RangeError("A profile cosmetic can only appear once in a cart.");
+      }
+      const catalogItems = items.map(item => {
+        const catalogItem = getProfileCosmeticItem(item.itemId);
+        if (!catalogItem || catalogItem.price !== item.price
+          || !Number.isSafeInteger(item.price) || item.price < 0) {
+          throw new RangeError("Invalid profile cosmetic cart item.");
+        }
+        return catalogItem;
+      });
+      const totalCost = items.reduce((total, item) => total + item.price, 0);
+      if (!Number.isSafeInteger(totalCost)) throw new RangeError("Invalid profile cosmetic cart total.");
+
+      const cosmeticIds = catalogItems
+        .filter(item => item.kind !== "challenge-boost")
+        .map(item => item.id);
+      const boostCount = catalogItems.filter(item => item.kind === "challenge-boost").length;
+      const collection = requireCollection();
+      await ensureWallet(collection, userId);
+
+      const filter: Record<string, unknown> = {
+        _id: userId,
+        balance: { $gte: totalCost },
+        recentOperationIds: { $ne: operationId },
+      };
+      if (cosmeticIds.length) filter.ownedProfileCosmetics = { $nin: cosmeticIds };
+      if (boostCount) {
+        filter.$or = [
+          { challengeRewardBoosts: { $lte: MAX_CHALLENGE_REWARD_BOOSTS - boostCount } },
+          { challengeRewardBoosts: { $exists: false } },
+        ];
+      }
+
+      const update: Record<string, unknown> = {
+        $set: { updatedAt: now() },
+        $push: { recentOperationIds: { $each: [operationId], $slice: -500 } },
+      };
+      const increments: Record<string, number> = {};
+      if (totalCost) increments.balance = -totalCost;
+      if (boostCount) increments.challengeRewardBoosts = boostCount;
+      if (Object.keys(increments).length) update.$inc = increments;
+      if (cosmeticIds.length) update.$addToSet = { ownedProfileCosmetics: { $each: cosmeticIds } };
+
+      const result = await collection.updateOne(filter as never, update as never);
+      const wallet = await collection.findOne({ _id: userId });
+      if (!wallet) throw new CasinoStorageUnavailableError();
+      const boostsAvailable = wallet.challengeRewardBoosts ?? 0;
+      if (result.matchedCount > 0) {
+        return { status: "purchased", balance: wallet.balance, totalCost, boostsAvailable, applied: true };
+      }
+      if (wallet.recentOperationIds?.includes(operationId)) {
+        return { status: "purchased", balance: wallet.balance, totalCost, boostsAvailable, applied: false };
+      }
+      const alreadyOwned = cosmeticIds.filter(itemId => wallet.ownedProfileCosmetics?.includes(itemId));
+      if (alreadyOwned.length) {
+        return { status: "already_owned", balance: wallet.balance, totalCost, itemIds: alreadyOwned };
+      }
+      if (boostCount && boostsAvailable + boostCount > MAX_CHALLENGE_REWARD_BOOSTS) {
+        return { status: "boost_full", balance: wallet.balance, totalCost, boostsAvailable };
+      }
+      if (wallet.balance < totalCost) {
+        return { status: "insufficient", balance: wallet.balance, totalCost };
       }
       throw new CasinoStorageUnavailableError();
     },

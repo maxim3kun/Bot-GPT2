@@ -12,7 +12,7 @@ import { startKaraoke, stopKaraoke, setGuildKaraokeSource, getGuildKaraokeSource
 import { addToPlaylist, removePlaylist, listPlaylists, showPlaylist, playPlaylist } from "./discord/playlist";
 import { generateMusicTrack, handleSunoBalanceCommand } from "./discord/music-generation-commands.js";
 import { handleBirthday, startBirthdayScheduler } from "./discord/birthdays";
-import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, buildQuestCommandHelp } from "./discord/quests";
+import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, handleQuestProposalButton, handleNaturalQuestRequest, buildQuestCommandHelp } from "./discord/quests";
 import { casinoWallet, getCasinoUserStats } from "./discord/casino-store.js";
 import { buildPlayerProfileEmbed } from "./discord/player-profile.js";
 import {
@@ -1096,11 +1096,15 @@ export function startBot(): void {
       const casinoSubcommand = interaction.commandName === "casino"
         ? interaction.options.getSubcommand()
         : "";
+      const questAction = interaction.commandName === "quest"
+        ? interaction.options.getString("action")
+        : "";
       const casinoGroup = interaction.commandName === "casino"
         ? interaction.options.getSubcommandGroup(false)
         : null;
       if (interaction.commandName === "crypto"
         || interaction.commandName === "profile"
+        || (interaction.commandName === "quest" && ["add", "edit", "negotiate"].includes(questAction ?? ""))
         || (interaction.commandName === "casino" && (
           ["solde", "quotidien", "defis", "reclamer", "tip"].includes(casinoSubcommand) || casinoGroup === "boutique"
         ))) {
@@ -1188,7 +1192,22 @@ export function startBot(): void {
           else if (action === "profile") await showQuestProfile(fakeMsg);
           else if (action === "stats")   await showQuestStats(fakeMsg);
           else if (action === "reset")   await resetQuests(fakeMsg);
-          else                           await startQuestSetup(fakeMsg, openai);
+          else if (action === "add") {
+            await addQuestWithCoach(
+              fakeMsg,
+              interaction.options.getString("goal") ?? "",
+              openai,
+              { details: interaction.options.getString("details") ?? "", allowFollowup: false },
+            );
+          } else if (action === "edit" || action === "negotiate") {
+            await negotiateQuests(
+              fakeMsg,
+              openai,
+              interaction.options.getString("request") ?? "",
+              interaction.options.getString("details") ?? "",
+              false,
+            );
+          } else await startQuestSetup(fakeMsg, openai);
           break;
         }
 
@@ -1805,6 +1824,16 @@ export function startBot(): void {
       return;
     }
 
+    if (interaction.customId.startsWith("quest_proposal:")) {
+      try {
+        await handleQuestProposalButton(interaction);
+      } catch (err) {
+        logger.error({ err }, "quest proposal button error");
+        await interaction.reply({ content: "❌ Impossible de traiter cette proposition pour le moment.", ephemeral: true }).catch(() => null);
+      }
+      return;
+    }
+
     if (interaction.customId.startsWith("ai_action:")) {
       // Old confirmation buttons must not replay obsolete requests.
       await interaction.reply({
@@ -2202,6 +2231,8 @@ export function startBot(): void {
       const cleanedContent = stripMentions(content);
       if (addressedToBot && shouldSkipConversation(cleanedContent)) return;
       if (addressedToBot && await handleExplicitMemberMention(message, botId, responseLang)) return;
+      if (addressedToBot && !commandSafety(cleanedContent) &&
+        await handleNaturalQuestRequest(message, cleanedContent, openai)) return;
       if (addressedToBot && await handleAiActionPlanRequest(
         message,
         cleanedContent,
@@ -4022,6 +4053,8 @@ export function startBot(): void {
           } else if (sub === "add") {
             const objective = args.slice(1).join(" ");
             await addQuestWithCoach(message, objective, openai);
+          } else if (sub === "edit" || sub === "change" || sub === "modify") {
+            await negotiateQuests(message, openai, args.slice(1).join(" "));
           } else if (sub === "bully") {
             const toggle = args[1]?.toLowerCase();
             if (toggle === "on") await setBullyMode(message, true);

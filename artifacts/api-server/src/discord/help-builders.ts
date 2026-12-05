@@ -991,8 +991,8 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
       embed.setTitle({ en: "🌐 General & Fun", fr: "🌐 Général & Fun", es: "🌐 General & Diversión", de: "🌐 Allgemein & Spaß", pt: "🌐 Geral & Diversão", it: "🌐 Generale & Divertimento" }[tl] ?? "🌐 General");
       embed.addFields(
         { name: `\`${p}profile [@member]\``, value: {
-          en: "A player card with quest progress and this server's game stats. `/profile shop` opens a product-style store: choose a category, see what an item changes, then buy or equip it with buttons. You can also use `!profile buy <name>` or `/profile equip`. `/profile inventory` is private. A ×2 token doubles a fixed daily/weekly challenge reward, never the game odds. Global balance stays private.",
-          fr: "Une fiche avec ta progression et les stats de jeux de ce serveur. `/profile shop` ouvre une boutique visuelle : choisis un rayon, vois précisément ce que l’objet change, puis achète ou équipe-le avec les boutons. Tu peux aussi utiliser `!profile buy <nom>` ou `/profile equip`. L’inventaire `/profile inventory` est privé. Le jeton ×2 double une récompense fixe de défi, jamais les chances du jeu. Le solde global reste privé.",
+          en: "A player card with quest progress and this server's game stats. `/profile shop` opens a visual store with free and paid items. Add products to your basket and check out once; `!profile buy <name>` is also available. `/profile inventory` is private. The ×2 token doubles one fixed challenge reward, never game odds. Global balance stays private.",
+          fr: "Une fiche avec ta progression et les stats de jeux de ce serveur. `/profile shop` propose des objets gratuits ou payants : ajoute-les au panier puis valide en une fois. `!profile buy <nom>` reste disponible. L’inventaire `/profile inventory` est privé. Le jeton ×2 double une récompense fixe, jamais les chances du jeu. Le solde global reste privé.",
           es: "Perfil con progreso y estadísticas de juegos de este servidor. Compra banners GIF, temas, títulos e insignias con `/profile shop`; el saldo global sigue siendo privado.",
           de: "Spielerkarte mit Questfortschritt und Spielstatistik dieses Servers. GIF-Banner, Themen, Titel und Abzeichen gibt es mit `/profile shop`; das globale Guthaben bleibt privat.",
           pt: "Perfil com progresso e estatísticas de jogos deste servidor. Compre banners GIF, temas, títulos e emblemas em `/profile shop`; o saldo global continua privado.",
@@ -1139,6 +1139,12 @@ export function buildTopicEmbed(topic: HelpTopic, lang: HelpLanguage, prefix = "
     case "quest":
     case "levels":
       embed.setTitle({ en: "🎯 Quests & Levels", fr: "🎯 Quêtes & Niveaux", es: "🎯 Misiones & Niveles", de: "🎯 Quests & Level", pt: "🎯 Missões & Níveis", it: "🎯 Missioni & Livelli" }[tl] ?? "🎯 Quests");
+      embed.addFields({
+        name: lang === "fr" ? "Modification avec l’IA" : "AI quest editing",
+        value: lang === "fr"
+          ? "Utilise `/quest action:add goal:...` ou `/quest action:edit request:...`. L’IA peut demander une précision et montre toujours une proposition à confirmer. Seules tes quêtes actives sont modifiables; quêtes terminées et XP acquis restent inchangés."
+          : "Use `/quest action:add goal:...` or `/quest action:edit request:...`. AI may ask for details and always shows a proposal to confirm. Only your active quests can be edited; completed quests and XP already earned stay unchanged.",
+      });
       embed.addFields(
         { name: `\`${p}quest start\``, value: { en: "Create tailored quests with specific completion criteria.", fr: "Créer des quêtes personnalisées avec des critères de réussite concrets.", es: "Crear misiones personalizadas con criterios de finalización concretos.", de: "Individuelle Quests mit konkreten Abschlusskriterien erstellen.", pt: "Criar missões personalizadas com critérios de conclusão concretos.", it: "Crea missioni personalizzate con criteri di completamento concreti." }[tl] ?? "" },
         { name: `\`${p}quest add <${tl === "fr" ? "objectif" : "goal"}>\`  ·  \`${p}quest negotiate\``, value: { en: "Add a personal goal or adjust your current quests with the coach.", fr: "Ajouter un objectif personnel ou ajuster tes quêtes avec le coach.", es: "Añadir un objetivo personal o ajustar tus misiones con el coach.", de: "Ein persönliches Ziel hinzufügen oder Quests mit dem Coach anpassen.", pt: "Adicionar uma meta pessoal ou ajustar missões com o orientador.", it: "Aggiungi un obiettivo personale o modifica le missioni con il coach." }[tl] ?? "" },

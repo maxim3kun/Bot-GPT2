@@ -12,14 +12,13 @@ import {
   type Message,
 } from "discord.js";
 import { getEffectiveLanguage } from "./effective-language.js";
-import { casinoWallet } from "./casino-store.js";
+import { casinoWallet, type ProfileCosmeticCheckoutResult } from "./casino-store.js";
 import {
   findProfileCosmeticItem,
   getProfileCosmeticItem,
   MAX_CHALLENGE_REWARD_BOOSTS,
   profileCosmeticDescription,
   profileCosmeticName,
-  profileCosmeticTitle,
   PROFILE_COSMETIC_CATALOG,
   type ProfileCosmeticItem,
   type ProfileCosmeticSlot,
@@ -73,6 +72,7 @@ export async function loadProfileBannerAttachment(
 }
 
 function price(value: number, french: boolean): string {
+  if (value === 0) return localized(french, "Gratuit", "Free");
   return `${value.toLocaleString(french ? "fr-FR" : "en-US")} ${french ? "pièces" : "coins"}`;
 }
 
@@ -107,32 +107,6 @@ function categoryFor(kind: ProfileCosmeticItem["kind"]) {
   return PROFILE_SHOP_CATEGORIES.find(category => category.kind === kind)!;
 }
 
-function productBenefit(item: ProfileCosmeticItem, french: boolean): { gain: string; appears: string } {
-  const name = escapeMarkdown(profileCosmeticTitle(item, french));
-  switch (item.kind) {
-    case "banner":
-      return french
-        ? { gain: "Une vraie bannière GIF animée.", appears: "En haut de ta fiche `!profile`, après l’avoir équipée." }
-        : { gain: "A real animated GIF banner.", appears: "At the top of your `!profile` card once equipped." };
-    case "theme":
-      return french
-        ? { gain: "Une couleur d’accent exclusive.", appears: "Change la couleur de ta fiche `!profile`." }
-        : { gain: "An exclusive accent color.", appears: "Changes the color of your `!profile` card." };
-    case "title":
-      return french
-        ? { gain: `Le titre **${name}**.`, appears: "Sous ton nom sur ta fiche `!profile`." }
-        : { gain: `The **${name}** title.`, appears: "Beneath your name on your `!profile` card." };
-    case "badge":
-      return french
-        ? { gain: `Le badge ${item.emoji} **${name}**.`, appears: "À côté de ton nom sur ta fiche `!profile`." }
-        : { gain: `The ${item.emoji} **${name}** badge.`, appears: "Beside your name on your `!profile` card." };
-    case "challenge-boost":
-      return french
-        ? { gain: "Un jeton qui double les pièces d’un défi quotidien ou hebdomadaire terminé.", appears: "À choisir en réclamant un défi avec `/casino reclamer bonus:true`. Ne change jamais les chances des jeux." }
-        : { gain: "One token that doubles the coins from a completed daily or weekly challenge.", appears: "Choose it when claiming with `/casino reclamer bonus:true`. It never changes game odds." };
-  }
-}
-
 export function buildProfileCosmeticShopEmbed(
   french: boolean,
   snapshot: ProfileCosmeticSnapshot = { ownedItemIds: [], equipped: {}, challengeRewardBoosts: 0 },
@@ -140,7 +114,6 @@ export function buildProfileCosmeticShopEmbed(
 ): EmbedBuilder {
   const item = getProfileCosmeticItem(selectedItemId) ?? PROFILE_COSMETIC_CATALOG[0]!;
   const category = categoryFor(item.kind);
-  const benefit = productBenefit(item, french);
   const owned = item.kind === "challenge-boost"
     ? snapshot.challengeRewardBoosts >= MAX_CHALLENGE_REWARD_BOOSTS
     : snapshot.ownedItemIds.includes(item.id);
@@ -167,23 +140,14 @@ export function buildProfileCosmeticShopEmbed(
       name: localized(french, "MAXIMEGPT  ·  BOUTIQUE DE PROFIL", "MAXIMEGPT  ·  PROFILE STORE"),
     })
     .setTitle(`${item.emoji}  ${profileCosmeticName(item, french)}`)
-    .setDescription(
-      `**${category.emoji} ${french ? category.nameFr : category.nameEn}**\n` +
-      `${profileCosmeticDescription(item, french)}\n\n` +
-      `**${localized(french, "Ce que tu obtiens", "What you get")}**\n${benefit.gain}`,
-    )
+    .setDescription(`**${category.emoji} ${french ? category.nameFr : category.nameEn}**\n${profileCosmeticDescription(item, french)}`)
     .addFields(
-      { name: localized(french, "📍 Où ça s’affiche", "📍 Where it appears"), value: benefit.appears, inline: false },
       { name: localized(french, "🪙 Prix", "🪙 Price"), value: `**${price(item.price, french)}**`, inline: true },
       { name: localized(french, "État", "Status"), value: status, inline: true },
     )
     .setImage(item.bannerFile ? `attachment://profile-shop-preview-${item.id}.gif` : null)
     .setFooter({
-      text: localized(
-        french,
-        "Choisis une catégorie puis un objet. Les pièces restent virtuelles; les rôles sont dans /casino boutique.",
-        "Choose a category and item. Coins are virtual; server roles are in /casino boutique.",
-      ),
+      text: localized(french, "Ajoute au panier, puis valide tes achats.", "Add items to your basket, then check out."),
     });
 }
 
@@ -202,6 +166,7 @@ export function buildProfileCosmeticShopComponents(
   snapshot: ProfileCosmeticSnapshot,
   categoryKind: ProfileCosmeticItem["kind"],
   selectedItemId: string,
+  cartItemIds: readonly string[] = [],
 ) {
   const items = PROFILE_COSMETIC_CATALOG.filter(item => item.kind === categoryKind);
   const selected = items.find(item => item.id === selectedItemId) ?? items[0]!;
@@ -219,25 +184,27 @@ export function buildProfileCosmeticShopComponents(
     .setCustomId("profile-shop-item")
     .setPlaceholder(localized(french, "Choisir un objet", "Choose an item"))
     .addOptions(items.map(item => {
-      const benefit = productBenefit(item, french);
       return {
         label: menuText(`${item.emoji} ${profileCosmeticName(item, french)}`),
         value: item.id,
-        description: menuText(`${price(item.price, french)} · ${benefit.gain.replace(/\*\*/g, "")}`),
+        description: menuText(`${price(item.price, french)} · ${profileCosmeticDescription(item, french)}`),
         default: item.id === selected.id,
       };
     }));
   const owned = profileCosmeticOwned(selected, snapshot);
+  const inCart = cartItemIds.includes(selected.id);
   const equipped = selected.kind !== "challenge-boost" && snapshot.equipped[selected.kind] === selected.id;
-  const buyButton = new ButtonBuilder()
-    .setCustomId("profile-shop-buy")
-    .setLabel(owned
-      ? selected.kind === "challenge-boost"
-        ? localized(french, "Stock complet", "Inventory full")
-        : localized(french, "Déjà acquis", "Already owned")
-      : localized(french, `Acheter · ${price(selected.price, true)}`, `Buy · ${price(selected.price, false)}`))
-    .setStyle(owned ? ButtonStyle.Secondary : ButtonStyle.Primary)
-    .setDisabled(owned);
+  const addButton = new ButtonBuilder()
+    .setCustomId("profile-shop-add")
+    .setLabel(inCart
+      ? localized(french, "Dans le panier", "In basket")
+      : owned
+        ? selected.kind === "challenge-boost"
+          ? localized(french, "Stock complet", "Inventory full")
+          : localized(french, "Déjà acquis", "Already owned")
+        : localized(french, "Ajouter au panier", "Add to basket"))
+    .setStyle(inCart || owned ? ButtonStyle.Secondary : ButtonStyle.Primary)
+    .setDisabled(owned || inCart);
   const equipButton = new ButtonBuilder()
     .setCustomId("profile-shop-equip")
     .setLabel(equipped
@@ -249,12 +216,70 @@ export function buildProfileCosmeticShopComponents(
     .setCustomId("profile-shop-inventory")
     .setLabel(localized(french, "Mon inventaire", "My inventory"))
     .setStyle(ButtonStyle.Secondary);
+  const cartCount = cartItemIds.length;
+  const cartButton = new ButtonBuilder()
+    .setCustomId("profile-shop-cart")
+    .setLabel(localized(french, `Panier · ${cartCount}`, `Basket · ${cartCount}`))
+    .setStyle(ButtonStyle.Secondary);
 
   return [
     new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(categoryMenu),
     new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(itemMenu),
-    new ActionRowBuilder<ButtonBuilder>().addComponents(buyButton, equipButton, inventoryButton),
+    new ActionRowBuilder<ButtonBuilder>().addComponents(addButton, cartButton, equipButton, inventoryButton),
   ];
+}
+
+export function buildProfileCosmeticCartPayload(french: boolean, cartItemIds: readonly string[]) {
+  const items = cartItemIds
+    .map(getProfileCosmeticItem)
+    .filter((item): item is ProfileCosmeticItem => Boolean(item));
+  const totalCost = items.reduce((sum, item) => sum + item.price, 0);
+  const itemLines = items.length
+    ? items.map(item =>
+      `${item.emoji} **${escapeMarkdown(profileCosmeticName(item, french))}** · ${price(item.price, french)}`,
+    ).join("\n")
+    : localized(french, "Ton panier est vide. Retourne dans la boutique pour choisir des articles.", "Your basket is empty. Go back to the store to pick some items.");
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle(localized(french, "🛒 Ton panier", "🛒 Your basket"))
+    .setDescription(itemLines)
+    .addFields({
+      name: localized(french, "Total", "Total"),
+      value: `**${price(totalCost, french)}**`,
+      inline: true,
+    })
+    .setFooter({
+      text: localized(french, "Aucune pièce n’est débitée avant validation.", "Coins are only charged when you check out."),
+    });
+  const rows = [];
+  if (items.length) {
+    const removeMenu = new StringSelectMenuBuilder()
+      .setCustomId("profile-cart-remove")
+      .setPlaceholder(localized(french, "Retirer un article", "Remove an item"))
+      .addOptions(items.map(item => ({
+        label: menuText(`${item.emoji} ${profileCosmeticName(item, french)}`),
+        value: item.id,
+        description: menuText(price(item.price, french)),
+      })));
+    rows.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(removeMenu));
+  }
+  rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId("profile-cart-continue")
+      .setLabel(localized(french, "Continuer les achats", "Keep shopping"))
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("profile-cart-clear")
+      .setLabel(localized(french, "Vider", "Clear"))
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(items.length === 0),
+    new ButtonBuilder()
+      .setCustomId("profile-cart-checkout")
+      .setLabel(localized(french, "Valider le panier", "Check out"))
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(items.length === 0),
+  ));
+  return { embeds: [embed], components: rows };
 }
 
 async function buildProfileCosmeticShopPayload(
@@ -262,6 +287,7 @@ async function buildProfileCosmeticShopPayload(
   french: boolean,
   categoryKind: ProfileCosmeticItem["kind"],
   selectedItemId: string,
+  cartItemIds: readonly string[] = [],
 ) {
   const snapshot = await casinoWallet.profileCosmetics(userId);
   const item = PROFILE_COSMETIC_CATALOG.find(candidate =>
@@ -273,7 +299,7 @@ async function buildProfileCosmeticShopPayload(
   );
   return {
     embeds: [buildProfileCosmeticShopEmbed(french, snapshot, item.id)],
-    components: buildProfileCosmeticShopComponents(french, snapshot, categoryKind, item.id),
+    components: buildProfileCosmeticShopComponents(french, snapshot, categoryKind, item.id, cartItemIds),
     files: attachment ? [attachment] : [],
   };
 }
@@ -285,6 +311,7 @@ function attachProfileCosmeticShopCollector(
 ): void {
   let categoryKind: ProfileCosmeticItem["kind"] = "banner";
   let selectedItemId = "banner-nebula";
+  const cartItemIds = new Set<string>();
   const collector = shopMessage.createMessageComponentCollector({ time: 10 * 60_000 });
 
   collector.on("collect", async component => {
@@ -305,7 +332,10 @@ function attachProfileCosmeticShopCollector(
             return;
           }
           categoryKind = nextCategory.kind;
-          selectedItemId = PROFILE_COSMETIC_CATALOG.find(item => item.kind === categoryKind)!.id;
+          selectedItemId = (
+            PROFILE_COSMETIC_CATALOG.find(item => item.kind === categoryKind && item.price === 0)
+            ?? PROFILE_COSMETIC_CATALOG.find(item => item.kind === categoryKind)!
+          ).id;
         } else if (component.customId === "profile-shop-item") {
           const nextItem = PROFILE_COSMETIC_CATALOG.find(item =>
             item.id === component.values[0] && item.kind === categoryKind,
@@ -315,15 +345,91 @@ function attachProfileCosmeticShopCollector(
             return;
           }
           selectedItemId = nextItem.id;
+        } else if (component.customId === "profile-cart-remove") {
+          cartItemIds.delete(component.values[0]!);
+          await component.update(buildProfileCosmeticCartPayload(french, [...cartItemIds]));
+          return;
         } else {
           return;
         }
-        await component.update(await buildProfileCosmeticShopPayload(userId, french, categoryKind, selectedItemId));
+        await component.update(await buildProfileCosmeticShopPayload(
+          userId,
+          french,
+          categoryKind,
+          selectedItemId,
+          [...cartItemIds],
+        ));
         return;
       }
 
       if (!component.isButton()) return;
-      if (component.customId === "profile-shop-buy") {
+      if (component.customId === "profile-shop-add") {
+        const selected = getProfileCosmeticItem(selectedItemId);
+        const snapshot = await casinoWallet.profileCosmetics(userId);
+        if (!selected || profileCosmeticOwned(selected, snapshot)) {
+          await component.reply({
+            content: localized(french, "Tu possèdes déjà cet article ou le stock de jetons est plein.", "You already own this item or the token inventory is full."),
+            ephemeral: true,
+          });
+          return;
+        }
+        if (cartItemIds.has(selected.id)) {
+          await component.reply({
+            content: localized(french, "Cet article est déjà dans ton panier.", "This item is already in your basket."),
+            ephemeral: true,
+          });
+          return;
+        }
+        cartItemIds.add(selected.id);
+        await component.update(await buildProfileCosmeticShopPayload(
+          userId,
+          french,
+          categoryKind,
+          selectedItemId,
+          [...cartItemIds],
+        ));
+        return;
+      } else if (component.customId === "profile-shop-cart") {
+        await component.update(buildProfileCosmeticCartPayload(french, [...cartItemIds]));
+        return;
+      } else if (component.customId === "profile-cart-continue") {
+        await component.update(await buildProfileCosmeticShopPayload(
+          userId,
+          french,
+          categoryKind,
+          selectedItemId,
+          [...cartItemIds],
+        ));
+        return;
+      } else if (component.customId === "profile-cart-clear") {
+        cartItemIds.clear();
+        await component.update(buildProfileCosmeticCartPayload(french, []));
+        return;
+      } else if (component.customId === "profile-cart-checkout") {
+        const items = [...cartItemIds]
+          .map(getProfileCosmeticItem)
+          .filter((item): item is ProfileCosmeticItem => Boolean(item));
+        if (!items.length) {
+          await component.reply({
+            content: localized(french, "Ton panier est vide.", "Your basket is empty."),
+            ephemeral: true,
+          });
+          return;
+        }
+        await component.deferUpdate();
+        const result = await casinoWallet.checkoutProfileCosmetics(
+          userId,
+          items.map(item => ({ itemId: item.id, price: item.price })),
+          `profile-cart:${component.id}`,
+        );
+        const receipt = profileCosmeticCheckoutMessage(result, items, french);
+        if (result.status === "purchased") cartItemIds.clear();
+        await component.followUp({ content: receipt, ephemeral: true });
+        await component.editReply(result.status === "purchased"
+          ? await buildProfileCosmeticShopPayload(userId, french, categoryKind, selectedItemId, [...cartItemIds])
+          : buildProfileCosmeticCartPayload(french, [...cartItemIds]));
+        return;
+      } else if (component.customId === "profile-shop-buy") {
         await component.deferUpdate();
         const result = await buyItem(userId, selectedItemId, `profile-shop-buy:${component.id}`);
         await component.followUp({ content: purchaseMessage(result, french), ephemeral: true });
@@ -346,7 +452,13 @@ function attachProfileCosmeticShopCollector(
       } else {
         return;
       }
-      await component.editReply(await buildProfileCosmeticShopPayload(userId, french, categoryKind, selectedItemId));
+      await component.editReply(await buildProfileCosmeticShopPayload(
+        userId,
+        french,
+        categoryKind,
+        selectedItemId,
+        [...cartItemIds],
+      ));
     } catch (err) {
       logger.error({ err, userId, itemId: selectedItemId }, "Profile shop interaction failed");
       const failure = {
@@ -405,22 +517,61 @@ type PurchaseResult =
 async function buyItem(userId: string, query: string, operationId: string): Promise<PurchaseResult> {
   const item = findProfileCosmeticItem(query);
   if (!item) return { status: "not_found" };
-  if (item.kind === "challenge-boost") {
-    const result = await casinoWallet.buyChallengeRewardBoost(userId, operationId, item.price);
-    if (result.status === "full") {
-      return { status: "boost_full", item, balance: result.balance, boostsAvailable: result.boostsAvailable };
-    }
-    if (result.status === "insufficient") return { status: "insufficient", item, balance: result.balance };
-    return {
-      status: "purchased",
-      item,
-      applied: result.applied,
-      balance: result.balance,
-      boostsAvailable: result.boostsAvailable,
-    };
+  const result = await casinoWallet.checkoutProfileCosmetics(
+    userId,
+    [{ itemId: item.id, price: item.price }],
+    operationId,
+  );
+  if (result.status === "boost_full") {
+    return { status: "boost_full", item, balance: result.balance, boostsAvailable: result.boostsAvailable };
   }
-  const result = await casinoWallet.buyProfileCosmetic(userId, item.id, item.price, operationId);
-  return { ...result, item };
+  if (result.status === "insufficient") return { status: "insufficient", item, balance: result.balance };
+  if (result.status === "already_owned") return { status: "already_owned", item, balance: result.balance };
+  return {
+    status: "purchased",
+    item,
+    applied: result.applied,
+    balance: result.balance,
+    boostsAvailable: item.kind === "challenge-boost" ? result.boostsAvailable : undefined,
+  };
+}
+
+function profileCosmeticCheckoutMessage(
+  result: ProfileCosmeticCheckoutResult,
+  items: readonly ProfileCosmeticItem[],
+  french: boolean,
+): string {
+  if (result.status === "insufficient") {
+    return localized(
+      french,
+      `Il faut ${price(result.totalCost, true)} pour ce panier. Aucun article n’a été acheté.`,
+      `This basket costs ${price(result.totalCost, false)}. Nothing was purchased.`,
+    );
+  }
+  if (result.status === "already_owned") {
+    const names = result.itemIds
+      .map(getProfileCosmeticItem)
+      .filter((item): item is ProfileCosmeticItem => Boolean(item))
+      .map(item => profileCosmeticName(item, french));
+    return localized(
+      french,
+      `Tu possèdes déjà ${names.map(name => `**${name}**`).join(", ")}. Aucun débit : retire-le du panier.`,
+      `You already own ${names.map(name => `**${name}**`).join(", ")}. No charge was made; remove it from your basket.`,
+    );
+  }
+  if (result.status === "boost_full") {
+    return localized(
+      french,
+      `Ton inventaire contient déjà ${result.boostsAvailable} jetons défi ×2. Aucun débit n’a été fait.`,
+      `Your inventory already has ${result.boostsAvailable} challenge ×2 tokens. Nothing was charged.`,
+    );
+  }
+  const purchasedItems = items.map(item => `${item.emoji} ${profileCosmeticName(item, french)}`).join(", ");
+  return localized(
+    french,
+    `✅ Panier validé : ${purchasedItems} · ${price(result.totalCost, true)}.`,
+    `✅ Basket checked out: ${purchasedItems} · ${price(result.totalCost, false)}.`,
+  );
 }
 
 function purchaseMessage(result: PurchaseResult, french: boolean): string {

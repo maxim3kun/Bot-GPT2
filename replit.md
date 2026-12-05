@@ -78,8 +78,8 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `/shellgame mise:<montant>` — Shell Game avec mise facultative; sans mise, la partie reste gratuite
 - `/casino classement` — classement des résultats de jeux du serveur, sans afficher les soldes globaux
 - `/profile shop|inventory|buy|equip|unequip` et `!profile shop|inventory|buy|equip|unequip` — acheter et gérer les cosmétiques de fiche avec le portefeuille global
-- `!profile shop` ouvre une boutique interactive par rayons : l’aperçu explique chaque gain, affiche le prix, et permet d’acheter ou d’équiper sans saisir d’identifiant. Les actions d’achat renvoient une confirmation privée.
-- Les cosmétiques incluent des bannières GIF animées, des thèmes, titres et badges. `/casino boutique` conserve la boutique de rôles décoratifs configurés par les admins.
+- `!profile shop` ouvre une boutique interactive par rayons : chaque fiche affiche le prix et l’effet en peu de texte. Ajoute plusieurs articles au panier, retire-les ou valide le total en une fois; rien n’est débité avant la validation.
+- Le catalogue propose des cosmétiques gratuits et payants : bannières GIF animées, thèmes, titres et badges. `/casino boutique` conserve la boutique de rôles décoratifs configurés par les admins.
 - Le `Jeton défi ×2` peut doubler une récompense fixe quotidienne ou hebdomadaire choisie lors de la réclamation; il ne change ni les probabilités ni le résultat d’une partie et son stock est limité à trois.
 - Le portefeuille est global entre les serveurs. Les pièces ne s’achètent pas en argent réel, ne se transfèrent pas et ne se convertissent pas en argent; elles permettent les jeux, les tips virtuels et les rôles cosmétiques. Une première partie terminée par jour UTC donne +50 pièces, même en cas de défaite; les mises et résultats restent distincts du classement. Une partie interrompue est régularisée ou remboursée.
 - Les anciens compteurs « Coins Earned » du Shell Game restent des statistiques historiques; les soldes du nouveau portefeuille commencent à zéro.
@@ -89,6 +89,10 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!profile [@membre]` — fiche avec avatar Discord, progression XP et quêtes, statistiques de jeux limitées au serveur, langue et dates Discord
 - `!profile shop|inventory|buy <nom|id>|equip <nom|id>|unequip <slot>` et `/profile shop|inventory|buy|equip|unequip` — boutique, inventaire et équipement de cosmétiques
 - Le profil ne révèle ni le solde global ni les préférences privées de rappel; `!quest profile` reste la fiche détaillée des quêtes.
+
+### Quêtes personnelles
+- `!quest add <objectif>` ou « @MaximeGPT crée-moi une quête pour … » — l’IA vérifie que le critère de réussite est mesurable, demande une précision si nécessaire et affiche une proposition à confirmer. `/quest action:add goal:... details:...` propose le même parcours en privé.
+- `!quest edit <demande>` ou « @MaximeGPT modifie ma quête … » — propose un changement aux quêtes actives de l’auteur; `/quest action:edit request:... details:...` est privé. La confirmation appartient à l’auteur de la demande; l’IA ne modifie jamais les quêtes terminées ni l’XP déjà acquis, et ne peut pas valider une quête.
 
 ### Musique (Suno AI)
 - `!music generator <prompt>` — génère une chanson

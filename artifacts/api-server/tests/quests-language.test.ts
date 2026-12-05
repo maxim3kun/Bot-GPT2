@@ -4,6 +4,7 @@ import {
   buildQuestEmbed, initQuestStore, showQuestList, showQuestProfile, showQuestStats, addQuestWithCoach, startQuestSetup,
   createQuestReminderSchedule, getQuestReminderWeekKey, runQuestReminderCycle, handleQuestReminderButton,
   getUserQuestData, MAX_WEEKLY_QUEST_REMINDERS, normalizeGeneratedQuest, buildQuestCommandHelp,
+  handleQuestProposalButton, negotiateQuests, parseNaturalQuestRequest,
 } from "../src/discord/quests.js";
 import type { Message } from "discord.js";
 import { questFixture as f } from "./fixtures/quest-language.js";
@@ -107,6 +108,137 @@ test("Generated quests keep difficulty rewards bounded and never alter existing 
   normalizeGeneratedQuest({ title: "Test", description: "Test", difficulty: "hard", points: 50 }, 4, "Test", "fr");
   assert.equal(f.profile.totalPoints, priorPoints);
   assert.deepEqual(f.profile.quests[0], priorQuest);
+});
+
+test("natural quest requests recognize direct add/edit requests without treating questions as actions", () => {
+  assert.deepEqual(
+    parseNaturalQuestRequest("Crée-moi une quête pour lire 10 pages chaque soir"),
+    { action: "add", text: "lire 10 pages chaque soir" },
+  );
+  assert.deepEqual(
+    parseNaturalQuestRequest("Peux-tu modifier ma quête 1 pour lire 15 pages ?"),
+    { action: "edit", text: "1 pour lire 15 pages" },
+  );
+  assert.equal(parseNaturalQuestRequest("Comment créer une quête ?"), null);
+  assert.equal(parseNaturalQuestRequest("Imagine que tu modifies ma quête"), null);
+});
+
+test("AI quest creation asks for missing detail and waits for owner confirmation before saving", async () => {
+  const before = structuredClone(f.profile);
+  await initQuestStore();
+  const replies: any[] = [];
+  const sent = { id: "proposal-message", edit: async () => sent };
+  const message = {
+    author: { id: "user", username: "Test" }, guildId: "fr-guild", channelId: "channel",
+    client: { user: { id: "bot" } }, mentions: { users: new Map() },
+    channel: { isTextBased: () => true, isSendable: () => true },
+    reply: async (payload: any) => { replies.push(payload); return sent; },
+  } as unknown as Message;
+
+  const unclearModel = {
+    chat: { completions: { create: async () => ({
+      choices: [{ message: { content: '{"action":"clarify","question":"Combien de pages veux-tu lire ?"}' } }],
+    }) } },
+  };
+  await addQuestWithCoach(message, "Lire davantage", unclearModel as any, { allowFollowup: false });
+  assert.match(replies[0], /Combien de pages/);
+  assert.deepEqual(f.profile.quests, before.quests);
+  assert.equal(f.profile.totalPoints, before.totalPoints);
+
+  const clearModel = {
+    chat: { completions: { create: async () => ({
+      choices: [{ message: { content: '{"action":"ready","quest":{"title":"Lecture du soir","description":"Lire 10 pages chaque soir.","difficulty":"easy"}}' } }],
+    }) } },
+  };
+  await addQuestWithCoach(message, "Lire 10 pages chaque soir", clearModel as any, { allowFollowup: false });
+  const confirmationRow = replies[1].components[0].components;
+  const confirmId = confirmationRow[0].data.custom_id as string;
+  assert.equal(f.profile.quests.length, before.quests.length);
+  assert.equal(f.profile.totalPoints, before.totalPoints);
+
+  const denied: any[] = [];
+  await handleQuestProposalButton({
+    customId: confirmId,
+    guildId: "fr-guild",
+    user: { id: "other-member" },
+    reply: async (payload: any) => { denied.push(payload); },
+  } as any);
+  assert.match(denied[0].content, /Seule la personne/);
+  assert.equal(f.profile.quests.length, before.quests.length);
+
+  let saved: any;
+  await handleQuestProposalButton({
+    customId: confirmId,
+    guildId: "fr-guild",
+    user: { id: "user" },
+    update: async (payload: any) => { saved = payload; },
+  } as any);
+  assert.equal(f.profile.quests.length, before.quests.length + 1);
+  assert.equal(f.profile.quests.at(-1)?.title, "Lecture du soir");
+  assert.equal(f.profile.quests.at(-1)?.points, 10);
+  assert.equal(f.profile.totalPoints, before.totalPoints);
+  assert.deepEqual(saved.components, []);
+  Object.assign(f.profile, before);
+  await initQuestStore();
+});
+
+test("quest edits refuse unsupported changes and preserve completed quests and earned XP", async () => {
+  const before = structuredClone(f.profile);
+  const completedQuest = {
+    id: 2, title: "Déjà terminée", description: "Ne pas modifier", difficulty: "hard" as const,
+    points: 50, completed: true, completedAt: "2026-12-01T12:00:00Z",
+  };
+  Object.assign(f.profile, {
+    ...before,
+    quests: [
+      { id: 1, title: "Objectif conservé", description: "Description", difficulty: "medium" as const, points: 25, completed: false },
+      completedQuest,
+    ],
+    totalPoints: 175,
+    completedCount: 1,
+  });
+  await initQuestStore();
+  const replies: any[] = [];
+  const sent = { id: "edit-proposal", edit: async () => sent };
+  const message = {
+    author: { id: "user", username: "Test" }, guildId: "fr-guild", channelId: "channel",
+    client: { user: { id: "bot" } }, mentions: { users: new Map() },
+    channel: { isTextBased: () => true, isSendable: () => true },
+    reply: async (payload: any) => { replies.push(payload); return sent; },
+  } as unknown as Message;
+
+  const refusal = {
+    chat: { completions: { create: async () => ({
+      choices: [{ message: { content: '{"action":"cannot_change","message":"Je ne peux modifier que tes quêtes actives."}' } }],
+    }) } },
+  };
+  await negotiateQuests(message, refusal as any, "Modifie la quête terminée", "", false);
+  assert.match(replies[0], /quêtes actives/);
+  assert.deepEqual(f.profile.quests[1], completedQuest);
+  assert.equal(f.profile.totalPoints, 175);
+
+  const editor = {
+    chat: { completions: { create: async () => ({
+      choices: [{ message: { content: '{"action":"proposal","message":"Précision du critère","updatedQuests":[{"id":1,"title":"Lecture régulière","description":"Lire 15 pages chaque soir.","difficulty":"hard"},{"id":2,"title":"Ne pas toucher","description":"Modifié par erreur","difficulty":"easy"}]}' } }],
+    }) } },
+  };
+  await negotiateQuests(message, editor as any, "Modifie la quête 1 pour lire 15 pages chaque soir", "", false);
+  assert.equal(f.profile.quests[0]?.title, "Objectif conservé");
+  assert.equal(f.profile.totalPoints, 175);
+  const confirmId = replies[1].components[0].components[0].data.custom_id as string;
+  await handleQuestProposalButton({
+    customId: confirmId,
+    guildId: "fr-guild",
+    user: { id: "user" },
+    update: async () => undefined,
+  } as any);
+  assert.equal(f.profile.quests[0]?.title, "Lecture régulière");
+  assert.equal(f.profile.quests[0]?.points, 50);
+  assert.deepEqual(f.profile.quests[1], completedQuest);
+  assert.equal(f.profile.totalPoints, 175);
+  assert.equal(f.profile.completedCount, 1);
+  Object.assign(f.profile, before);
+  await initQuestStore();
 });
 
 test("Quest reminders vary across the week, stay under the weekly cap, persist across restarts, and only the recipient can disable them", async () => {

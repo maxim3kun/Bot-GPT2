@@ -21,11 +21,33 @@ test("profile command offers purchasable items while keeping the challenge boost
   assert.deepEqual(profile.options?.map(option => option.name), ["shop", "inventory", "buy", "equip", "unequip"]);
   const buy = profile.options?.find(option => option.name === "buy");
   const equip = profile.options?.find(option => option.name === "equip");
+  assert.equal(buy?.options?.[0]?.choices?.length, 25);
   assert.deepEqual(buy?.options?.[0]?.choices?.map(choice => choice.value), PROFILE_COSMETIC_CATALOG.map(item => item.id));
+  assert.match(buy?.options?.[0]?.choices?.find(choice => choice.value === "theme-classic")?.name ?? "", /Free/);
+  assert.match(
+    buy?.options?.[0]?.choices?.find(choice => choice.value === "theme-classic")?.name_localizations?.fr ?? "",
+    /Gratuit/,
+  );
   assert.deepEqual(
     equip?.options?.[0]?.choices?.map(choice => choice.value),
     PROFILE_COSMETIC_CATALOG.filter(item => item.kind !== "challenge-boost").map(item => item.id),
   );
+});
+
+test("quest command exposes AI add/edit flows with optional clarification details", () => {
+  const quest = SLASH_COMMANDS.find(command => command.name === "quest");
+  assert.ok(quest);
+  const options = quest.options ?? [];
+  assert.deepEqual(options.map(option => option.name), ["action", "goal", "request", "details"]);
+  const actions = options[0]?.choices?.map(choice => choice.value);
+  assert.ok(actions?.includes("add"));
+  assert.ok(actions?.includes("edit"));
+  assert.ok(actions?.includes("negotiate"));
+  assert.equal(options[1]?.required, false);
+  assert.equal(options[2]?.required, false);
+  assert.equal(options[3]?.required, false);
+  assert.match(options[3]?.description ?? "", /asks a question/i);
+  assert.match(options[3]?.description_localizations?.fr ?? "", /précision/i);
 });
 
 test("crypto command offers private simulation and a read-only Binance balance", () => {

@@ -7,6 +7,7 @@ import { AttachmentBuilder } from "discord.js";
 import {
   buildProfileCosmeticShopComponents,
   buildProfileCosmeticInventoryEmbed,
+  buildProfileCosmeticCartPayload,
   buildProfileCosmeticShopEmbed,
   loadProfileBannerAttachment,
   resolveProfileStyle,
@@ -16,16 +17,16 @@ import {
   PROFILE_COSMETIC_CATALOG,
 } from "../src/discord/profile-cosmetics-catalog.js";
 
-test("profile shop explains each product and its benefit without exposing confusing IDs", () => {
+test("profile shop shows concise product details without exposing internal IDs", () => {
   assert.equal(findProfileCosmeticItem("Rising Star")?.id, "title-starlight");
+  assert.equal(PROFILE_COSMETIC_CATALOG.length, 25, "slash command choices must stay within Discord's 25-choice limit");
   const snapshot = { ownedItemIds: [], equipped: {}, challengeRewardBoosts: 0 };
   for (const item of PROFILE_COSMETIC_CATALOG) {
     const embed = buildProfileCosmeticShopEmbed(true, snapshot, item.id).toJSON();
     const text = `${embed.title}\n${embed.description}\n${embed.fields?.map(field => `${field.name}\n${field.value}`).join("\n")}`;
     assert.ok(text.includes(item.name), `Missing product name ${item.id}`);
-    assert.ok(text.includes(item.price.toLocaleString("fr-FR")), `Missing price for ${item.id}`);
-    assert.match(text, /Ce que tu obtiens/);
-    assert.match(text, /Où ça s’affiche/);
+    assert.ok(text.includes(item.price === 0 ? "Gratuit" : item.price.toLocaleString("fr-FR")), `Missing price for ${item.id}`);
+    assert.match(text, /Prix/);
     assert.ok(!text.includes(item.id), `Shop should not show internal ID ${item.id}`);
     assert.ok((embed.fields?.length ?? 0) <= 25);
     assert.ok(
@@ -37,7 +38,7 @@ test("profile shop explains each product and its benefit without exposing confus
     );
   }
   const boost = buildProfileCosmeticShopEmbed(true, snapshot, "boost-challenge-x2").toJSON();
-  assert.match(JSON.stringify(boost), /Ne change jamais les chances des jeux/);
+  assert.match(JSON.stringify(boost), /Ne change pas le hasard des jeux/);
   const oneBoost = buildProfileCosmeticShopEmbed(true, {
     ...snapshot,
     challengeRewardBoosts: 1,
@@ -47,7 +48,7 @@ test("profile shop explains each product and its benefit without exposing confus
   assert.match(`${english.title}\n${english.description}`, /Nebula/);
 });
 
-test("shop category and product menus drive clear purchase and equip buttons", () => {
+test("shop category and product menus offer basket, equipment and inventory actions", () => {
   const fresh = { ownedItemIds: [], equipped: {}, challengeRewardBoosts: 0 };
   const componentRows = buildProfileCosmeticShopComponents(true, fresh, "banner", "banner-nebula");
   const serializedRows = componentRows.map(row => row.toJSON());
@@ -57,9 +58,10 @@ test("shop category and product menus drive clear purchase and equip buttons", (
   assert.match(serialized, /profile-shop-category/);
   assert.match(serialized, /profile-shop-item/);
   assert.match(serialized, /Bannières/);
-  assert.match(serialized, /Acheter/);
+   assert.match(serialized, /Ajouter au panier/);
   assert.match(serialized, /Équiper/);
   assert.match(serialized, /Mon inventaire/);
+   assert.match(serialized, /Panier/);
 
   const owned = buildProfileCosmeticShopComponents(true, {
     ownedItemIds: ["theme-rose"],
@@ -69,6 +71,21 @@ test("shop category and product menus drive clear purchase and equip buttons", (
   const ownedSerialized = JSON.stringify(owned.map(row => row.toJSON()));
   assert.match(ownedSerialized, /Déjà acquis/);
   assert.match(ownedSerialized, /Déjà équipé/);
+});
+
+test("free products are marked clearly and the basket totals products without showing IDs", () => {
+  const snapshot = { ownedItemIds: [], equipped: {}, challengeRewardBoosts: 0 };
+  const freeItem = buildProfileCosmeticShopEmbed(true, snapshot, "theme-classic").toJSON();
+  assert.match(JSON.stringify(freeItem), /Gratuit/);
+
+  const cart = buildProfileCosmeticCartPayload(true, ["theme-classic", "badge-flame"]).embeds[0]!.toJSON();
+  const cartText = `${cart.title}\n${cart.description}\n${cart.fields?.map(field => `${field.name}: ${field.value}`).join("\n")}`;
+  assert.match(cartText, /Classique/);
+  assert.match(cartText, /Flamme/);
+  assert.match(cartText, /600 pièces/);
+  assert.match(JSON.stringify(cart), /Total/);
+  assert.doesNotMatch(cartText, /theme-classic|badge-flame/);
+  assert.match(JSON.stringify(buildProfileCosmeticCartPayload(true, []).components), /Valider le panier/);
 });
 
 test("profile loadout only displays owned items equipped in the matching slot", () => {

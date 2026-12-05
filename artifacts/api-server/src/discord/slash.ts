@@ -12,13 +12,17 @@ import { PROFILE_COSMETIC_CATALOG } from "./profile-cosmetics-catalog.js";
 function profileCosmeticChoices(includeBoosts: boolean) {
   return PROFILE_COSMETIC_CATALOG
     .filter(item => includeBoosts || item.kind !== "challenge-boost")
-    .map(item => ({
-      name: `${item.emoji} ${item.nameEn} · ${item.price.toLocaleString("en-US")} coins`,
-      name_localizations: {
-        fr: `${item.emoji} ${item.name} · ${item.price.toLocaleString("fr-FR")} pièces`,
-      },
-      value: item.id,
-    }));
+    .map(item => {
+      const priceEn = item.price === 0 ? "Free" : `${item.price.toLocaleString("en-US")} coins`;
+      const priceFr = item.price === 0 ? "Gratuit" : `${item.price.toLocaleString("fr-FR")} pièces`;
+      return {
+        name: `${item.emoji} ${item.nameEn} · ${priceEn}`,
+        name_localizations: {
+          fr: `${item.emoji} ${item.name} · ${priceFr}`,
+        },
+        value: item.id,
+      };
+    });
 }
 
 export const SLASH_COMMANDS = [
@@ -291,8 +295,11 @@ export const SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName("quest")
     .setDescription("Manage your personal quests and goals")
+    .setDescriptionLocalizations({ fr: "Créer et modifier tes quêtes personnelles avec l’IA" })
     .addStringOption(opt =>
-      opt.setName("action").setDescription("Action to perform (default: start)")
+      opt.setName("action")
+        .setDescription("Choose a quest action; AI edits need your confirmation")
+        .setDescriptionLocalizations({ fr: "Choisir une action; l’IA demande ta confirmation avant un changement" })
         .setRequired(false)
         .addChoices(
           { name: "start — Create quests with AI",   value: "start"   },
@@ -300,7 +307,31 @@ export const SLASH_COMMANDS = [
           { name: "profile — Level & XP",             value: "profile" },
           { name: "stats — 7-day chart",              value: "stats"   },
           { name: "reset — Reset all quests",         value: "reset"   },
+          { name: "add — Create one quest with AI",   name_localizations: { fr: "add — Créer une quête avec l’IA" }, value: "add" },
+          { name: "edit — Suggest changes to active quests", name_localizations: { fr: "edit — Modifier mes quêtes actives" }, value: "edit" },
+          { name: "negotiate — Discuss an edit",      name_localizations: { fr: "negotiate — Décrire une modification" }, value: "negotiate" },
         ),
+    )
+    .addStringOption(opt =>
+      opt.setName("goal")
+        .setDescription("Your goal for action:add; the AI asks if the success condition is unclear")
+        .setDescriptionLocalizations({ fr: "Ton objectif pour action:add; l’IA demande une précision si nécessaire" })
+        .setRequired(false)
+        .setMaxLength(240),
+    )
+    .addStringOption(opt =>
+      opt.setName("request")
+        .setDescription("What to change in your active quests; completed quests stay unchanged")
+        .setDescriptionLocalizations({ fr: "Changement souhaité sur tes quêtes actives; les quêtes terminées restent intactes" })
+        .setRequired(false)
+        .setMaxLength(500),
+    )
+    .addStringOption(opt =>
+      opt.setName("details")
+        .setDescription("Extra detail if the AI asks a question")
+        .setDescriptionLocalizations({ fr: "Précision à fournir si l’IA pose une question" })
+        .setRequired(false)
+        .setMaxLength(500),
     )
     .toJSON(),
 
