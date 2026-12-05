@@ -236,3 +236,10 @@ export function buildPlayerProfileEmbed(data: PlayerProfileCardData): EmbedBuild
     })
     .setImage(data.style?.banner ? "attachment://profile-banner.gif" : null);
 }
+
+export function buildPlayerProfilePreviewEmbed(
+  data: PlayerProfileCardData,
+  style: ResolvedProfileStyle,
+): EmbedBuilder {
+  return buildPlayerProfileEmbed({ ...data, style });
+}

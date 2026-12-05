@@ -10,8 +10,10 @@ import {
   buildProfileCosmeticCartPayload,
   buildProfileCosmeticShopEmbed,
   loadProfileBannerAttachment,
+  resolveProfilePreviewStyle,
   resolveProfileStyle,
 } from "../src/discord/player-profile-cosmetics.js";
+import { buildPlayerProfilePreviewEmbed } from "../src/discord/player-profile.js";
 import {
   findProfileCosmeticItem,
   PROFILE_COSMETIC_CATALOG,
@@ -63,6 +65,8 @@ test("shop category and product menus offer basket, equipment and inventory acti
   assert.match(serialized, /Équiper/);
   assert.match(serialized, /Mon inventaire/);
    assert.match(serialized, /Panier/);
+  assert.match(serialized, /profile-shop-preview/);
+  assert.match(serialized, /Aperçu de la fiche/);
 
   const owned = buildProfileCosmeticShopComponents(true, {
     ownedItemIds: ["theme-rose"],
@@ -72,6 +76,50 @@ test("shop category and product menus offer basket, equipment and inventory acti
   const ownedSerialized = JSON.stringify(owned.map(row => row.toJSON()));
   assert.match(ownedSerialized, /Déjà acquis/);
   assert.match(ownedSerialized, /Déjà équipé/);
+});
+
+test("full-card preview combines the selected cosmetic with the existing loadout without changing it", () => {
+  const snapshot = {
+    ownedItemIds: ["banner-nebula", "badge-crown"],
+    equipped: { banner: "banner-nebula", badge: "badge-crown" },
+    challengeRewardBoosts: 0,
+  };
+  const style = resolveProfilePreviewStyle(snapshot, "theme-cyber");
+
+  assert.equal(style.banner?.id, "banner-nebula");
+  assert.equal(style.theme?.id, "theme-cyber");
+  assert.equal(style.badge?.id, "badge-crown");
+  assert.deepEqual(snapshot.equipped, { banner: "banner-nebula", badge: "badge-crown" });
+  assert.deepEqual(snapshot.ownedItemIds, ["banner-nebula", "badge-crown"]);
+
+  const embed = buildPlayerProfilePreviewEmbed({
+    displayName: "Player",
+    avatarUrl: "https://cdn.discordapp.com/avatars/3/avatar.png",
+    language: "en",
+    languageLabel: "🇬🇧 English",
+    isSelf: true,
+    accountCreatedAt: new Date("2025-01-01T00:00:00.000Z"),
+    guildJoinedAt: null,
+    guildName: "Server",
+    quests: {
+      totalPoints: 900,
+      completedCount: 5,
+      activeCount: 2,
+      levelTitle: "Expert",
+      levelNum: 5,
+      nextThreshold: 1000,
+      progressBar: "████████░░",
+    },
+    casino: { gamesPlayed: 2, wins: 1, netCoins: 50 },
+    casinoStatsState: "available",
+    profileVisibility: { quests: false, games: false },
+  }, style).toJSON();
+
+  assert.equal(embed.color, 0x60a5fa);
+  assert.equal(embed.image?.url, "attachment://profile-banner.gif");
+  assert.match(embed.author?.name ?? "", /👑 Player/);
+  assert.deepEqual((embed.fields ?? []).map(field => field.name), ["🪪 ON DISCORD"]);
+  assert.doesNotMatch(JSON.stringify(embed), /900|1000|Expert|First quest|First game/);
 });
 
 test("free products are marked clearly and the basket totals products without showing IDs", () => {

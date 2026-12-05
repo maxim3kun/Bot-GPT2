@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ChannelType, Client, GatewayIntentBits, Partials, Message, EmbedBuilder, ActivityType, GuildMember, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from "discord.js";
+import { ChannelType, Client, GatewayIntentBits, Partials, Message, EmbedBuilder, ActivityType, GuildMember, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type User } from "discord.js";
 import os from "os";
 import OpenAI from "openai";
 import { logger } from "./lib/logger";
@@ -14,7 +14,7 @@ import { generateMusicTrack, handleSunoBalanceCommand } from "./discord/music-ge
 import { handleBirthday, startBirthdayScheduler } from "./discord/birthdays";
 import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, handleQuestReminderButton, handleQuestProposalButton, handleNaturalQuestRequest, buildQuestCommandHelp } from "./discord/quests";
 import { casinoWallet, getCasinoUserStats } from "./discord/casino-store.js";
-import { buildPlayerProfileEmbed } from "./discord/player-profile.js";
+import { buildPlayerProfileEmbed, type PlayerProfileCardData } from "./discord/player-profile.js";
 import {
   handleProfileCosmeticSlashCommand,
   handleProfilePrefixSubcommand,
@@ -189,6 +189,49 @@ const MAX_AI_HISTORY_CHARS = 16_000;
 const RESEARCH_FOLLOW_UP_TTL_MS = 5 * 60 * 1000;
 const pendingTimeRequests = new Map<string, number>();
 const TIME_FOLLOW_UP_TTL_MS = 5 * 60 * 1000;
+
+async function loadPlayerProfileCardData(
+  user: User,
+  member: GuildMember | null,
+  guildId: string | null,
+  guildName: string | null,
+): Promise<PlayerProfileCardData> {
+  const language = getEffectiveLanguage(guildId, user.id);
+  let profileVisibility = { quests: false, games: false };
+  try {
+    profileVisibility = await getUserProfileVisibility(user.id);
+  } catch (err) {
+    logger.warn({ err, guildId }, "Could not load profile visibility for a private cosmetic preview");
+  }
+
+  let casino = null;
+  let casinoStatsState: PlayerProfileCardData["casinoStatsState"] = "no-server";
+  if (guildId) {
+    try {
+      casino = await getCasinoUserStats(guildId, user.id);
+      casinoStatsState = "available";
+    } catch (err) {
+      logger.warn({ err, guildId }, "Could not load game stats for a private cosmetic preview");
+      casinoStatsState = "unavailable";
+    }
+  }
+
+  return {
+    displayName: member?.displayName ?? user.username,
+    avatarUrl: user.displayAvatarURL({ size: 512 }),
+    language,
+    languageLabel: USER_LANG_LABELS[language] ?? "🇬🇧 English",
+    isSelf: true,
+    accountCreatedAt: user.createdAt,
+    guildJoinedAt: member?.joinedAt ?? null,
+    guildName,
+    roleColor: member?.displayColor,
+    quests: getUserQuestData(user.id),
+    casino,
+    casinoStatsState,
+    profileVisibility,
+  };
+}
 
 function timeRequestKey(message: Message): string {
   return message.author.id;
@@ -1694,7 +1737,20 @@ export function startBot(): void {
         }
 
         case "profile": {
-          await handleProfileCosmeticSlashCommand(interaction);
+          await handleProfileCosmeticSlashCommand(interaction, async () => {
+            let member: GuildMember | null = null;
+            if (interaction.member instanceof GuildMember) {
+              member = interaction.member;
+            } else if (interaction.guild) {
+              member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+            }
+            return loadPlayerProfileCardData(
+              interaction.user,
+              member,
+              interaction.guildId,
+              interaction.guild?.name ?? null,
+            );
+          });
           break;
         }
       }
@@ -4073,7 +4129,12 @@ export function startBot(): void {
         // ── Profile ───────────────────────────────────────────────────────────────
         case "profile":
         case "profil": {
-          if (await handleProfilePrefixSubcommand(message, args)) break;
+          if (await handleProfilePrefixSubcommand(message, args, () => loadPlayerProfileCardData(
+            message.author,
+            message.member,
+            message.guildId,
+            message.guild?.name ?? null,
+          ))) break;
           const targetMember = message.mentions.members?.first() ?? null;
           const target = targetMember?.user ?? message.mentions.users.first() ?? message.author;
           const isSelf = target.id === message.author.id;

@@ -28,6 +28,7 @@ import { logger } from "../lib/logger.js";
 
 import { getPrefix } from "./prefix-store.js";
 import { getUserProfileVisibility, isDbReady, patchUserData } from "../lib/db.js";
+import { buildPlayerProfilePreviewEmbed, type PlayerProfileCardData } from "./player-profile.js";
 
 export interface ProfileCosmeticSnapshot {
   ownedItemIds: string[];
@@ -42,6 +43,8 @@ export interface ResolvedProfileStyle {
   badge: ProfileCosmeticItem | null;
 }
 
+export type ProfilePreviewDataLoader = () => Promise<PlayerProfileCardData>;
+
 export function resolveProfileStyle(snapshot: ProfileCosmeticSnapshot): ResolvedProfileStyle {
   const owned = new Set(snapshot.ownedItemIds);
   const resolve = (slot: ProfileCosmeticSlot): ProfileCosmeticItem | null => {
@@ -55,6 +58,19 @@ export function resolveProfileStyle(snapshot: ProfileCosmeticSnapshot): Resolved
     title: resolve("title"),
     badge: resolve("badge"),
   };
+}
+
+export function resolveProfilePreviewStyle(
+  snapshot: ProfileCosmeticSnapshot,
+  selectedItemId: string,
+): ResolvedProfileStyle {
+  const selected = getProfileCosmeticItem(selectedItemId);
+  if (!selected || selected.kind === "challenge-boost") return resolveProfileStyle(snapshot);
+  return resolveProfileStyle({
+    ...snapshot,
+    ownedItemIds: [...new Set([...snapshot.ownedItemIds, selected.id])],
+    equipped: { ...snapshot.equipped, [selected.kind]: selected.id },
+  });
 }
 
 export async function loadProfileBannerAttachment(
@@ -220,6 +236,11 @@ export function buildProfileCosmeticShopComponents(
     .setCustomId("profile-shop-inventory")
     .setLabel(localized(french, "Mon inventaire", "My inventory"))
     .setStyle(ButtonStyle.Secondary);
+  const previewButton = new ButtonBuilder()
+    .setCustomId("profile-shop-preview")
+    .setLabel(localized(french, "Aperçu de la fiche", "Preview profile card"))
+    .setStyle(ButtonStyle.Primary)
+    .setDisabled(selected.kind === "challenge-boost");
   const cartCount = cartItemIds.length;
   const cartButton = new ButtonBuilder()
     .setCustomId("profile-shop-cart")
@@ -229,7 +250,7 @@ export function buildProfileCosmeticShopComponents(
   return [
     new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(categoryMenu),
     new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(itemMenu),
-    new ActionRowBuilder<ButtonBuilder>().addComponents(addButton, cartButton, equipButton, inventoryButton),
+    new ActionRowBuilder<ButtonBuilder>().addComponents(addButton, cartButton, equipButton, inventoryButton, previewButton),
   ];
 }
 
@@ -312,6 +333,7 @@ function attachProfileCosmeticShopCollector(
   shopMessage: Message,
   userId: string,
   french: boolean,
+  loadPreviewData?: ProfilePreviewDataLoader,
 ): void {
   let categoryKind: ProfileCosmeticItem["kind"] = "banner";
   let selectedItemId = "banner-nebula";
@@ -367,7 +389,28 @@ function attachProfileCosmeticShopCollector(
       }
 
       if (!component.isButton()) return;
-      if (component.customId === "profile-shop-add") {
+      if (component.customId === "profile-shop-preview") {
+        if (!loadPreviewData) {
+          await component.reply({
+            content: localized(french, "L’aperçu complet n’est pas disponible pour cette boutique.", "The full preview is unavailable for this shop."),
+            ephemeral: true,
+          });
+          return;
+        }
+        const [snapshot, profileData] = await Promise.all([
+          casinoWallet.profileCosmetics(userId),
+          loadPreviewData(),
+        ]);
+        const style = resolveProfilePreviewStyle(snapshot, selectedItemId);
+        const bannerAttachment = await loadProfileBannerAttachment(style.banner);
+        await component.reply({
+          embeds: [buildPlayerProfilePreviewEmbed(profileData, style)],
+          ...(bannerAttachment ? { files: [bannerAttachment] } : {}),
+          ephemeral: true,
+          allowedMentions: { parse: [] },
+        });
+        return;
+      } else if (component.customId === "profile-shop-add") {
         const selected = getProfileCosmeticItem(selectedItemId);
         const snapshot = await casinoWallet.profileCosmetics(userId);
         if (!selected || profileCosmeticOwned(selected, snapshot)) {
@@ -627,7 +670,11 @@ async function replyPrefix(message: Message, content: string): Promise<void> {
   await message.reply({ content, allowedMentions: { parse: [] } });
 }
 
-export async function handleProfilePrefixSubcommand(message: Message, args: string[]): Promise<boolean> {
+export async function handleProfilePrefixSubcommand(
+  message: Message,
+  args: string[],
+  loadPreviewData?: ProfilePreviewDataLoader,
+): Promise<boolean> {
   const action = args[0]?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if (!action || !["shop", "boutique", "inventory", "inventaire", "buy", "acheter", "equip", "equiper", "unequip", "desequiper", "privacy", "confidentialite", "stats", "statistiques"].includes(action)) {
     return false;
@@ -695,7 +742,7 @@ export async function handleProfilePrefixSubcommand(message: Message, args: stri
       "banner",
       "banner-nebula",
     ));
-    attachProfileCosmeticShopCollector(shopMessage, message.author.id, french);
+    attachProfileCosmeticShopCollector(shopMessage, message.author.id, french, loadPreviewData);
     return true;
   }
   if (action === "inventory" || action === "inventaire") {
@@ -736,7 +783,10 @@ export async function handleProfilePrefixSubcommand(message: Message, args: stri
   return true;
 }
 
-export async function handleProfileCosmeticSlashCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+export async function handleProfileCosmeticSlashCommand(
+  interaction: ChatInputCommandInteraction,
+  loadPreviewData?: ProfilePreviewDataLoader,
+): Promise<void> {
   const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
   const action = interaction.options.getSubcommand();
   if (action === "shop") {
@@ -746,7 +796,7 @@ export async function handleProfileCosmeticSlashCommand(interaction: ChatInputCo
       "banner",
       "banner-nebula",
     ));
-    attachProfileCosmeticShopCollector(shopMessage, interaction.user.id, french);
+    attachProfileCosmeticShopCollector(shopMessage, interaction.user.id, french, loadPreviewData);
     return;
   }
   if (action === "inventory") {
