@@ -87,7 +87,7 @@ export function parseNaturalQuestRequest(input: string): NaturalQuestRequest | n
   ).exec(text);
   if (improve) return { action: "improve", text };
   const add = new RegExp(
-    `^${polite}${requestLead}(?:crée|cree|créer|ajoute|ajouter|make|create|add)(?:-moi|\\s+(?:moi|me))?\\s+(?:une?\\s+)?(?:nouvelle?\\s+)?(?:quête|objectif|quest|goal)\\b\\s*(?:(?:pour|sur|de|:|about|for)\\s*)?(.*)$`,
+    `^${polite}${requestLead}(?:crée|cree|créer|ajoute|ajouter|make|create|add)(?:-moi|\\s+(?:moi|me))?\\s+(?:(?:une?|des?|plusieurs?)\\s+)?(?:nouvelle?s?\\s+)?(?:quêtes?|objectifs?|quests?|goals?)\\b\\s*(?:(?:pour|sur|de|:|about|for)\\s*)?(.*)$`,
     "iu",
   ).exec(text);
   if (add) return { action: "add", text: add[1]!.trim() };
@@ -146,6 +146,21 @@ function hasUsableQuestDraft(value: unknown): value is Record<string, unknown> {
   return typeof draft["title"] === "string" && draft["title"].trim().length >= 2
     && typeof draft["description"] === "string" && draft["description"].trim().length >= 12
     && ["easy", "medium", "hard"].includes(String(draft["difficulty"]));
+}
+
+function extractQuestDrafts(value: unknown): Record<string, unknown>[] | null {
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every(hasUsableQuestDraft) ? value : null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const response = value as Record<string, unknown>;
+  if (Array.isArray(response["quests"])) {
+    return response["quests"].length > 0 && response["quests"].every(hasUsableQuestDraft)
+      ? response["quests"]
+      : null;
+  }
+  if (hasUsableQuestDraft(response["quest"])) return [response["quest"]];
+  return hasUsableQuestDraft(value) ? [response] : null;
 }
 
 export function countCompletedQuests(quests: readonly Pick<Quest, "completed">[]): number {
@@ -379,16 +394,15 @@ async function presentQuestProposal(
     language === "fr" ? "QUÊTES" : "QUESTS",
     language === "fr");
 
-  if (proposal.kind === "add" && proposal.quest) {
-    const quest = proposal.quest;
-    embed.addFields(
-      { name: quest.title, value: quest.description.slice(0, 1024) || "—", inline: false },
-      {
-        name: questText(language, "Difficulty and reward", "Difficulté et récompense"),
-        value: `${DIFF_EMOJI[quest.difficulty]} ${questText(language, quest.difficulty, ({ easy: "facile", medium: "moyenne", hard: "difficile" })[quest.difficulty])} · **${quest.points} XP**`,
-        inline: true,
-      },
-    );
+  if (proposal.kind === "add" && (proposal.quest || proposal.quests?.length)) {
+    const quests = proposal.quests ?? (proposal.quest ? [proposal.quest] : []);
+    for (const [index, quest] of quests.entries()) {
+      embed.addFields({
+        name: `${quests.length > 1 ? `${index + 1}. ` : ""}${quest.title}`,
+        value: `${quest.description.slice(0, 760) || "—"}\n\n${DIFF_EMOJI[quest.difficulty]} ${questText(language, quest.difficulty, ({ easy: "facile", medium: "moyenne", hard: "difficile" })[quest.difficulty])} · **${quest.points} XP**`,
+        inline: false,
+      });
+    }
   } else if (proposal.kind === "setup") {
     for (const [index, quest] of (proposal.quests ?? []).entries()) {
       embed.addFields({
@@ -494,20 +508,21 @@ export async function handleQuestProposalButton(interaction: ButtonInteraction):
     return;
   }
 
-  if (proposal.kind === "add" && proposal.quest) {
-    if (profile.quests.length >= 9) {
+  if (proposal.kind === "add" && (proposal.quest || proposal.quests?.length)) {
+    const quests = proposal.quests ?? (proposal.quest ? [proposal.quest] : []);
+    if (profile.quests.length + quests.length > 9) {
       await interaction.update({
         content: getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr"
-          ? "Tu as déjà 9 quêtes. La proposition n’a pas été ajoutée."
-          : "You already have 9 quests. The proposal was not added.",
+          ? "Tu n’as plus assez de places pour toutes ces quêtes. Aucune n’a été ajoutée."
+          : "There isn't enough room for all these quests. None were added.",
         embeds: [],
         components: [],
         allowedMentions: { parse: [] },
       });
       return;
     }
-    const id = Math.max(0, ...profile.quests.map(quest => quest.id)) + 1;
-    profile.quests.push({ ...proposal.quest, id, completed: false });
+    let id = Math.max(0, ...profile.quests.map(quest => quest.id));
+    profile.quests.push(...quests.map(quest => ({ ...quest, id: ++id, completed: false })));
     persistUser(profile.userId);
   } else if (proposal.kind === "setup") {
     const quests = (proposal.quests ?? []).slice(0, Math.max(0, 9 - profile.quests.length));
@@ -558,6 +573,8 @@ export async function handleQuestProposalButton(interaction: ButtonInteraction):
   await interaction.update({
     content: proposal.kind === "setup"
       ? (french ? "✅ Tes quêtes sont enregistrées." : "✅ Your quests are saved.")
+      : proposal.kind === "add" && (proposal.quests?.length ?? 0) > 1
+        ? (french ? "✅ Tes quêtes sont enregistrées." : "✅ Your quests are saved.")
       : (french ? "✅ C’est enregistré. Ton XP déjà acquis reste inchangé." : "✅ Saved. Your XP already earned is unchanged."),
     embeds: [buildQuestEmbed(profile, french ? "fr" : "en")],
     components: [],
@@ -1187,6 +1204,7 @@ export async function addQuestWithCoach(
   }
 
   const allowFollowup = options.allowFollowup !== false;
+  const availableSlots = 9 - profile.quests.length;
   const generationLanguage = questContentLanguage(message, [objective, options.details ?? ""].join("\n"));
   const userLangAdd = USER_LANG_NAMES[generationLanguage] ?? "English";
   const initialGoal = [objective.trim(), options.details?.trim()].filter(Boolean).join(
@@ -1203,13 +1221,14 @@ export async function addQuestWithCoach(
           {
             role: "system",
             content:
-              "You are a practical personal quest coach. Assess whether the user's goal includes a clear, observable completion condition. " +
-              "If it is ambiguous, return ONLY JSON: {\"action\":\"clarify\",\"question\":\"one short question\"}. " +
-              "If it is clear enough, return ONLY JSON: {\"action\":\"ready\",\"quest\":{\"title\":\"max 40 chars\",\"description\":\"max 240 chars\",\"difficulty\":\"easy|medium|hard\"}}. " +
+              "You are a practical personal quest coach. Identify each distinct quest the user requests; keep separate goals separate. Assess whether every goal has a clear, observable completion condition. " +
+              "If any goal is ambiguous, return ONLY JSON: {\"action\":\"clarify\",\"question\":\"one short question\"}. " +
+              "If clear enough, return ONLY JSON: {\"action\":\"ready\",\"quests\":[{\"title\":\"max 40 chars\",\"description\":\"max 240 chars\",\"difficulty\":\"easy|medium|hard\"}]}. For one quest, return a one-item array. " +
+              `Return no more than ${availableSlots} quests. ` +
               `Write the title, description, and clarification entirely in ${userLangAdd}; keep JSON keys and difficulty values in English. ` +
-              "The quest must state one doable action and a checkable completion result, not generic advice. " +
-              "Use only the user's stated goal. Do not invent a deadline, schedule, health fact, personal fact, or extra goal. " +
-              "The description must state an observable success condition. Difficulty is easy for 10 XP, medium for 25 XP, hard for 50 XP; the application assigns XP.",
+              "Each quest must state one doable action and a checkable completion result, not generic advice. " +
+              "Use only the user's stated goals. Do not invent deadlines, schedules, health facts, personal facts, or extra goals. " +
+              "Each description must state an observable success condition. Difficulty is easy for 10 XP, medium for 25 XP, hard for 50 XP; the application assigns XP.",
           },
           { role: "user", content: initialGoal },
         ],
@@ -1244,11 +1263,11 @@ export async function addQuestWithCoach(
           {
             role: "system",
             content:
-              "Create ONE concrete, measurable, achievable personal quest using only the user's stated goal and clarification. Return ONLY valid JSON.\n" +
-              '{"title":"<max 40 chars>","description":"<observable completion condition, max 240 chars>","difficulty":"easy|medium|hard"}\n' +
+              "Create one concrete, measurable, achievable personal quest for each distinct goal the user requested. Return ONLY valid JSON as {\"quests\":[{\"title\":\"<max 40 chars>\",\"description\":\"<observable completion condition, max 240 chars>\",\"difficulty\":\"easy|medium|hard\"}]}. " +
+              `Return no more than ${availableSlots} quests. ` +
               `Write every user-visible word in ${userLangAdd}; keep JSON keys and difficulty values in English. ` +
-              "Use one specific action and an observable completion criterion. Do not give vague advice. " +
-              "Do not invent a deadline, schedule, health fact, personal fact, or extra goal. The application calculates XP: easy=10, medium=25, hard=50.\n",
+              "Each quest must use one specific action and an observable completion criterion. Do not give vague advice. " +
+              "Do not invent deadlines, schedules, health facts, personal facts, or extra goals. The application calculates XP: easy=10, medium=25, hard=50.\n",
           },
           { role: "user", content: generationInput },
         ],
@@ -1258,9 +1277,18 @@ export async function addQuestWithCoach(
       generated = parseQuestJson(questRes.choices[0]?.message?.content?.trim() ?? "");
     }
 
-    if (!hasUsableQuestDraft(generated)) throw new Error("Quest generator returned an incomplete quest");
-    const quest = normalizeGeneratedQuest(generated, Math.max(0, ...profile.quests.map(item => item.id)) + 1, objective, generationLanguage);
-    await presentQuestProposal(message, { kind: "add", quest, language: generationLanguage });
+    const drafts = extractQuestDrafts(generated);
+    if (!drafts?.length || drafts.length > availableSlots) {
+      throw new Error("Quest generator returned an invalid number of quest drafts");
+    }
+    const firstId = Math.max(0, ...profile.quests.map(item => item.id)) + 1;
+    const quests = drafts.map((draft, index) =>
+      normalizeGeneratedQuest(draft, firstId + index, objective, generationLanguage));
+    await presentQuestProposal(message, {
+      kind: "add",
+      ...(quests.length === 1 ? { quest: quests[0] } : { quests }),
+      language: generationLanguage,
+    });
   } catch (err) {
     logger.error({ err }, "Quest add error");
     await message.reply(qt(message, "❌ Impossible de préparer cette quête. Tes quêtes n’ont pas changé. Réessaie avec un objectif plus précis.", "❌ Impossible de préparer cette quête. Tes quêtes n’ont pas changé. Réessaie avec un objectif plus précis.")).catch(() => null);

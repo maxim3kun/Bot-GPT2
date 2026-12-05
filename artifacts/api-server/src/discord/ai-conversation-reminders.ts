@@ -870,6 +870,7 @@ function agendaClarification(
   reason: NonNullable<Extract<ConversationAgendaEventParse, { kind: "clarify" }>["reason"]>,
   date: string | null,
   suggestedDate: string | undefined,
+  knownTime: string | undefined,
   language: UserLang,
 ): string {
   const isFrench = french(language);
@@ -884,6 +885,11 @@ function agendaClarification(
       : `What time should I add this event on ${agendaDateLabel(date, language)}? Reply to this message, for example “at 3pm”.`;
   }
   if (reason === "missing-date") {
+    if (knownTime) {
+      return isFrench
+        ? `Quelle date dois-je ajouter à ton agenda ? Je garde l’heure déjà indiquée : **${knownTime}**.`
+        : `What date should I add to your agenda? I'll keep the time you gave: **${knownTime}**.`;
+    }
     return isFrench
       ? "Quelle date et quelle heure dois-je ajouter à ton agenda ? Réponds par exemple « 12/02/2027 à 15h »."
       : "What date and time should I add to your agenda? Reply with something like “2027-02-12 at 3pm”.";
@@ -921,7 +927,7 @@ async function askAgendaClarification(
   pending.expiresAt = Date.now() + AGENDA_CLARIFICATION_TTL_MS;
   try {
     const prompt = await message.reply({
-      content: agendaClarification(reason, pending.date, suggestedDate, language),
+      content: agendaClarification(reason, pending.date, suggestedDate, pending.time, language),
       allowedMentions: { parse: [] },
     });
     pendingAgendaClarifications.set(prompt.id, pending);

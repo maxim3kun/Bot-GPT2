@@ -210,8 +210,11 @@ function buildList(agenda: PrivateAgendaData, french: boolean, nowMs: number): s
   const lines = events.map(event => {
     const time = formatAgendaTime(Date.parse(event.startsAt), agenda.timezone, french);
     const label = event.kind === "timer" ? (french ? "Minuteur" : "Timer") : (french ? "Événement" : "Event");
-    const reminder = event.reminderStatus === "pending" && event.reminderAt
-      ? `${french ? "rappel" : "reminder"} ${formatAgendaTime(Date.parse(event.reminderAt), agenda.timezone, french)}`
+    const reminderTimes = event.reminderStatus === "pending" && event.reminderAt
+      ? [event.reminderAt, ...(event.reminderPlan ?? []).slice(1).map(item => item.at)]
+      : [];
+    const reminder = reminderTimes.length
+      ? `${french ? (reminderTimes.length > 1 ? "rappels" : "rappel") : (reminderTimes.length > 1 ? "reminders" : "reminder")} ${reminderTimes.map(at => formatAgendaTime(Date.parse(at), agenda.timezone, french)).join(" · ")}`
       : event.reminderStatus === "sent"
         ? (french ? "rappel envoyé" : "reminder sent")
         : event.reminderStatus === "failed"
@@ -467,6 +470,7 @@ async function createConversationAgendaEntry(
   reminderLeadMs: number,
   french: boolean,
   dependencies: PrivateAgendaDependencies = defaultDependencies,
+  appointmentReminders = false,
 ): Promise<ConversationReminderResult> {
   const cleanTitle = title.replace(/\s+/g, " ").trim();
   if (!cleanTitle || cleanTitle.length > 120 || /[\r\n]/.test(title)) {
@@ -483,21 +487,44 @@ async function createConversationAgendaEntry(
         return { changed: false, value: { ok: false as const, message: french ? "Le fuseau horaire de ton agenda est invalide." : "Your agenda time zone is invalid." } };
       }
       const timestamp = new Date(dueAtMs).toISOString();
-      const reminderTimestamp = new Date(dueAtMs - reminderLeadMs).toISOString();
+      let reminderPlan: { at: string; leadMs: number }[] | undefined;
+      if (appointmentReminders) {
+        const localStart = localDateTimeAt(dueAtMs, agenda.timezone);
+        const previousDate = localStart ? addLocalCalendarDays(localStart.date, -1) : null;
+        const previousDay = localStart && previousDate
+          ? resolveLocalDateTime(previousDate, localStart.time, agenda.timezone)
+          : null;
+        const candidates = [
+          previousDay?.ok ? { at: new Date(previousDay.epochMs).toISOString(), leadMs: dueAtMs - previousDay.epochMs } : null,
+          { at: new Date(dueAtMs - DEFAULT_REMINDER_LEAD_MS).toISOString(), leadMs: DEFAULT_REMINDER_LEAD_MS },
+        ].filter((item): item is { at: string; leadMs: number } => item !== null);
+        reminderPlan = candidates.filter(item => Date.parse(item.at) > now + 10_000);
+        if (!reminderPlan.length) reminderPlan = [candidates[candidates.length - 1]!];
+      }
+      const firstReminder = reminderPlan?.[0] ?? {
+        at: new Date(dueAtMs - reminderLeadMs).toISOString(),
+        leadMs: reminderLeadMs,
+      };
       const event: PrivateAgendaEvent = {
         id: freshId(agenda.events),
         kind: "event",
         title: cleanTitle,
         startsAt: timestamp,
-        reminderAt: reminderTimestamp,
-        reminderLeadMs,
+        reminderAt: firstReminder.at,
+        reminderLeadMs: firstReminder.leadMs,
         reminderStatus: "pending",
+        ...(reminderPlan ? { reminderPlan } : {}),
         createdAt: new Date(now).toISOString(),
         updatedAt: new Date(now).toISOString(),
       };
       agenda.events.push(event);
       const when = formatAgendaTime(dueAtMs, agenda.timezone, french);
-      const reminder = formatAgendaTime(dueAtMs - reminderLeadMs, agenda.timezone, french);
+      const reminders = reminderPlan?.map((item, index) => {
+        const label = item.leadMs >= 23 * 60 * 60_000
+          ? (french ? "la veille" : "the day before")
+          : (french ? "10 min avant" : "10 minutes before");
+        return `${label} : ${formatAgendaTime(Date.parse(item.at), agenda.timezone, french)}`;
+      });
       return {
         changed: true,
         value: {
@@ -508,8 +535,12 @@ async function createConversationAgendaEntry(
               ? `✅ Rappel enregistré · \`${event.id}\`\n${cleanTitle}\n${when}`
               : `✅ Reminder saved · \`${event.id}\`\n${cleanTitle}\n${when}`
             : french
-              ? `✅ Événement ajouté · \`${event.id}\`\n${cleanTitle}\n${when}\nRappel : ${reminder}`
-              : `✅ Event added · \`${event.id}\`\n${cleanTitle}\n${when}\nReminder: ${reminder}`,
+              ? `✅ Événement ajouté · \`${event.id}\`\n${cleanTitle}\n${when}\n${reminders
+                ? `Rappels : ${reminders.join(" · ")}`
+                : `Rappel : ${formatAgendaTime(Date.parse(firstReminder.at), agenda.timezone, true)}`}`
+              : `✅ Event added · \`${event.id}\`\n${cleanTitle}\n${when}\n${reminders
+                ? `Reminders: ${reminders.join(" · ")}`
+                : `Reminder: ${formatAgendaTime(Date.parse(firstReminder.at), agenda.timezone, false)}`}`,
         },
       };
     });
@@ -542,7 +573,7 @@ export function createConversationAgendaEvent(
   french: boolean,
   dependencies: PrivateAgendaDependencies = defaultDependencies,
 ): Promise<ConversationReminderResult> {
-  return createConversationAgendaEntry(userId, startsAtMs, title, DEFAULT_REMINDER_LEAD_MS, french, dependencies);
+  return createConversationAgendaEntry(userId, startsAtMs, title, DEFAULT_REMINDER_LEAD_MS, french, dependencies, true);
 }
 
 export async function editPrivateAgendaEvent(
@@ -578,6 +609,7 @@ export async function editPrivateAgendaEvent(
       event.reminderLeadMs = parsed.leadMs;
       event.reminderAt = new Date(resolved.epochMs - parsed.leadMs).toISOString();
       event.reminderStatus = "pending";
+      delete event.reminderPlan;
       delete event.reminderClaimedAt;
     }
     return {
@@ -938,13 +970,18 @@ export async function handlePrivateTimerCommand(
 
 function reminderMessage(event: PrivateAgendaEvent, timezone: string, french: boolean): string {
   const at = formatAgendaTime(Date.parse(event.startsAt), timezone, french);
+  const lead = event.reminderLeadMs >= 23 * 60 * 60_000
+    ? (french ? " · rappel la veille" : " · day-before reminder")
+    : event.reminderLeadMs === DEFAULT_REMINDER_LEAD_MS
+      ? (french ? " · rappel 10 min avant" : " · 10-minute reminder")
+      : "";
   return event.kind === "timer"
     ? french
       ? `⏱️ **Minuteur terminé : ${event.title}**\nÉchéance prévue : ${at}`
       : `⏱️ **Timer finished: ${event.title}**\nDue: ${at}`
     : french
-      ? `🔔 **Rappel : ${event.title}**\nÉvénement prévu : ${at}`
-      : `🔔 **Reminder: ${event.title}**\nEvent time: ${at}`;
+      ? `🔔 **Rappel : ${event.title}${lead}**\nÉvénement prévu : ${at}`
+      : `🔔 **Reminder: ${event.title}${lead}**\nEvent time: ${at}`;
 }
 
 async function claimReminder(
@@ -978,6 +1015,19 @@ async function finishReminder(
     const event = agenda.events.find(item => item.id === eventId);
     if (!event || event.reminderStatus !== "sending" || event.reminderClaimedAt !== claimedAt) {
       return { changed: false, value: undefined };
+    }
+    if (status === "sent" && event.reminderPlan?.length) {
+      const remaining = event.reminderPlan.slice(1);
+      if (remaining.length) {
+        event.reminderPlan = remaining;
+        event.reminderAt = remaining[0]!.at;
+        event.reminderLeadMs = remaining[0]!.leadMs;
+        event.reminderStatus = "pending";
+        event.updatedAt = new Date(nowMs).toISOString();
+        delete event.reminderClaimedAt;
+        return { changed: true, value: undefined };
+      }
+      delete event.reminderPlan;
     }
     event.reminderStatus = status;
     event.updatedAt = new Date(nowMs).toISOString();

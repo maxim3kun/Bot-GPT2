@@ -133,6 +133,7 @@ export interface PrivateAgendaEvent {
   reminderAt: string | null;
   reminderLeadMs: number;
   reminderStatus: PrivateAgendaReminderStatus;
+  reminderPlan?: { at: string; leadMs: number }[];
   reminderClaimedAt?: string;
   recurrence?: PrivateAgendaRecurrence;
   currentOccurrenceId?: string;
@@ -1262,6 +1263,13 @@ function isPrivateAgendaPayload(value: unknown): value is PrivateAgendaData {
       && (event.reminderAt === null || (typeof event.reminderAt === "string" && Number.isFinite(Date.parse(event.reminderAt))))
       && Number.isSafeInteger(event.reminderLeadMs) && (event.reminderLeadMs ?? -1) >= 0
       && ["pending", "sending", "sent", "cancelled", "failed"].includes(event.reminderStatus ?? "")
+      && (event.reminderPlan === undefined || (
+        Array.isArray(event.reminderPlan) && event.reminderPlan.length <= 4
+        && event.reminderPlan.every(item =>
+          typeof item.at === "string" && Number.isFinite(Date.parse(item.at))
+          && Number.isSafeInteger(item.leadMs) && item.leadMs >= 0,
+        )
+      ))
       && validRecurrence
       && (event.currentOccurrenceId === undefined || (typeof event.currentOccurrenceId === "string" && event.currentOccurrenceId.length > 0 && event.currentOccurrenceId.length <= 32))
       && (event.seriesId === undefined || (typeof event.seriesId === "string" && event.seriesId.length > 0 && event.seriesId.length <= 32))
