@@ -4,6 +4,7 @@ import type { Message } from "discord.js";
 import type OpenAI from "openai";
 import { commandExecutor, dispatchAiCommand, handleAiCommandRequest } from "../src/discord/ai-command-dispatch.js";
 import { handleAiActionRequest, requestAiAction } from "../src/discord/ai-actions.js";
+import { handleAiActionPlanRequest, parseNaturalActionPlan } from "../src/discord/ai-action-plan.js";
 import { fixture, fakeMessage, fakeModel, audioState } from "./fixtures/ai-commands.js";
 
 // The test runner replaces only I/O boundaries (Discord/provider/domain
@@ -81,6 +82,94 @@ test("Ordinary actions use the domain handler, never a provider's claimed succes
   assert.deepEqual(fixture.handlers, ["minesweeper:medium"]);
   assert.deepEqual(fixture.replies, ["real minesweeper:medium result"]);
   assert.equal(fixture.modelCalls, 0);
+});
+
+test("A clear multi-action request is fully parsed first, then receives numbered real results", async () => {
+  fixture.reset();
+  const message = fakeMessage() as unknown as Message;
+  const plan = await parseNaturalActionPlan("Lance un démineur puis mets NRJ", "user");
+  assert.equal(plan.kind, "ready");
+  assert.equal(plan.kind === "ready" ? plan.steps.length : 0, 2);
+  assert.equal(await handleAiActionRequest(message, "Lance un démineur puis mets NRJ", null, "fr"), true);
+  assert.deepEqual(fixture.handlers, ["minesweeper:medium", "radio:nrj"]);
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Étape 1/2")));
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Étape 2/2")));
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Les résultats des 2 étapes")));
+});
+
+test("Natural private reminders can be combined with a separate authorized command", async () => {
+  fixture.reset();
+  const text = "Lance un démineur puis rappelle-moi demain à 15h d'appeler le dentiste";
+  const message = fakeMessage() as unknown as Message;
+  const handled = await handleAiActionPlanRequest(message, text, null, "fr");
+  assert.equal(handled, true);
+  assert.equal(await handleAiActionPlanRequest(message, text, null, "fr"), true);
+  assert.deepEqual(fixture.handlers, ["minesweeper:medium", `reminder:${text.slice(text.indexOf("rappelle-moi"))}`]);
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Étape 1/2")));
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Étape 2/2")));
+});
+
+test("A missing reminder date stops the whole plan and asks for the complete request again", async () => {
+  fixture.reset();
+  const text = "Lance un démineur puis rappelle-moi d'appeler le dentiste";
+  await handleAiActionPlanRequest(fakeMessage() as unknown as Message, text, null, "fr");
+  assert.deepEqual(fixture.handlers, []);
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Which date should I use?")));
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("renvoie la demande complète")));
+});
+
+test("A clarification or unknown step prevents every earlier step from running", async () => {
+  for (const text of ["Lance un démineur puis mets une radio", "Lance un démineur puis ouvre une porte"]) {
+    fixture.reset();
+    assert.equal(await handleAiActionPlanRequest(fakeMessage() as unknown as Message, text, null, "fr"), true);
+    assert.deepEqual(fixture.handlers, [], text);
+    assert.ok(fixture.replies.some(reply => JSON.stringify(reply).match(/Aucune action exécutée|reconnu cette partie/)), text);
+  }
+});
+
+test("Dependent actions on the same changing feature are held for separate requests", async () => {
+  fixture.reset();
+  const handled = await handleAiActionPlanRequest(
+    fakeMessage() as unknown as Message,
+    "Mets NRJ puis arrête la musique",
+    null,
+    "fr",
+  );
+  assert.equal(handled, true);
+  assert.deepEqual(fixture.handlers, []);
+  assert.match(JSON.stringify(fixture.replies.at(-1)), /peuvent dépendre|same feature/i);
+});
+
+test("Quoted multi-action text never reaches a handler", async () => {
+  fixture.reset();
+  const handled = await handleAiActionPlanRequest(
+    fakeMessage() as unknown as Message,
+    '"Lance un démineur puis mets NRJ"',
+    null,
+    "fr",
+  );
+  assert.equal(handled, false);
+  assert.deepEqual(fixture.handlers, []);
+});
+
+test("Each step rechecks permissions, while an independent later step continues after a failure", async () => {
+  fixture.reset();
+  fixture.afterHandler = name => {
+    if (name === "minesweeper:medium") fixture.botDenied.add("SendMessages");
+  };
+  await handleAiActionPlanRequest(fakeMessage() as unknown as Message, "Lance un démineur puis mets NRJ", null, "fr");
+  assert.deepEqual(fixture.handlers, ["minesweeper:medium"]);
+  assert.match(JSON.stringify(fixture.replies), /Étape 2\/2/);
+
+  fixture.reset();
+  fixture.handlerFails = true;
+  fixture.afterHandler = name => {
+    if (name === "minesweeper:medium") fixture.handlerFails = false;
+  };
+  await handleAiActionPlanRequest(fakeMessage() as unknown as Message, "Lance un démineur puis mets NRJ", null, "fr");
+  assert.deepEqual(fixture.handlers, ["minesweeper:medium", "radio:nrj"]);
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Étape 1/2") && JSON.stringify(reply).includes("indisponible")));
+  assert.ok(fixture.replies.some(reply => JSON.stringify(reply).includes("Étape 2/2") && JSON.stringify(reply).includes("real radio result")));
 });
 
 test("Blocked users, disabled AI and missing consent never reach the model", async () => {

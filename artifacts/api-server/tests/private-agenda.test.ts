@@ -8,6 +8,7 @@ import {
   reschedulePrivateAgendaReminder,
   snoozePrivateAgendaReminder,
   runPrivateAgendaReminderCycle,
+  undoRecentPrivateAgendaEvent,
   type PrivateAgendaDependencies,
 } from "../src/discord/private-agenda.js";
 import { isValidTimeZone, parseDurationMs, resolveLocalDateTime } from "../src/discord/private-agenda-time.js";
@@ -239,6 +240,41 @@ async function assertTimerAndRestartedReminder(): Promise<void> {
   assert.equal(delivered.length, 1);
 }
 
+async function assertRecentEventUndo(): Promise<void> {
+  const nowMs = Date.parse("2026-11-13T12:00:00.000Z");
+  const { dependencies, records } = makeDependencies(nowMs);
+  const owner = fakeMessage("undo-owner");
+  await handlePrivateAgendaCommand(owner.message, ["add", "2026-11-15", "12:00", "Dentiste"], "!", dependencies);
+  const event = records.get("undo-owner")!.events[0]!;
+  const undone = await undoRecentPrivateAgendaEvent("undo-owner", event.id, true, dependencies);
+  assert.equal(undone.kind, "undone");
+  assert.equal(records.get("undo-owner")?.events.length, 0);
+
+  await handlePrivateAgendaCommand(owner.message, ["add", "2026-11-15", "13:00", "Réunion"], "!", dependencies);
+  const owned = records.get("undo-owner")!.events[0]!;
+  const otherUser = await undoRecentPrivateAgendaEvent("other-user", owned.id, true, dependencies);
+  assert.equal(otherUser.kind, "missing");
+  assert.equal(records.get("undo-owner")?.events.length, 1);
+
+  records.get("undo-owner")!.events[0]!.createdAt = new Date(nowMs - 2 * 60_000 - 1).toISOString();
+  const expired = await undoRecentPrivateAgendaEvent("undo-owner", owned.id, true, dependencies);
+  assert.equal(expired.kind, "expired");
+  assert.equal(records.get("undo-owner")?.events.length, 1);
+
+  const changedEvent = records.get("undo-owner")!.events[0]!;
+  changedEvent.createdAt = new Date(nowMs).toISOString();
+  changedEvent.updatedAt = new Date(nowMs + 1).toISOString();
+  const changed = await undoRecentPrivateAgendaEvent("undo-owner", owned.id, true, dependencies);
+  assert.equal(changed.kind, "changed");
+  assert.equal(records.get("undo-owner")?.events.length, 1);
+
+  changedEvent.updatedAt = changedEvent.createdAt;
+  changedEvent.reminderStatus = "sent";
+  const sent = await undoRecentPrivateAgendaEvent("undo-owner", owned.id, true, dependencies);
+  assert.equal(sent.kind, "changed", "an already delivered reminder cannot be rolled back");
+  assert.equal(records.get("undo-owner")?.events.length, 1);
+}
+
 async function assertRecurringSeriesSnoozeAndDst(): Promise<void> {
   const nowMs = Date.parse("2026-03-27T08:00:00.000Z");
   const { dependencies, records, delivered } = makeDependencies(nowMs);
@@ -394,6 +430,7 @@ async function main(): Promise<void> {
   assertEncryptedPersistencePrimitives();
   await assertPrivateCrudAndIsolation();
   await assertTimerAndRestartedReminder();
+  await assertRecentEventUndo();
   await assertRecurringSeriesSnoozeAndDst();
   console.log("private agenda: recurrence, DST, private CRUD, user isolation, snoozes, restart delivery, and duplicate prevention passed");
 }

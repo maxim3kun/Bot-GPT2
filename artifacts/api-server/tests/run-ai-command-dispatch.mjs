@@ -42,7 +42,23 @@ const stubs = {
   "civic-command.js": `export const handleCivicCommand = async (message, command, args) =>
     handler("civic:" + command + ":" + args.join(" "), message);`,
   "private-agenda.js": `export const handlePrivateAgendaCommand = async (message, args) =>
-    handler("agenda:" + args.join(" "), message);`,
+    handler("agenda:" + args.join(" "), message);
+    export const getPrivateAgendaTimezone = async () => "Europe/Paris";`,
+  "ai-conversation-reminders.js": `
+    export const parseConversationAgendaEvent = text =>
+      /^mets dans mon agenda/i.test(text) ? { kind: "ready" } : { kind: "none" };
+    export const parseConversationReminder = text => {
+      if (!/^rappelle-moi/i.test(text)) return { kind: "none" };
+      return /\\b(?:demain|aujourd'hui|dans|le\\s+\\d{1,2})\\b/i.test(text)
+        ? { kind: "ready" } : { kind: "clarify", reason: "date" };
+    };
+    export const handleExplicitConversationReminder = async (message, text) => {
+      if (!/\\b(?:demain|aujourd'hui|dans|le\\s+\\d{1,2})\\b/i.test(text)) {
+        await message.reply("Which date should I use?"); return true;
+      }
+      fixture.handlers.push("reminder:" + text);
+      await message.reply("reminder handled: " + text); return true;
+    };`,
   "message-game-commands.js": `
     export const handleGameMessageCommand = (message, command, args, openai) =>
       command === "trivia" && !openai ? message.reply("AI features are not configured") : handler(command + ":" + args.join(","), message);`,

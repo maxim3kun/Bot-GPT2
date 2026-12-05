@@ -10,6 +10,7 @@ import {
 } from "../src/discord/private-agenda.js";
 import type { PrivateAgendaDependencies } from "../src/discord/private-agenda.js";
 import {
+  buildAgendaCreationControlsRow,
   buildReminderCancelRow,
   handleExplicitConversationReminder,
   handlePendingConversationReminderClarification,
@@ -458,6 +459,18 @@ test("Private reminder cancellation button is tied to the reminder ID", () => {
   const row = buildReminderCancelRow("A1B2C3", "fr").toJSON();
   assert.equal(row.components[0]?.custom_id, "private_agenda_cancel:A1B2C3");
   assert.equal(row.components[0]?.label, "Annuler ce rappel");
+});
+
+test("A new private agenda entry offers separate undo and reminder-disable actions", () => {
+  const row = buildAgendaCreationControlsRow("A1B2C3", "fr").toJSON();
+  assert.deepEqual(row.components.map(component => component.custom_id), [
+    "private_agenda_undo:A1B2C3",
+    "private_agenda_cancel:A1B2C3",
+  ]);
+  assert.deepEqual(row.components.map(component => component.label), [
+    "Annuler l’ajout",
+    "Désactiver le rappel",
+  ]);
 });
 
 test("Private reminder snooze buttons use owner-scoped event controls", () => {

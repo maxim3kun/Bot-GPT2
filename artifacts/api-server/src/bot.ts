@@ -49,7 +49,7 @@ import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/perso
 import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "./lib/ai-functions.js";
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
-import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler } from "./discord/private-agenda.js";
+import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler, undoRecentPrivateAgendaEvent } from "./discord/private-agenda.js";
 import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
 import { handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
 import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
@@ -80,6 +80,7 @@ import { createSearchSourceButton, getSearchSources, sourcesForDisplay } from ".
 import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
 import { buildBotCommandContext } from "./discord/ai-command-context.js";
 import { handleAiActionRequest } from "./discord/ai-actions.js";
+import { handleAiActionPlanRequest } from "./discord/ai-action-plan.js";
 import { clarifyAmbiguousTransportRequest } from "./discord/ai-intent-triage.js";
 import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
@@ -1660,6 +1661,41 @@ export function startBot(): void {
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
 
+    if (interaction.customId.startsWith("private_agenda_undo:")) {
+      const eventId = interaction.customId.slice("private_agenda_undo:".length);
+      if (!/^[A-F0-9]{6}$/.test(eventId) || interaction.guildId) {
+        await interaction.reply({
+          content: "Ce bouton d’annulation fonctionne seulement dans le MP de son propriétaire. / This undo button only works in its owner’s direct message.",
+          ephemeral: true,
+        }).catch(() => null);
+        return;
+      }
+      try {
+        const language = getEffectiveLanguage(null, interaction.user.id);
+        const result = await undoRecentPrivateAgendaEvent(interaction.user.id, eventId, language === "fr");
+        if (result.kind === "undone") {
+          await interaction.update({
+            content: result.message,
+            components: [],
+            allowedMentions: { parse: [] },
+          });
+        } else {
+          await interaction.reply({
+            content: result.message,
+            ephemeral: true,
+            allowedMentions: { parse: [] },
+          });
+        }
+      } catch (error) {
+        logger.error({ error }, "Private agenda undo button failed");
+        await interaction.reply({
+          content: "Je n’ai pas pu annuler cet ajout. / I couldn't undo this addition.",
+          ephemeral: true,
+        }).catch(() => null);
+      }
+      return;
+    }
+
     if (interaction.customId.startsWith("private_agenda_snooze:")) {
       const match = /^private_agenda_snooze:([A-F0-9]{6}):(10m|1h|1d)$/.exec(interaction.customId);
       if (!match || interaction.guildId) {
@@ -1690,15 +1726,15 @@ export function startBot(): void {
 
     if (interaction.customId.startsWith("private_agenda_cancel:")) {
       const eventId = interaction.customId.slice("private_agenda_cancel:".length);
-      if (!/^[A-F0-9]{6}$/.test(eventId)) {
+      if (!/^[A-F0-9]{6}$/.test(eventId) || interaction.guildId) {
         await interaction.reply({
-          content: "Ce bouton de rappel n’est pas valide. / This reminder button is invalid.",
+          content: "Ce bouton de rappel fonctionne seulement dans le MP de son propriétaire. / This reminder button only works in its owner’s direct message.",
           ephemeral: true,
         }).catch(() => null);
         return;
       }
       try {
-        const language = getEffectiveLanguage(interaction.guildId, interaction.user.id);
+        const language = getEffectiveLanguage(null, interaction.user.id);
         const result = await cancelPrivateAgendaReminder(interaction.user.id, eventId, language === "fr");
         await interaction.update({
           content: result,
@@ -2109,6 +2145,12 @@ export function startBot(): void {
       const cleanedContent = stripMentions(content);
       if (addressedToBot && shouldSkipConversation(cleanedContent)) return;
       if (addressedToBot && await handleExplicitMemberMention(message, botId, responseLang)) return;
+      if (addressedToBot && await handleAiActionPlanRequest(
+        message,
+        cleanedContent,
+        openai,
+        getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
+      )) return;
       if (addressedToBot && await handleExplicitConversationReminder(
         message,
         cleanedContent,

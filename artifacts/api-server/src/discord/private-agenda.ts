@@ -623,6 +623,69 @@ export async function deletePrivateAgendaEvent(
   });
 }
 
+export type RecentAgendaUndoResult =
+  | { kind: "undone"; message: string }
+  | { kind: "expired"; message: string }
+  | { kind: "changed"; message: string }
+  | { kind: "missing"; message: string };
+
+export async function undoRecentPrivateAgendaEvent(
+  userId: string,
+  id: string,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+  maxAgeMs = 2 * 60_000,
+): Promise<RecentAgendaUndoResult> {
+  return withAgendaLock<RecentAgendaUndoResult>(userId, dependencies, agenda => {
+    const index = agenda.events.findIndex(item =>
+      item.id === id.toUpperCase() && item.kind === "event" && !item.seriesId,
+    );
+    if (index < 0) {
+      return {
+        changed: false,
+        value: {
+          kind: "missing" as const,
+          message: french ? "Je ne trouve plus cet événement dans ton agenda." : "I can no longer find this event in your agenda.",
+        },
+      };
+    }
+    const event = agenda.events[index]!;
+    const createdAt = Date.parse(event.createdAt);
+    const age = dependencies.now() - createdAt;
+    if (!Number.isFinite(createdAt) || age < 0 || age > maxAgeMs) {
+      return {
+        changed: false,
+        value: {
+          kind: "expired" as const,
+          message: french ? "Le délai pour annuler cet ajout est passé. Aucun changement n’a été fait." : "The time to undo this addition has passed. Nothing was changed.",
+        },
+      };
+    }
+    if (
+      event.updatedAt !== event.createdAt ||
+      event.reminderStatus !== "pending" ||
+      Boolean(event.reminderClaimedAt) ||
+      Boolean(event.recurrence)
+    ) {
+      return {
+        changed: false,
+        value: {
+          kind: "changed" as const,
+          message: french ? "Cet événement a déjà changé ou son rappel a commencé. Je ne l’ai pas supprimé." : "This event has changed or its reminder has started. I didn't delete it.",
+        },
+      };
+    }
+    agenda.events.splice(index, 1);
+    return {
+      changed: true,
+      value: {
+        kind: "undone" as const,
+        message: french ? `↩️ Ajout annulé · ${event.title}` : `↩️ Addition undone · ${event.title}`,
+      },
+    };
+  });
+}
+
 async function mutateEvent(
   userId: string,
   id: string,

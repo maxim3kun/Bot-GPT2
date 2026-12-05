@@ -8,6 +8,7 @@ import { RADIO_STATIONS } from "./radio.js";
 import type { UserLang } from "./user-lang-store.js";
 import type { AiCommandAction } from "./ai-command-tools.js";
 import { commandSafety } from "./ai-command-intent.js";
+import { handleAiActionPlanRequest } from "./ai-action-plan.js";
 
 // Mentions, personas and !ask share one router. A no-tool response must not
 // trigger another provider request when the same message reaches a later path.
@@ -39,7 +40,7 @@ export function handleAiActionRequest(
   const request = (async () => {
     const safety = commandSafety(text);
     if (safety === "quoted") return false;
-    if (safety === "multiple") return handleAiCommandRequest(message, text, openai, language, options);
+    if (safety === "multiple") return handleAiActionPlanRequest(message, text, openai, language, options);
     if (extractNaturalHelpCommand(text) === "help") return false;
     const pokemon = extractPokemonQuery(text);
     if (pokemon) {

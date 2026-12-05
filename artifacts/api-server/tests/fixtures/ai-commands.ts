@@ -7,6 +7,7 @@ type Collector = {
 export const fixture = {
   blocked: false, admin: true, consent: "accepted", modelCalls: 0, fetches: 0,
   memberAvailable: true, voiceId: "voice", featureReadFails: false, handlerFails: false,
+  afterHandler: null as ((name: string) => void) | null,
   flags: {} as Record<string, boolean>,
   features: {} as Record<string, boolean>,
   globalFeatures: {} as Record<string, boolean>,
@@ -20,7 +21,7 @@ export const fixture = {
   reset() {
     this.blocked = false; this.admin = true; this.consent = "accepted";
     this.modelCalls = 0; this.fetches = 0; this.memberAvailable = true;
-    this.voiceId = "voice"; this.featureReadFails = false; this.handlerFails = false;
+    this.voiceId = "voice"; this.featureReadFails = false; this.handlerFails = false; this.afterHandler = null;
     this.flags = {}; this.features = {}; this.globalFeatures = {}; this.voiceType = "GuildVoice";
     this.botDenied.clear(); this.userDenied.clear();
     this.handlers = []; this.replies = []; this.edits = []; this.privateReplies = []; this.collector = null;
@@ -37,7 +38,9 @@ export const globals = () => features().map((feature) => ({
 
 export async function handler(name: string, message: { reply: (content: string) => Promise<unknown> }) {
   fixture.handlers.push(name);
-  if (fixture.handlerFails) throw Error("handler failed");
+  const shouldFail = fixture.handlerFails;
+  fixture.afterHandler?.(name);
+  if (shouldFail) throw Error("handler failed");
   await message.reply(name.startsWith("radio") ? "real radio result" : `real ${name} result`);
 }
 

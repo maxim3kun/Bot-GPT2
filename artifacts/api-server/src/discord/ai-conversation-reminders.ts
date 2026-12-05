@@ -617,6 +617,23 @@ export function buildReminderCancelRow(
   );
 }
 
+export function buildAgendaCreationControlsRow(
+  eventId: string,
+  language: UserLang,
+): ActionRowBuilder<ButtonBuilder> {
+  const french = language === "fr";
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`private_agenda_undo:${eventId}`)
+      .setLabel(french ? "Annuler l’ajout" : "Undo addition")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`private_agenda_cancel:${eventId}`)
+      .setLabel(french ? "Désactiver le rappel" : "Disable reminder")
+      .setStyle(ButtonStyle.Secondary),
+  );
+}
+
 function french(language: UserLang): boolean {
   return language === "fr";
 }
@@ -945,7 +962,7 @@ async function saveConversationAgendaEvent(
   if (message.guildId) {
     await privateStatus.edit({
       content: result.ok ? result.confirmation : result.message,
-      components: result.ok ? [buildReminderCancelRow(result.eventId, language)] : [],
+      components: result.ok ? [buildAgendaCreationControlsRow(result.eventId, language)] : [],
       allowedMentions: { parse: [] },
     }).catch(() => null);
     await message.reply({
@@ -955,7 +972,7 @@ async function saveConversationAgendaEvent(
   } else {
     await privateStatus.reply({
       content: result.ok ? result.confirmation : result.message,
-      components: result.ok ? [buildReminderCancelRow(result.eventId, language)] : [],
+      components: result.ok ? [buildAgendaCreationControlsRow(result.eventId, language)] : [],
       allowedMentions: { parse: [] },
     }).catch(() => null);
   }
@@ -1355,7 +1372,7 @@ export async function handleExplicitConversationReminder(
   if (message.guildId) {
     await privateStatus.edit({
       content: result.ok ? result.confirmation : result.message,
-      components: result.ok ? [buildReminderCancelRow(result.eventId, language)] : [],
+      components: result.ok ? [buildAgendaCreationControlsRow(result.eventId, language)] : [],
       allowedMentions: { parse: [] },
     }).catch(() => null);
     await message.reply({
@@ -1365,7 +1382,7 @@ export async function handleExplicitConversationReminder(
   } else if (result.ok) {
     await privateStatus.reply({
       content: result.confirmation,
-      components: [buildReminderCancelRow(result.eventId, language)],
+      components: [buildAgendaCreationControlsRow(result.eventId, language)],
       allowedMentions: { parse: [] },
     });
   } else {
@@ -1431,7 +1448,7 @@ export async function offerConversationReminder(
     if (result.ok) rememberRecentReminder(message, result.eventId);
     await interaction.update({
       content: result.ok ? result.confirmation : result.message,
-      components: result.ok ? [buildReminderCancelRow(result.eventId, language)] : [],
+      components: result.ok ? [buildAgendaCreationControlsRow(result.eventId, language)] : [],
       allowedMentions: { parse: [] },
     }).catch(() => null);
   });
