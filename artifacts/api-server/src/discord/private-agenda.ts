@@ -545,14 +545,14 @@ export function createConversationAgendaEvent(
   return createConversationAgendaEntry(userId, startsAtMs, title, DEFAULT_REMINDER_LEAD_MS, french, dependencies);
 }
 
-async function editEvent(
+export async function editPrivateAgendaEvent(
   userId: string,
   id: string,
   date: string,
   time: string,
   reminderParts: string[],
   french: boolean,
-  dependencies: PrivateAgendaDependencies,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
 ): Promise<string> {
   return withAgendaLock(userId, dependencies, agenda => {
     const event = agenda.events.find(item => item.id === id.toUpperCase() && item.kind === "event" && !item.seriesId);
@@ -583,8 +583,42 @@ async function editEvent(
     return {
       changed: true,
       value: french
-        ? `✅ Événement \`${event.id}\` modifié.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, true)}`
-        : `✅ Event \`${event.id}\` updated.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, false)}`,
+        ? `✅ Événement \`${event.id}\` modifié.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, true)}${event.reminderAt ? `\nRappel : ${formatAgendaTime(Date.parse(event.reminderAt), agenda.timezone, true)}` : "\nRappel désactivé"}`
+        : `✅ Event \`${event.id}\` updated.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, false)}${event.reminderAt ? `\nReminder: ${formatAgendaTime(Date.parse(event.reminderAt), agenda.timezone, false)}` : "\nReminder disabled"}`,
+    };
+  });
+}
+
+export async function listConversationAgendaEvents(
+  userId: string,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<{ timezone: string; events: PrivateAgendaEvent[] }> {
+  const agenda = await readAgenda(userId, dependencies);
+  return {
+    timezone: agenda.timezone,
+    events: agenda.events.filter(event => event.kind === "event" && !event.seriesId),
+  };
+}
+
+export async function deletePrivateAgendaEvent(
+  userId: string,
+  id: string,
+  french: boolean,
+  dependencies: PrivateAgendaDependencies = defaultDependencies,
+): Promise<string> {
+  return withAgendaLock(userId, dependencies, agenda => {
+    const index = agenda.events.findIndex(item =>
+      item.id === id.toUpperCase() && item.kind === "event" && !item.seriesId,
+    );
+    if (index < 0) {
+      return { changed: false, value: french ? "❌ Événement introuvable dans ton agenda." : "❌ Event not found in your agenda." };
+    }
+    const [event] = agenda.events.splice(index, 1);
+    return {
+      changed: true,
+      value: french
+        ? `🗑️ Événement \`${event!.id}\` supprimé.\n${event!.title}\n${formatAgendaTime(Date.parse(event!.startsAt), agenda.timezone, true)}`
+        : `🗑️ Event \`${event!.id}\` deleted.\n${event!.title}\n${formatAgendaTime(Date.parse(event!.startsAt), agenda.timezone, false)}`,
     };
   });
 }
@@ -741,7 +775,7 @@ export async function handlePrivateAgendaCommand(
         await sendPrivateReply(message, usage(french, prefix), french);
         return;
       }
-      const result = await editEvent(userId, args[1]!, args[2]!, args[3]!, args.slice(4), french, dependencies);
+      const result = await editPrivateAgendaEvent(userId, args[1]!, args[2]!, args[3]!, args.slice(4), french, dependencies);
       await sendPrivateReply(message, result, french);
       return;
     }

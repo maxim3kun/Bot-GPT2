@@ -10,13 +10,16 @@ import {
   cancelPrivateAgendaReminder,
   createConversationAgendaEvent,
   createConversationReminder,
+  deletePrivateAgendaEvent,
   getPrivateAgendaTimezone,
+  editPrivateAgendaEvent,
+  listConversationAgendaEvents,
   listPendingConversationReminders,
   reschedulePrivateAgendaReminder,
   snoozePrivateAgendaReminder,
   type PrivateAgendaDependencies,
 } from "./private-agenda.js";
-import { formatAgendaTime, parseDurationMs, resolveLocalDateTime } from "./private-agenda-time.js";
+import { formatAgendaTime, localDateTimeAt, parseDurationMs, resolveLocalDateTime } from "./private-agenda-time.js";
 import type { UserLang } from "./user-lang-store.js";
 
 const PROPOSAL_TTL_MS = 2 * 60_000;
@@ -52,6 +55,12 @@ const pendingReminderManagementClarifications = new Map<string, {
   channelId: string;
   requestText: string;
   eventId?: string;
+  expiresAt: number;
+}>();
+const pendingAgendaManagementClarifications = new Map<string, {
+  requesterId: string;
+  channelId: string;
+  requestText: string;
   expiresAt: number;
 }>();
 
@@ -118,6 +127,24 @@ export type ConversationReminderManagementParse =
       titleTerms: string[];
       dueAtMs?: number;
       durationMs?: number;
+    };
+
+export type ConversationAgendaManagementParse =
+  | { kind: "none" }
+  | {
+      kind: "clarify";
+      action: "edit" | "delete";
+      reason: "target" | "date-time" | "date" | "time" | "invalid-time";
+      requestText: string;
+      eventId?: string;
+    }
+  | {
+      kind: "ready";
+      action: "edit" | "delete";
+      eventId?: string;
+      targetTerms: string[];
+      dueAtMs?: number;
+      newTitle?: string;
     };
 
 function addCalendarDays(date: string, count: number): string {
@@ -372,6 +399,91 @@ function reminderManagementTitleTerms(
     .filter(word => word.length > 2 && !reminderManagementStopWords.has(word));
 }
 
+const agendaManagementStopWords = new Set([
+  ...reminderManagementStopWords,
+  "evenement", "evenements", "event", "events", "rendez", "vous", "appointment", "appointments",
+  "meeting", "meetings", "agenda", "calendar", "calendrier", "change", "changed", "edit", "edited",
+  "update", "updated", "rename", "renommer", "renomme", "booked", "book",
+  "en", "as", "demain", "aujourdhui", "today", "tomorrow", "monday", "tuesday", "wednesday", "thursday",
+  "friday", "saturday", "sunday", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+]);
+
+export function parseConversationAgendaManagement(
+  text: string,
+  nowMs: number,
+  timezone: string,
+  recentEventId?: string,
+): ConversationAgendaManagementParse {
+  const intentText = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const deleting = /\b(?:supprime(?:r)?|efface(?:r)?|retire(?:r)?|annule(?:r)?|delete|remove|cancel)\b/i.test(intentText);
+  const editing = /\b(?:modifie(?:r)?|change(?:r)?|deplace(?:r)?|decale(?:r)?|reporte(?:r)?|renomme(?:r)?|move|reschedule|edit|update|rename)\b/i.test(intentText);
+  if (!deleting && !editing) return { kind: "none" };
+  const action = deleting ? "delete" : "edit";
+  const explicitId = /\b([a-f\d]{6})\b/i.exec(intentText)?.[1]?.toUpperCase();
+  const hasAgendaTarget = /\b(?:evenement|event|rendez[-\s]?vous|appointment|meeting|agenda|calendar|calendrier)\b/i.test(intentText);
+  const pronounTarget = /(?:-(?:le|la|les)\b|\b(?:le|la|les|lui|ca|cela|it|this|that)\b)/i.test(intentText);
+  const eventId = explicitId ?? (recentEventId && pronounTarget ? recentEventId : undefined);
+  if (!hasAgendaTarget && !eventId) return { kind: "none" };
+
+  const today = localDateAt(nowMs, timezone);
+  const dates = today ? requestedDateMatches(text, today) : [];
+  const time = requestedTime(text);
+  const duration = explicitDuration(text, nowMs);
+  const replacement = /\b(?:renomme(?:r)?|rename)\b[\s\S]*?\b(?:en|to|as)\s+(.+)$/i.exec(text)
+    ?? /\b(?:titre|title)\b[\s\S]*?\b(?:en|to|as)\s+(.+)$/i.exec(text);
+  const newTitle = replacement?.[1]?.replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, "").replace(/\s+/g, " ");
+  const targetText = replacement?.index !== undefined
+    ? text.slice(0, replacement.index + replacement[0].lastIndexOf(replacement[1]!))
+    : text;
+  const cleaned = reminderManagementTitleTerms(targetText, [
+    explicitId,
+    ...dates.map(date => date.match),
+    time?.match,
+    duration?.match,
+  ]).filter(word => !agendaManagementStopWords.has(word));
+  if (action === "delete") {
+    return { kind: "ready", action, ...(eventId ? { eventId } : {}), targetTerms: cleaned };
+  }
+  if (newTitle) {
+    if (!today) return { kind: "clarify", action, reason: "invalid-time", requestText: text, ...(eventId ? { eventId } : {}) };
+    if (dates.length !== 0 || time) {
+      if (!dates.length) return { kind: "clarify", action, reason: "date", requestText: text, ...(eventId ? { eventId } : {}) };
+      if (!time) return { kind: "clarify", action, reason: "time", requestText: text, ...(eventId ? { eventId } : {}) };
+      const resolved = resolveLocalDateTime(dates.at(-1)!.date, time.time, timezone);
+      if (!resolved.ok || resolved.epochMs <= nowMs + 10_000) {
+        return { kind: "clarify", action, reason: "invalid-time", requestText: text, ...(eventId ? { eventId } : {}) };
+      }
+      return {
+        kind: "ready",
+        action,
+        ...(eventId ? { eventId } : {}),
+        targetTerms: cleaned,
+        dueAtMs: resolved.epochMs,
+        newTitle,
+      };
+    }
+    return {
+      kind: "ready",
+      action,
+      ...(eventId ? { eventId } : {}),
+      targetTerms: cleaned,
+      newTitle,
+    };
+  }
+  if (!today) return { kind: "clarify", action, reason: "invalid-time", requestText: text, ...(eventId ? { eventId } : {}) };
+  if (!dates.length && !time) {
+    return { kind: "clarify", action, reason: "date-time", requestText: text, ...(eventId ? { eventId } : {}) };
+  }
+  if (!dates.length) return { kind: "clarify", action, reason: "date", requestText: text, ...(eventId ? { eventId } : {}) };
+  if (!time) return { kind: "clarify", action, reason: "time", requestText: text, ...(eventId ? { eventId } : {}) };
+  const selectedDate = dates.at(-1)!.date;
+  const resolved = resolveLocalDateTime(selectedDate, time.time, timezone);
+  if (!resolved.ok || resolved.epochMs <= nowMs + 10_000) {
+    return { kind: "clarify", action, reason: "invalid-time", requestText: text, ...(eventId ? { eventId } : {}) };
+  }
+  return { kind: "ready", action, ...(eventId ? { eventId } : {}), targetTerms: cleaned, dueAtMs: resolved.epochMs };
+}
+
 export function parseConversationReminderManagement(
   text: string,
   nowMs: number,
@@ -507,6 +619,153 @@ export function buildReminderCancelRow(
 
 function french(language: UserLang): boolean {
   return language === "fr";
+}
+
+function agendaManagementClarification(
+  reason: Extract<ConversationAgendaManagementParse, { kind: "clarify" }>["reason"],
+  action: "edit" | "delete",
+  language: UserLang,
+): string {
+  if (language === "fr") {
+    if (reason === "target") return "Je ne peux pas choisir entre ces événements. Réponds avec l’ID de celui que tu veux gérer.";
+    if (reason === "date-time") return "À quelle date et à quelle heure veux-tu déplacer cet événement ?";
+    if (reason === "date") return "À quelle date veux-tu déplacer cet événement ?";
+    if (reason === "time") return "À quelle heure veux-tu déplacer cet événement ?";
+    return "Je n’arrive pas à interpréter cette date ou cette heure. Donne une date et une heure futures.";
+  }
+  if (reason === "target") return "I can't choose between these events. Reply with the ID of the one you want to manage.";
+  if (reason === "date-time") return "What date and time should I move this event to?";
+  if (reason === "date") return "What date should I move this event to?";
+  if (reason === "time") return "What time should I move this event to?";
+  return "I couldn't interpret that date or time. Give me a future date and time.";
+}
+
+async function handleConversationAgendaManagement(
+  message: Message,
+  request: Extract<ConversationAgendaManagementParse, { kind: "ready" | "clarify" }>,
+  language: UserLang,
+  dependencies?: PrivateAgendaDependencies,
+): Promise<void> {
+  const isFrench = french(language);
+  let privateStatus: Message | null = null;
+  if (message.guildId) {
+    try {
+      privateStatus = await message.author.send({
+        content: isFrench ? "⏳ Je vérifie ton agenda privé…" : "⏳ Checking your private agenda…",
+        allowedMentions: { parse: [] },
+      });
+    } catch (error) {
+      logger.debug({ userId: message.author.id, error }, "Could not open a private channel to manage an agenda event");
+      await message.reply({
+        content: isFrench ? "Je ne peux pas t’envoyer de MP. Aucun événement n’a été modifié." : "I can't DM you. No event was changed.",
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+      return;
+    }
+  }
+
+  const reply = async (content: string, pendingRequestText?: string) => {
+    let responseMessage: Message | null = null;
+    if (privateStatus) {
+      responseMessage = await privateStatus.edit({ content, allowedMentions: { parse: [] } }).catch(() => null);
+      if (!responseMessage) {
+        responseMessage = await message.author.send({ content, allowedMentions: { parse: [] } }).catch(() => null);
+      }
+      await message.reply({
+        content: responseMessage
+          ? (isFrench ? "📩 Je t’ai répondu en privé." : "📩 I replied privately.")
+          : (isFrench ? "🔒 Je n’ai pas pu envoyer le résultat en privé." : "🔒 I couldn't send the result privately."),
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+    } else {
+      responseMessage = await message.reply({ content, allowedMentions: { parse: [] } }).catch(() => null);
+    }
+    if (pendingRequestText && responseMessage) {
+      const now = Date.now();
+      for (const [id, pending] of pendingAgendaManagementClarifications) {
+        if (pending.expiresAt <= now) pendingAgendaManagementClarifications.delete(id);
+      }
+      while (pendingAgendaManagementClarifications.size >= 100) {
+        const oldest = pendingAgendaManagementClarifications.keys().next().value;
+        if (!oldest) break;
+        pendingAgendaManagementClarifications.delete(oldest);
+      }
+      pendingAgendaManagementClarifications.set(responseMessage.id, {
+        requesterId: message.author.id,
+        channelId: responseMessage.channelId,
+        requestText: pendingRequestText,
+        expiresAt: now + AGENDA_CLARIFICATION_TTL_MS,
+      });
+    }
+  };
+
+  if (request.kind === "clarify") {
+    await reply(agendaManagementClarification(request.reason, request.action, language), request.requestText);
+    return;
+  }
+
+  try {
+    const agenda = await listConversationAgendaEvents(message.author.id, dependencies);
+    const terms = new Set(request.targetTerms);
+    const matching = agenda.events
+      .filter(event => {
+        if (request.eventId && event.id !== request.eventId) return false;
+        const titleWords = new Set(normalizedReminderWords(event.title));
+        return [...terms].every(term => titleWords.has(term));
+      })
+      .sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt));
+
+    if (!matching.length) {
+      await reply(isFrench
+        ? "📭 Je ne trouve pas cet événement dans ton agenda privé. Vérifie son titre ou son ID avec `!agenda list`."
+        : "📭 I couldn't find that event in your private agenda. Check its title or ID with `!agenda list`.");
+      return;
+    }
+    if (matching.length > 1) {
+      const lines = matching.slice(0, 10).map(event =>
+        `• \`${event.id}\` · ${event.title} · ${formatAgendaTime(Date.parse(event.startsAt), agenda.timezone, isFrench)}`,
+      );
+      const remaining = matching.length > 10
+        ? `\n${isFrench ? `… et ${matching.length - 10} autre(s)` : `… and ${matching.length - 10} more`}`
+        : "";
+      await reply(
+        `${agendaManagementClarification("target", request.action, language)}\n\n${lines.join("\n")}${remaining}`,
+        message.content,
+      );
+      return;
+    }
+
+    const event = matching[0]!;
+    if (request.action === "delete") {
+      const result = await deletePrivateAgendaEvent(message.author.id, event.id, isFrench, dependencies);
+      if (result.startsWith("🗑️")) clearRecentReminderReference(message, event.id);
+      await reply(result);
+      return;
+    }
+
+    const local = localDateTimeAt(request.dueAtMs ?? Date.parse(event.startsAt), agenda.timezone);
+    if (!local) {
+      await reply(isFrench
+        ? "❌ Je ne peux pas interpréter cette heure dans le fuseau de ton agenda."
+        : "❌ I can't interpret that time in your agenda's time zone.");
+      return;
+    }
+    const result = await editPrivateAgendaEvent(
+      message.author.id,
+      event.id,
+      local.date,
+      local.time,
+      [request.newTitle ?? event.title],
+      isFrench,
+      dependencies,
+    );
+    await reply(result);
+  } catch (error) {
+    logger.error({ userId: message.author.id, error }, "Could not manage a private conversation agenda event");
+    await reply(isFrench
+      ? "🔒 Je n’ai pas pu modifier ton agenda. Le stockage est indisponible et aucun succès n’a été enregistré."
+      : "🔒 I couldn't update your agenda. Storage is unavailable and no change was confirmed.");
+  }
 }
 
 function reminderClarification(language: UserLang, reason: "date-time" | "date" | "time" | "title" | "invalid-time"): string {
@@ -941,6 +1200,43 @@ export async function handlePendingConversationReminderManagement(
 ): Promise<boolean> {
   const referenceId = message.reference?.messageId;
   if (!referenceId) return false;
+  const agendaPending = pendingAgendaManagementClarifications.get(referenceId);
+  if (agendaPending) {
+    const now = Date.now();
+    if (agendaPending.expiresAt <= now) {
+      pendingAgendaManagementClarifications.delete(referenceId);
+      await message.reply({
+        content: french(language) ? "Cette précision a expiré. Renvoie ta demande complète pour gérer l’événement." : "That clarification expired. Send the full request again to manage the event.",
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+      return true;
+    }
+    if (message.author.id !== agendaPending.requesterId || message.channelId !== agendaPending.channelId) {
+      await message.reply({
+        content: french(language) ? "Cette précision appartient à la personne qui a demandé la modification." : "Only the person who requested this change can answer the clarification.",
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+      return true;
+    }
+    pendingAgendaManagementClarifications.delete(referenceId);
+    const answer = message.content.replace(/<@!?\d+>/g, " ").trim();
+    const timezone = await getPrivateAgendaTimezone(message.author.id).catch(() => "Europe/Paris");
+    const parsedAgenda = parseConversationAgendaManagement(
+      `${agendaPending.requestText} ${answer}`,
+      now,
+      timezone,
+      recentReminderReference(message),
+    );
+    if (parsedAgenda.kind === "none") {
+      await message.reply({
+        content: french(language) ? "Je n’ai pas compris ta précision. Renvoie la demande avec le titre ou l’ID de l’événement." : "I couldn't understand that. Send the request again with the event title or ID.",
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+      return true;
+    }
+    await handleConversationAgendaManagement(message, parsedAgenda, language);
+    return true;
+  }
   const pending = pendingReminderManagementClarifications.get(referenceId);
   if (!pending) return false;
   const now = Date.now();
@@ -987,6 +1283,16 @@ export async function handleExplicitConversationReminder(
   dependencies?: PrivateAgendaDependencies,
 ): Promise<boolean> {
   const timezone = await getPrivateAgendaTimezone(message.author.id, dependencies).catch(() => "Europe/Paris");
+  const agendaManagement = parseConversationAgendaManagement(
+    text,
+    Date.now(),
+    timezone,
+    recentReminderReference(message),
+  );
+  if (agendaManagement.kind !== "none") {
+    await handleConversationAgendaManagement(message, agendaManagement, language, dependencies);
+    return true;
+  }
   const management = parseConversationReminderManagement(
     text,
     Date.now(),

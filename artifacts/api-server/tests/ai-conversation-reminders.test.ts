@@ -14,6 +14,7 @@ import {
   handleExplicitConversationReminder,
   handlePendingConversationReminderClarification,
   parseConversationAgendaEvent,
+  parseConversationAgendaManagement,
   parseConversationReminder,
   parseConversationReminderManagement,
 } from "../src/discord/ai-conversation-reminders.js";
@@ -42,6 +43,38 @@ function makeReminderMessage(userId: string, content: string, referenceId?: stri
       replies.push(text);
       replyId += 1;
       return { id: `clarification-${replyId}`, channelId: "public-channel" };
+    },
+  };
+  return { message, replies, dms };
+}
+
+function makeAgendaManagementMessage(userId: string, content: string) {
+  const replies: string[] = [];
+  const dms: string[] = [];
+  let nextId = 0;
+  const message = {
+    author: {
+      id: userId,
+      send: async (payload: { content: string }) => {
+        dms.push(payload.content);
+        const id = `private-${++nextId}`;
+        return {
+          id,
+          channelId: "private-channel",
+          edit: async (updated: { content: string }) => {
+            dms.push(updated.content);
+            return { id, channelId: "private-channel" };
+          },
+        };
+      },
+    },
+    channelId: "public-channel",
+    guildId: "guild-1",
+    content,
+    reference: null,
+    reply: async (payload: string | { content: string }) => {
+      replies.push(typeof payload === "string" ? payload : payload.content);
+      return { id: `public-${++nextId}`, channelId: "public-channel" };
     },
   };
   return { message, replies, dms };
@@ -170,6 +203,175 @@ test("Natural reminder management cancels by date and moves a named reminder", (
       dueAtMs: Date.parse("2026-12-04T15:00:00.000Z"),
     },
   );
+});
+
+test("Natural event management parses a specific event, asks for missing times, and supports IDs", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationAgendaManagement("Déplace l’événement dentiste à demain à 16h", now, "Europe/Paris"),
+    {
+      kind: "ready",
+      action: "edit",
+      targetTerms: ["dentiste"],
+      dueAtMs: Date.parse("2026-12-05T15:00:00.000Z"),
+    },
+  );
+  assert.deepEqual(
+    parseConversationAgendaManagement("Modifie l’événement dentiste", now, "Europe/Paris"),
+    {
+      kind: "clarify",
+      action: "edit",
+      reason: "date-time",
+      requestText: "Modifie l’événement dentiste",
+    },
+  );
+  assert.deepEqual(
+    parseConversationAgendaManagement("Renomme l’événement dentiste en Contrôle annuel", now, "Europe/Paris"),
+    {
+      kind: "ready",
+      action: "edit",
+      targetTerms: ["dentiste"],
+      newTitle: "Contrôle annuel",
+    },
+  );
+  assert.deepEqual(
+    parseConversationAgendaManagement("Supprime A1B2C3", now, "Europe/Paris"),
+    { kind: "ready", action: "delete", eventId: "A1B2C3", targetTerms: [] },
+  );
+});
+
+test("Ambiguous agenda matches are listed privately and no event is changed", async () => {
+  const startsAt = "2026-12-06T12:00:00.000Z";
+  const event = (id: string) => ({
+    id,
+    kind: "event" as const,
+    title: "Dentiste",
+    startsAt,
+    reminderAt: "2026-12-06T11:50:00.000Z",
+    reminderLeadMs: 10 * 60_000,
+    reminderStatus: "pending" as const,
+    createdAt: startsAt,
+    updatedAt: startsAt,
+  });
+  const records = new Map<string, PrivateAgendaData>([["owner", {
+    userId: "owner",
+    timezone: "Europe/Paris",
+    updatedAt: startsAt,
+    events: [event("A1B2C3"), event("D4E5F6")],
+  }]]);
+  let saves = 0;
+  const dependencies: PrivateAgendaDependencies = {
+    load: async userId => records.get(userId) ?? null,
+    save: async (userId, data) => { saves += 1; records.set(userId, structuredClone(data)); },
+    list: async () => [...records.values()],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => Date.parse("2026-12-04T12:00:00.000Z"),
+    sendReminder: async () => undefined,
+  };
+  const request = makeAgendaManagementMessage("owner", "Supprime l’événement Dentiste");
+  assert.equal(await handleExplicitConversationReminder(request.message as never, request.message.content, "fr", dependencies), true);
+  assert.equal(saves, 0);
+  assert.match(request.dms.join("\n"), /A1B2C3/);
+  assert.match(request.dms.join("\n"), /D4E5F6/);
+  assert.doesNotMatch(request.replies.join("\n"), /Dentiste|A1B2C3|D4E5F6/);
+});
+
+test("Natural agenda edits and deletes only operate on the requesting member's events", async () => {
+  const startsAt = "2026-12-06T12:00:00.000Z";
+  const event: PrivateAgendaData["events"][number] = {
+    id: "A1B2C3",
+    kind: "event",
+    title: "Dentiste",
+    startsAt,
+    reminderAt: "2026-12-06T11:50:00.000Z",
+    reminderLeadMs: 10 * 60_000,
+    reminderStatus: "pending",
+    createdAt: startsAt,
+    updatedAt: startsAt,
+  };
+  const records = new Map<string, PrivateAgendaData>([["owner", {
+    userId: "owner",
+    timezone: "Europe/Paris",
+    updatedAt: startsAt,
+    events: [structuredClone(event)],
+  }], ["other", {
+    userId: "other",
+    timezone: "Europe/Paris",
+    updatedAt: startsAt,
+    events: [structuredClone(event)],
+  }]]);
+  const dependencies: PrivateAgendaDependencies = {
+    load: async userId => records.get(userId) ? structuredClone(records.get(userId)!) : null,
+    save: async (userId, data) => { records.set(userId, structuredClone(data)); },
+    list: async () => [...records.values()],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => Date.parse("2026-12-04T12:00:00.000Z"),
+    sendReminder: async () => undefined,
+  };
+
+  const edit = makeAgendaManagementMessage("owner", "Déplace l’événement Dentiste à demain à 16h");
+  const expectedMove = parseConversationAgendaManagement(edit.message.content, Date.now(), "Europe/Paris");
+  assert.equal(await handleExplicitConversationReminder(edit.message as never, edit.message.content, "fr", dependencies), true);
+  assert.match(edit.dms.join("\n"), /Événement .* modifié/);
+  assert.match(edit.dms.join("\n"), /Dentiste/);
+  assert.equal(
+    records.get("owner")?.events[0]?.startsAt,
+    expectedMove.kind === "ready" ? new Date(expectedMove.dueAtMs!).toISOString() : undefined,
+  );
+  assert.equal(records.get("other")?.events[0]?.startsAt, startsAt);
+  assert.doesNotMatch(edit.replies.join("\n"), /Dentiste/);
+
+  const rename = makeAgendaManagementMessage("owner", "Renomme l’événement Dentiste en Contrôle annuel");
+  assert.equal(await handleExplicitConversationReminder(rename.message as never, rename.message.content, "fr", dependencies), true);
+  assert.match(rename.dms.join("\n"), /Contrôle annuel/);
+  assert.equal(records.get("owner")?.events[0]?.title, "Contrôle annuel");
+  assert.equal(records.get("other")?.events[0]?.title, "Dentiste");
+
+  const unauthorizedDelete = makeAgendaManagementMessage("stranger", "Supprime l’événement A1B2C3");
+  assert.equal(await handleExplicitConversationReminder(unauthorizedDelete.message as never, unauthorizedDelete.message.content, "fr", dependencies), true);
+  assert.match(unauthorizedDelete.dms.join("\n"), /ne trouve pas/i);
+  assert.equal(records.get("owner")?.events.length, 1);
+  assert.equal(records.has("stranger"), false);
+
+  const deletion = makeAgendaManagementMessage("owner", "Supprime l’événement A1B2C3");
+  assert.equal(await handleExplicitConversationReminder(deletion.message as never, deletion.message.content, "fr", dependencies), true);
+  assert.match(deletion.dms.join("\n"), /Événement .* supprimé/);
+  assert.match(deletion.dms.join("\n"), /Contrôle annuel/);
+  assert.equal(records.get("owner")?.events.length, 0);
+  assert.equal(records.get("other")?.events.length, 1);
+});
+
+test("A failed agenda save never reports a natural-language edit as successful", async () => {
+  const startsAt = "2026-12-06T12:00:00.000Z";
+  const data: PrivateAgendaData = {
+    userId: "owner",
+    timezone: "Europe/Paris",
+    updatedAt: startsAt,
+    events: [{
+      id: "A1B2C3",
+      kind: "event",
+      title: "Dentiste",
+      startsAt,
+      reminderAt: "2026-12-06T11:50:00.000Z",
+      reminderLeadMs: 10 * 60_000,
+      reminderStatus: "pending",
+      createdAt: startsAt,
+      updatedAt: startsAt,
+    }],
+  };
+  const dependencies: PrivateAgendaDependencies = {
+    load: async () => structuredClone(data),
+    save: async () => { throw new Error("database unavailable"); },
+    list: async () => [data],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => Date.parse("2026-12-04T12:00:00.000Z"),
+    sendReminder: async () => undefined,
+  };
+  const request = makeAgendaManagementMessage("owner", "Déplace l’événement Dentiste à demain à 16h");
+  assert.equal(await handleExplicitConversationReminder(request.message as never, request.message.content, "fr", dependencies), true);
+  assert.match(request.dms.join("\n"), /stockage est indisponible/i);
+  assert.doesNotMatch(request.dms.join("\n"), /✅ Événement .* modifié/);
+  assert.doesNotMatch(request.replies.join("\n"), /Dentiste|modifié/);
 });
 
 test("Pronoun reminder management uses only a recent reminder reference", () => {
