@@ -38,6 +38,14 @@ export function needsFallbackWebResearch(answer: string, intent: AiIntent): bool
   return (intent === "factual" || intent === "general") && isExplicitlyUncertainAnswer(answer);
 }
 
+export function isBotOpinionQuestion(text: string): boolean {
+  const normalized = normalize(text);
+  const asksOpinion = /\b(?:tu en penses quoi|qu['’]en penses[- ]tu|que penses[- ]tu|ton avis|comment tu trouves|qu['’]est[- ]ce que tu penses|qu['’]est[- ]ce que tu en penses|what do you think|your opinion|how do you find)\b/.test(normalized);
+  const refersToBot = /\b(?:maximegpt|bot(?: discord)?|assistant|cette ia|ce bot)\b/.test(normalized);
+  const namesAnotherBot = /\b(?:autre|another|other|different)\b.{0,24}\b(?:bot|assistant)\b/.test(normalized);
+  return asksOpinion && refersToBot && !namesAnotherBot;
+}
+
 /** Narrow opt-in to tool selection; ordinary questions keep the existing routes. */
 export function isAiCommandRequest(text: string): boolean {
   const normalized = normalize(text).replace(/[?!.,]+$/g, "").trim();
@@ -194,8 +202,9 @@ export function classifyAiMessage(text: string): AiRoute {
     return { intent: multiIntent.timeQuery ? "time" : "research", needsResearch: true, needsConfirmation: false };
   }
 
+  const greetingText = normalized.replace(/<@!?\d+>/g, " ").replace(/\b(?:et|and)\b/g, " ").replace(/\s+/g, " ").trim();
   if (
-    /^(bonjour|bonsoir|salut|coucou|hello|hi|hey|yo|hola|hallo|ciao)( bot| ia| toi| a toi)?[!?. ]*$/.test(normalized) ||
+    /^(bonjour|bonsoir|salut|coucou|hello|hi|hey|yo|hola|hallo|ciao)(?:\s+(?:bot|ia|toi|a toi|l['’]?equipe|equipe|team|tout le monde|a tous|a toutes|les amis|everyone|everybody|folks|guys|zusammen|alle|a todos|a todas|pessoal|a tutti|tutti|みなさん|всем|wszystkim|herkese))*[!?. ]*$/.test(greetingText) ||
     /^(bonjour|bonsoir|salut|coucou|hello|hi|hey|yo|hola|hallo|ciao)?\s*(comment (?:va|vas)[- ]tu|comment tu vas|comment allez[- ]vous|comment ca va|ca va|how are you|how's it going)[!?. ]*$/.test(normalized)
   ) {
     return { intent: "greeting", needsResearch: false, needsConfirmation: false };
@@ -287,6 +296,13 @@ export function classifyAiMessage(text: string): AiRoute {
   }
 
   return { intent: "general", needsResearch: false, needsConfirmation: false };
+}
+
+export function isCollectiveGreeting(text: string, otherMentionCount = 0): boolean {
+  if (otherMentionCount > 0) return true;
+  const normalized = normalize(text).replace(/<@!?\d+>/g, " ").replace(/\s+/g, " ").trim();
+  return /\b(?:l['’]?equipe|equipe|team|tout le monde|a tous|a toutes|les amis|everyone|everybody|folks|guys|zusammen|alle|a todos|a todas|pessoal|a tutti|tutti|всем|wszystkim|herkese)\b/.test(normalized)
+    || /(?:みなさん|皆さん)/.test(normalized);
 }
 
 const CITY_TIMEZONES: Record<string, string> = {
@@ -437,6 +453,25 @@ export function currentTimeAnswer(
 }
 
 export function directGreeting(message: Message, language: UserLang = "en"): string {
+  const botId = message.client.user?.id;
+  const otherMentionCount = [...message.mentions.users.keys()]
+    .filter(userId => userId !== message.author.id && userId !== botId).length;
+  if (isCollectiveGreeting(message.content, otherMentionCount)) {
+    const groupGreetings: Record<UserLang, string> = {
+      en: "Hello everyone! How can I help you all?",
+      fr: "Bonjour l’équipe ! Comment puis-je vous aider ?",
+      es: "¡Hola a todos! ¿En qué puedo ayudarles?",
+      de: "Hallo zusammen! Wie kann ich euch helfen?",
+      pt: "Olá, pessoal! Como posso ajudar vocês?",
+      it: "Ciao a tutti! Come posso aiutarvi?",
+      ja: "みなさん、こんにちは！何かお手伝いできますか？",
+      nl: "Hallo allemaal! Hoe kan ik jullie helpen?",
+      ru: "Всем привет! Чем могу помочь?",
+      pl: "Cześć wszystkim! W czym mogę pomóc?",
+      tr: "Herkese merhaba! Nasıl yardımcı olabilirim?",
+    };
+    return groupGreetings[language];
+  }
   const greetings: Record<UserLang, (name: string) => string> = {
     en: (name) => `Hello ${name}! How can I help?`,
     fr: (name) => `Coucou ${name} ! Comment vas-tu ?`,

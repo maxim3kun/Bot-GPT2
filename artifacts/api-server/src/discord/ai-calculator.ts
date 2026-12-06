@@ -3,6 +3,63 @@ const grams: Record<MassUnit, number> = { g: 1, kg: 1_000, t: 1_000_000 };
 
 type ArithmeticToken = { kind: "number"; value: number; display: string } | { kind: "operator"; value: string };
 
+const SMALL_NUMBER_WORDS = [
+  "zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf",
+  "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize",
+];
+
+function frenchUnderHundred(value: number): string {
+  if (value <= 16) return SMALL_NUMBER_WORDS[value]!;
+  if (value < 20) return `dix-${SMALL_NUMBER_WORDS[value - 10]}`;
+  if (value < 70) {
+    const tens = ["", "", "vingt", "trente", "quarante", "cinquante", "soixante"][Math.floor(value / 10)]!;
+    const unit = value % 10;
+    if (!unit) return tens;
+    if (unit === 1) return `${tens} et un`;
+    return `${tens}-${SMALL_NUMBER_WORDS[unit]}`;
+  }
+  if (value < 80) {
+    const remainder = value - 60;
+    return remainder === 11 ? "soixante et onze" : `soixante-${frenchUnderHundred(remainder)}`;
+  }
+  if (value === 80) return "quatre-vingts";
+  return `quatre-vingt-${frenchUnderHundred(value - 80)}`;
+}
+
+function frenchIntegerWords(value: number): string {
+  if (value < 100) return frenchUnderHundred(value);
+  if (value === 100) return "cent";
+  if (value < 200) {
+    const remainder = value - 100;
+    return `cent ${frenchUnderHundred(remainder)}`;
+  }
+  return value === 200 ? "deux cents" : String(value);
+}
+
+/** Voice-friendly rendering for explicit multiplication tables and equations. */
+export function frenchMultiplicationSpeech(text: string): string {
+  return text
+    .replace(/\btable\s+(?:de|des)\s+(\d{1,2})\b/gi, (_match, table: string) =>
+      `table de ${frenchIntegerWords(Number(table))}`)
+    .replace(/\b(\d{1,3})\s*[×x*]\s*(\d{1,2})\s*=\s*(\d{1,3})\b/gi,
+      (_match, left: string, right: string, result: string) =>
+        `${frenchIntegerWords(Number(left))} fois ${frenchIntegerWords(Number(right))} égale ${frenchIntegerWords(Number(result))}`);
+}
+
+/** Handles common spoken/written requests locally so the table is exact and easy to pronounce. */
+export function multiplicationTableReply(text: string, language: string): string | null {
+  if (language !== "fr") return null;
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const match = normalized.match(/\btable\s+(?:de|des)\s+(\d{1,2})\b/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isInteger(value) || value < 0 || value > 20) return null;
+  return [
+    `Table de ${value} :`,
+    ...Array.from({ length: 10 }, (_, index) => `${value} × ${index + 1} = ${value * (index + 1)}`),
+  ].join("\n");
+}
+
 /**
  * Recognizes only a plain arithmetic expression or a short, explicit calculation request.
  * The bounded parser below never evaluates JavaScript or accepts arbitrary input.

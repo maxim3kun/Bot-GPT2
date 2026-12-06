@@ -1,15 +1,16 @@
 import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
+import type { Message } from "discord.js";
 import {
-  classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
-  buildResearchQuery, isCurrentGameOverviewRequest, isGtaRatingRequest, isRecipeRequest,
+  classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
+  buildResearchQuery, isBotOpinionQuestion, isCollectiveGreeting, isCurrentGameOverviewRequest, isGtaRatingRequest, isRecipeRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
-import { calculateVerified, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
+import { calculateVerified, multiplicationTableReply, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
 import { createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce, diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, reactionVote } from "../src/discord/ai-observability-policy.js";
 import {
   confidentNonviolentComeback,
@@ -63,6 +64,31 @@ const allowedAccess: AiActionAccess = {
   blocked: false, consentAccepted: true, aiEnabled: true, moduleEnabled: true,
   featuresEnabled: true, inGuild: true, canPost: true, admin: false, voiceReady: true,
 };
+
+test("Self-referential bot opinion questions are recognized without changing server addressing", () => {
+  assert.equal(isBotOpinionQuestion("Qu’est-ce que tu penses du bot Discord ?"), true);
+  const selfOpinionRoute = classifyAiMessage("Qu’est-ce que tu penses du bot Discord ?");
+  assert.equal(selfOpinionRoute.intent, "factual");
+  assert.equal(selfOpinionRoute.needsResearch, false);
+  assert.equal(isBotOpinionQuestion("What do you think of MaximeGPT?"), true);
+  assert.equal(isBotOpinionQuestion("What do you think of another Discord bot?"), false);
+  assert.equal(isBotOpinionQuestion("What is MaximeGPT?"), false);
+  assert.equal(isBotOpinionQuestion("Que penses-tu de Discord ?"), false);
+});
+
+test("Group greetings address the team without pinging everyone", () => {
+  assert.equal(classifyAiMessage("Bonjour l’équipe").intent, "greeting");
+  assert.equal(classifyAiMessage("Hello everyone").intent, "greeting");
+  assert.equal(isCollectiveGreeting("Bonjour l’équipe"), true);
+  const message = {
+    content: "Bonjour <@999> et <@2>",
+    author: { id: "1", toString: () => "<@1>" },
+    client: { user: { id: "999" } },
+    mentions: { users: new Map([["999", {}], ["2", {}]]) },
+  } as unknown as Message;
+  assert.equal(directGreeting(message, "fr"), "Bonjour l’équipe ! Comment puis-je vous aider ?");
+  assert.doesNotMatch(directGreeting(message, "fr"), /@everyone|@here/);
+});
 
 test("Simple recipe asks stay compact and routine messages skip the extra moderation model", () => {
   for (const text of ["Fais-moi la recette à la pomme", "Give me an apple recipe", "Dame una receta de manzana"]) {
@@ -433,6 +459,15 @@ test("Plain arithmetic requests resolve locally with a bounded parser", () => {
     "process.exit() + 1", "1 / 0", "1e3 * 2", "1 + ".repeat(20) + "1",
     "999999999999999999999 * 999999999999999999999",
   ]) assert.equal(simpleArithmeticReply(text, "fr"), null, text);
+});
+
+test("French multiplication tables are generated locally and exactly", () => {
+  const reply = multiplicationTableReply("Donne-moi la table des 10", "fr");
+  assert.ok(reply);
+  assert.match(reply, /^Table de 10 :\n10 × 1 = 10/m);
+  assert.match(reply, /10 × 10 = 100$/);
+  assert.equal(multiplicationTableReply("table de 21", "fr"), null);
+  assert.equal(multiplicationTableReply("table de 10", "en"), null);
 });
 
 test("Only thumbs ratings are accepted, never arbitrary emoji", () => {

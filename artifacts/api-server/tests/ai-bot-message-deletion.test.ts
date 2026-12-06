@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Message } from "discord.js";
+import type { ButtonInteraction, Message } from "discord.js";
 import {
+  handleBotReplyDeletionButton,
   handleBotReplyDeletionRequest,
   isBotReplyDeletionRequest,
   isEligibleBotReply,
@@ -38,9 +39,10 @@ test("Only the bot's own reply to this user's request in this channel is eligibl
   assert.equal(isEligibleBotReply({ ...base, sourceChannelId: "channel-b" }), false);
 });
 
-test("Direct reply-to-message deletion removes only the linked bot reply", async () => {
+test("Deleting a linked reply requires the requester to click confirm", async () => {
   let deleted = 0;
   const replies: string[] = [];
+  const payloads: Array<{ content?: string; components?: Array<{ toJSON: () => { components: Array<{ custom_id?: string }> } }> }> = [];
   const source = { id: "source", channelId: "channel-a", author: { id: "requester-id" } };
   const target = {
     id: "bot-reply",
@@ -58,17 +60,36 @@ test("Direct reply-to-message deletion removes only the linked bot reply", async
     mentions: { users: { has: () => false } },
     reference: { messageId: target.id },
     fetchReference: async () => target,
-    reply: async (payload: string | { content?: string }) => { replies.push(typeof payload === "string" ? payload : payload.content ?? ""); },
+    reply: async (payload: string | { content?: string; components?: typeof payloads[number]["components"] }) => {
+      replies.push(typeof payload === "string" ? payload : payload.content ?? "");
+      if (typeof payload !== "string") payloads.push(payload);
+    },
   } as unknown as Message;
   const handled = await handleBotReplyDeletionRequest(request, "bot-id", "!", "fr");
   assert.equal(handled, true);
+  assert.equal(deleted, 0);
+  assert.match(replies.join("\n"), /confirme/i);
+  const customId = payloads[0]!.components![0]!.toJSON().components[0]!.custom_id!;
+  const button = {
+    customId,
+    user: { id: "requester-id" },
+    channelId: "channel-a",
+    channel: {
+      isTextBased: () => true,
+      messages: { fetch: async (id: string) => id === target.id ? target : null },
+    },
+    client: { user: { id: "bot-id" } },
+    deferUpdate: async () => undefined,
+    editReply: async (payload: { content?: string }) => { replies.push(payload.content ?? ""); },
+  } as unknown as ButtonInteraction;
+  assert.equal(await handleBotReplyDeletionButton(button), true);
   assert.equal(deleted, 1);
   assert.match(replies.join("\n"), /supprimée/);
 });
 
-test("Mentioned latest-answer deletion scans only linked replies from the requester", async () => {
+test("Mentioned latest-answer deletion offers a confirmation without deleting", async () => {
   let deleted = 0;
-  const replies: string[] = [];
+  const replies: Array<{ content?: string }> = [];
   const source = { id: "source", channelId: "channel-a", author: { id: "requester-id" } };
   const target = {
     id: "bot-reply",
@@ -91,10 +112,10 @@ test("Mentioned latest-answer deletion scans only linked replies from the reques
     channel,
     mentions: { users: { has: (id: string) => id === "123" } },
     reference: null,
-    reply: async (payload: string | { content?: string }) => { replies.push(typeof payload === "string" ? payload : payload.content ?? ""); },
+    reply: async (payload: string | { content?: string }) => { replies.push(typeof payload === "string" ? { content: payload } : payload); },
   } as unknown as Message;
   const handled = await handleBotReplyDeletionRequest(request, "123", "!", "fr");
   assert.equal(handled, true);
-  assert.equal(deleted, 1);
-  assert.match(replies.join("\n"), /supprimée/);
+  assert.equal(deleted, 0);
+  assert.match(replies.map(reply => reply.content).join("\n"), /confirme/i);
 });

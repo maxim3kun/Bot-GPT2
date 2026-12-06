@@ -427,6 +427,10 @@ export function getDiscordActivitySessionsCollection(): Collection<DiscordActivi
 export function getDiscordActivityStoriesCollection(): Collection<DiscordActivityStoryDoc> | null {
   return discordActivityStoriesCol;
 }
+/** Cache of fixed, non-personal voice greetings; never stores conversation audio or transcripts. */
+export function getVoiceGreetingCacheCollection<T extends import("mongodb").Document>(): Collection<T> | null {
+  return db?.collection<T>("voice_greeting_audio_cache") ?? null;
+}
 interface DailyImageQuotaDoc {
   _id: string;
   count: number;
@@ -636,6 +640,7 @@ export async function connectDb(): Promise<void> {
     legifranceOAuthTokensCol = db.collection<LegifranceOAuthTokenDoc>("civic_oauth_tokens");
     discordActivitySessionsCol = db.collection<DiscordActivitySessionDoc>("discord_activity_sessions");
     discordActivityStoriesCol = db.collection<DiscordActivityStoryDoc>("discord_activity_stories");
+    await db.collection("voice_greeting_audio_cache").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     dailyImageQuotaCol = db.collection<DailyImageQuotaDoc>("daily_image_quotas");
     betaTestersCol = db.collection<BetaTesterDoc>("beta_testers");
     await aiConsentCol.createIndex({ userId: 1 }, { unique: true });

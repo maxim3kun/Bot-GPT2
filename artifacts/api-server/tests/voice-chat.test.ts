@@ -3,6 +3,7 @@ import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
 import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
 import { parseWhisperVerboseTranscript } from "../src/discord/voice-transcription-policy.js";
+import { frenchMultiplicationSpeech } from "../src/discord/ai-calculator.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
 function makeMessage(guildId = "guild") {
@@ -111,6 +112,13 @@ test("Starting radio preserves each member's explicit voice-chat opt-in", async 
 test("Speech playback strips emoji and stage directions without changing the written answer", () => {
   assert.equal(sanitizeSpeechText("Je vais bien, merci 😊 ! *sourit*"), "Je vais bien, merci !");
   assert.equal(sanitizeSpeechText("Bonjour 👋 — voici la réponse."), "Bonjour — voici la réponse.");
+});
+
+test("French multiplication equations are spoken as natural number words", () => {
+  assert.equal(
+    frenchMultiplicationSpeech("Table de 10 :\n10 × 1 = 10\n10 × 7 = 70\n10 × 10 = 100"),
+    "table de dix :\ndix fois un égale dix\n dix fois sept égale soixante-dix\n dix fois dix égale cent".replace(/\n /g, "\n"),
+  );
 });
 
 test("Voice controls recognize stop and explicitly requested radio stations", () => {

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import type { Client, Message } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, type ButtonInteraction, type Client, type Message } from "discord.js";
 import { decrypt, encrypt, hashUserId, type PrivateAgendaData } from "../src/lib/db.js";
 import {
   createConversationAgendaEvent,
   cancelPrivateAgendaReminder,
   editPrivateAgendaEvent,
   handlePrivateAgendaCommand,
+  handlePrivateAgendaDeletionButton,
   handlePrivateTimerCommand,
   reschedulePrivateAgendaReminder,
   snoozePrivateAgendaReminder,
@@ -36,20 +37,46 @@ function makeDependencies(nowMs: number) {
 function fakeMessage(userId: string, guildId: string | null = null) {
   const replies: string[] = [];
   const dms: string[] = [];
+  const components: Array<ActionRowBuilder<ButtonBuilder>> = [];
   const message = {
     guildId,
     author: {
       id: userId,
-      send: async (payload: string | { content?: string }) => {
+      send: async (payload: string | { content?: string; components?: ActionRowBuilder<ButtonBuilder>[] }) => {
         dms.push(typeof payload === "string" ? payload : payload.content ?? "");
+        if (typeof payload !== "string" && payload.components) components.push(...payload.components);
       },
     },
-    reply: async (payload: string | { content?: string }) => {
+    reply: async (payload: string | { content?: string; components?: ActionRowBuilder<ButtonBuilder>[] }) => {
       replies.push(typeof payload === "string" ? payload : payload.content ?? "");
+      if (typeof payload !== "string" && payload.components) components.push(...payload.components);
       return {};
     },
   } as unknown as Message;
-  return { message, replies, dms };
+  return { message, replies, dms, components };
+}
+
+function agendaConfirmationId(row: ActionRowBuilder<ButtonBuilder>, index = 0): string {
+  const component = row.toJSON().components[index] as { custom_id?: string };
+  assert.ok(component.custom_id);
+  return component.custom_id;
+}
+
+async function clickAgendaConfirmation(
+  customId: string,
+  userId: string,
+  dependencies: PrivateAgendaDependencies,
+): Promise<void> {
+  const updates: Array<{ content?: string }> = [];
+  const interaction = {
+    customId,
+    guildId: null,
+    user: { id: userId },
+    reply: async () => undefined,
+    update: async (payload: { content?: string }) => { updates.push(payload); },
+  } as unknown as ButtonInteraction;
+  assert.equal(await handlePrivateAgendaDeletionButton(interaction, dependencies), true);
+  assert.ok(updates.length > 0);
 }
 
 function assertTimezoneConversion(): void {
@@ -130,6 +157,9 @@ async function assertPrivateCrudAndIsolation(): Promise<string> {
   assert.equal(records.get("user-one")?.events[0]?.reminderLeadMs, 2 * 60 * 60_000);
 
   await handlePrivateAgendaCommand(first.message, ["cancel", id], "!", dependencies);
+  assert.equal(records.get("user-one")?.events[0]?.reminderStatus, "pending");
+  assert.match(first.replies.at(-1) ?? "", /Confirm(?:er)?/i);
+  await clickAgendaConfirmation(agendaConfirmationId(first.components.at(-1)!), "user-one", dependencies);
   assert.equal(records.get("user-one")?.events[0]?.reminderStatus, "cancelled");
   assert.equal(records.get("user-one")?.events[0]?.reminderAt, null);
   await handlePrivateAgendaCommand(first.message, ["remind", id], "!", dependencies);
@@ -140,6 +170,9 @@ async function assertPrivateCrudAndIsolation(): Promise<string> {
   assert.match(await reschedulePrivateAgendaReminder("user-one", id, Date.parse("2026-11-15T09:00:00.000Z"), true, dependencies), /déjà commencé/);
   assert.equal(records.get("user-one")?.events[0]?.reminderStatus, "sending");
   await handlePrivateAgendaCommand(first.message, ["delete", id], "!", dependencies);
+  assert.equal(records.get("user-one")?.events.length, 1);
+  assert.match(first.replies.at(-1) ?? "", /Confirm(?:er)?/i);
+  await clickAgendaConfirmation(agendaConfirmationId(first.components.at(-1)!), "user-one", dependencies);
   assert.equal(records.get("user-one")?.events.length, 0);
 
   const publicMessage = fakeMessage("user-public", "guild-id");
@@ -169,6 +202,9 @@ async function assertTimerAndRestartedReminder(): Promise<void> {
   assert.equal(timer.kind, "timer");
   assert.equal(Date.parse(timer.startsAt), nowMs + 20 * 60_000);
   await handlePrivateTimerCommand(timerMessage.message, ["cancel", timer.id], "!", dependencies);
+  assert.equal(records.get("timer-user")?.events.length, 1);
+  assert.match(timerMessage.replies.at(-1) ?? "", /Confirm(?:er)?/i);
+  await clickAgendaConfirmation(agendaConfirmationId(timerMessage.components.at(-1)!), "timer-user", dependencies);
   assert.equal(records.get("timer-user")?.events.length, 0);
 
   const dueAt = new Date(nowMs - 60_000).toISOString();
@@ -460,6 +496,12 @@ async function assertRecurringSeriesSnoozeAndDst(): Promise<void> {
   assert.equal(afterEdit.events.find(event => event.id === firstOccurrenceId)?.startsAt, historyBeforeEdit);
   assert.equal(afterEdit.events.find(event => event.id === series.id)?.startsAt, "2026-03-29T07:30:00.000Z");
   await handlePrivateAgendaCommand(ownerMessage.message, ["delete", series.id], "!", dependencies);
+  assert.equal(records.get("recurring-owner")!.events.some(event => event.id === series.id), true);
+  await clickAgendaConfirmation(
+    agendaConfirmationId(ownerMessage.components.at(-1)!),
+    "recurring-owner",
+    dependencies,
+  );
   const afterDelete = records.get("recurring-owner")!;
   assert.equal(afterDelete.events.some(event => event.id === series.id), false);
   assert.equal(afterDelete.events.find(event => event.id === firstOccurrenceId)?.startsAt, historyBeforeEdit);

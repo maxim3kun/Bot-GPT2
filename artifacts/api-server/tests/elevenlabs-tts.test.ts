@@ -2,12 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   isElevenLabsConfigured,
+  getElevenLabsCacheIdentity,
   synthesizeElevenLabsFrench,
 } from "../src/discord/elevenlabs-tts.js";
 
 test("ElevenLabs is enabled only when both the key and voice ID are present", () => {
   assert.equal(isElevenLabsConfigured({ apiKey: "key", voiceId: "voice" }), true);
+  assert.equal(getElevenLabsCacheIdentity({ apiKey: "key", voiceId: "voice" }), "eleven_multilingual_v2:voice");
   assert.equal(isElevenLabsConfigured({ apiKey: "key" }), false);
+  assert.equal(getElevenLabsCacheIdentity({ apiKey: "key" }), null);
   assert.equal(isElevenLabsConfigured({ voiceId: "voice" }), false);
 });
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ActionRowBuilder, ButtonBuilder, type ButtonInteraction } from "discord.js";
 import {
   createConversationAgendaEvent,
   createConversationReminder,
+  handlePrivateAgendaDeletionButton,
   listPendingConversationReminders,
   buildReminderSnoozeRow,
   type PrivateAgendaDependencies,
@@ -53,18 +55,21 @@ function makeReminderMessage(userId: string, content: string, referenceId?: stri
 function makeAgendaManagementMessage(userId: string, content: string) {
   const replies: string[] = [];
   const dms: string[] = [];
+  const components: Array<ActionRowBuilder<ButtonBuilder>> = [];
   let nextId = 0;
   const message = {
     author: {
       id: userId,
-      send: async (payload: { content: string }) => {
+      send: async (payload: { content: string; components?: ActionRowBuilder<ButtonBuilder>[] }) => {
         dms.push(payload.content);
+        if (payload.components) components.push(...payload.components);
         const id = `private-${++nextId}`;
         return {
           id,
           channelId: "private-channel",
-          edit: async (updated: { content: string }) => {
+          edit: async (updated: { content: string; components?: ActionRowBuilder<ButtonBuilder>[] }) => {
             dms.push(updated.content);
+            if (updated.components) components.push(...updated.components);
             return { id, channelId: "private-channel" };
           },
         };
@@ -74,12 +79,13 @@ function makeAgendaManagementMessage(userId: string, content: string) {
     guildId: "guild-1",
     content,
     reference: null,
-    reply: async (payload: string | { content: string }) => {
+    reply: async (payload: string | { content: string; components?: ActionRowBuilder<ButtonBuilder>[] }) => {
       replies.push(typeof payload === "string" ? payload : payload.content);
+      if (typeof payload !== "string" && payload.components) components.push(...payload.components);
       return { id: `public-${++nextId}`, channelId: "public-channel" };
     },
   };
-  return { message, replies, dms };
+  return { message, replies, dms, components };
 }
 
 test("A missing reminder date can be supplied by its requester, not another member", async () => {
@@ -166,6 +172,14 @@ test("Explicit relative reminder uses the requested elapsed duration", () => {
       dueAtMs: now + 30 * 60_000,
       title: "appeler le dentiste",
     },
+  );
+});
+
+test("French min abbreviations are parsed as minutes in reminder requests", () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  assert.deepEqual(
+    parseConversationReminder("Rappelle-moi dans 5 min d'appeler", now, "Europe/Paris", "explicit"),
+    { kind: "ready", source: "explicit", dueAtMs: now + 5 * 60_000, title: "appeler" },
   );
 });
 
@@ -360,6 +374,21 @@ test("Natural agenda edits and deletes only operate on the requesting member's e
   assert.equal(records.get("owner")?.events[0]?.title, "Contrôle annuel");
   assert.equal(records.get("other")?.events[0]?.title, "Dentiste");
 
+  const cancellation = makeAgendaManagementMessage("owner", "Annule le rappel de Contrôle annuel");
+  assert.equal(await handleExplicitConversationReminder(cancellation.message as never, cancellation.message.content, "fr", dependencies), true);
+  assert.match(cancellation.dms.join("\n"), /confirmer/i);
+  assert.equal(records.get("owner")?.events[0]?.reminderStatus, "pending");
+  const cancelId = cancellation.components.at(-1)!.toJSON().components[0] as { custom_id?: string };
+  assert.ok(cancelId.custom_id);
+  await handlePrivateAgendaDeletionButton({
+    customId: cancelId.custom_id,
+    guildId: null,
+    user: { id: "owner" },
+    reply: async () => undefined,
+    update: async () => undefined,
+  } as unknown as ButtonInteraction, dependencies);
+  assert.equal(records.get("owner")?.events[0]?.reminderStatus, "cancelled");
+
   const unauthorizedDelete = makeAgendaManagementMessage("stranger", "Supprime l’événement A1B2C3");
   assert.equal(await handleExplicitConversationReminder(unauthorizedDelete.message as never, unauthorizedDelete.message.content, "fr", dependencies), true);
   assert.match(unauthorizedDelete.dms.join("\n"), /ne trouve pas/i);
@@ -368,8 +397,19 @@ test("Natural agenda edits and deletes only operate on the requesting member's e
 
   const deletion = makeAgendaManagementMessage("owner", "Supprime l’événement A1B2C3");
   assert.equal(await handleExplicitConversationReminder(deletion.message as never, deletion.message.content, "fr", dependencies), true);
-  assert.match(deletion.dms.join("\n"), /Événement .* supprimé/);
+  assert.match(deletion.dms.join("\n"), /confirmer/i);
   assert.match(deletion.dms.join("\n"), /Contrôle annuel/);
+  assert.equal(records.get("owner")?.events.length, 1);
+  assert.equal(records.get("other")?.events.length, 1);
+  const customId = deletion.components.at(-1)!.toJSON().components[0] as { custom_id?: string };
+  assert.ok(customId.custom_id);
+  await handlePrivateAgendaDeletionButton({
+    customId: customId.custom_id,
+    guildId: null,
+    user: { id: "owner" },
+    reply: async () => undefined,
+    update: async () => undefined,
+  } as unknown as ButtonInteraction, dependencies);
   assert.equal(records.get("owner")?.events.length, 0);
   assert.equal(records.get("other")?.events.length, 1);
 });

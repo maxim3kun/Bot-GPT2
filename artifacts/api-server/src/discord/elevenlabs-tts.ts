@@ -24,6 +24,13 @@ export function isElevenLabsConfigured(config = getElevenLabsConfig()): boolean 
   return Boolean(config.apiKey && config.voiceId);
 }
 
+/** Stable cache identity without exposing the API key. */
+export function getElevenLabsCacheIdentity(config = getElevenLabsConfig()): string | null {
+  const apiKey = config.apiKey?.trim();
+  const voiceId = config.voiceId?.trim();
+  return apiKey && voiceId ? `${ELEVENLABS_MODEL}:${voiceId}` : null;
+}
+
 export async function synthesizeElevenLabsFrench(
   text: string,
   dependencies: ElevenLabsTtsDependencies = {},

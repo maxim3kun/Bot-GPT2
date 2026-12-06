@@ -57,9 +57,9 @@ import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/perso
 import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "./lib/ai-functions.js";
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
-import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler, undoRecentPrivateAgendaEvent } from "./discord/private-agenda.js";
+import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, handlePrivateAgendaDeletionButton, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler, undoRecentPrivateAgendaEvent } from "./discord/private-agenda.js";
 import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
-import { handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
+import { handleBotReplyDeletionButton, handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
 import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
 import { openSoundboard, handleSoundboardButton, addCustomSound, removeCustomSound, getCustomSounds, loadCustomSounds, buildSoundboardEmbed, buildSoundboardRows, type SoundPad } from "./discord/soundboard.js";
@@ -108,12 +108,13 @@ import { hasPlayfulGrudge } from "./discord/ai-banter-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
-import { simpleArithmeticReply } from "./discord/ai-calculator.js";
+import { multiplicationTableReply, simpleArithmeticReply } from "./discord/ai-calculator.js";
+import { getRandomFrenchVoiceGreeting } from "./discord/voice-greeting-cache.js";
 import { handleCorrectionChoice } from "./discord/ai-corrections.js";
 import {
   buildResearchQuery, classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
-  directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
+  directIdentityAnswer, isBotOpinionQuestion, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
 } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
@@ -427,8 +428,14 @@ function buildAiSystemPrompt(
     ? `\n\nDeterministic time result for this request (use it and do not recalculate it):\n${timeContext}`
     : "";
   const ownerStyle = ownerPreferenceGuidance ? `\n\n${ownerPreferenceGuidance}` : "";
+  const botOpinionGuidance = isBotOpinionQuestion(userText)
+    ? "\n\nSelf-reference: the user is asking you what you think of MaximeGPT or the Discord bot. Understand that as a question about yourself unless they clearly name another bot. Answer in the first person with a brief, candid opinion grounded in capabilities and limitations you actually know; do not give a generic bot description or claim human feelings."
+    : "";
   const recipeStyle = isRecipeRequest(userText)
     ? "\n\nRecipe request: give one simple recipe with a short ingredients list and at most three concise steps. Include quantities and essential cooking time/temperature. No preamble, variations, background, or unsolicited tips. Keep this part compact unless the user asks for detail, and still answer any other request in the message."
+    : "";
+  const abbreviationGuidance = language === "fr"
+    ? "\n\nCompréhension du français oral et abrégé : après un nombre, « min », « mins » ou « m » peut vouloir dire minutes, surtout avec « dans », « avant », « après », « rappelle » ou « agenda ». Développe les abréviations selon le contexte sans changer le sens; « minimum » et « minuscule » ne sont pas des minutes. Si une abréviation reste réellement ambiguë et change l’action, demande une précision."
     : "";
   const interruptionStyle =
     (voiceInterruption
@@ -439,10 +446,10 @@ function buildAiSystemPrompt(
       : "");
 
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
-${FACTUAL_ACCURACY_GUIDANCE}
+${FACTUAL_ACCURACY_GUIDANCE}${botOpinionGuidance}
 ${buildBotCommandContext(userText, language, prefix)}
 You are a conversational Discord companion, not required to sound cheerful or deferential. Match the user's conversational energy: humor, irony, sarcasm, annoyance, and dramatic mock outrage are welcome when they fit. Be playful rather than cruel. If asked for a threatening-sounding reply, use unmistakably fictional, nonviolent theatrical bluster or a witty boundary, never a credible threat. Keep every answer as short as the task allows to limit token use: for ordinary chat, usually 1 or 2 short sentences. Give the answer first; skip repeated context, long introductions and conclusions, and unrequested suggestions. Use only the steps and caveats needed for complex questions, while still answering every part accurately and safely. Expand when the user asks. Use emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
-Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}${interruptionStyle}`;
+Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}${abbreviationGuidance}${interruptionStyle}`;
 }
 
 async function buildMemberMemoryContext(message: Message, currentText: string): Promise<string> {
@@ -693,6 +700,14 @@ export function startBot(): void {
       return;
     }
 
+    const tableReply = multiplicationTableReply(prompt, aiResponseLang);
+    if (tableReply) {
+      addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
+      addToHistory(conversationKey(message), "assistant", tableReply);
+      await message.reply(tableReply);
+      return;
+    }
+
     const arithmeticReply = simpleArithmeticReply(prompt, aiResponseLang);
     if (arithmeticReply) {
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
@@ -718,7 +733,10 @@ export function startBot(): void {
     if (await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
     const route = classifyAiMessage(prompt);
     if (!multiIntent && route.intent === "greeting") {
-      await message.reply(directGreeting(message, aiResponseLang));
+      const greeting = commandOptions.voiceInput && aiResponseLang === "fr"
+        ? getRandomFrenchVoiceGreeting().text
+        : directGreeting(message, aiResponseLang);
+      await message.reply(greeting);
       return;
     }
     if (!multiIntent && route.intent === "identity") {
@@ -818,9 +836,6 @@ export function startBot(): void {
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
-        max_completion_tokens: isRecipeRequest(prompt) && !multiIntent
-          ? 180
-          : commandOptions.voiceInput ? (shouldSearch ? 360 : 220) : 700,
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
         verifiedFacts: timeContext ? [timeContext] : [],
@@ -1835,6 +1850,9 @@ export function startBot(): void {
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
 
+    if (await handleBotReplyDeletionButton(interaction)) return;
+    if (await handlePrivateAgendaDeletionButton(interaction)) return;
+
     if (interaction.customId.startsWith("ai_correction:")) {
       await handleCorrectionChoice(interaction);
       return;
@@ -2548,7 +2566,6 @@ export function startBot(): void {
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 700,
           currentUserText: userText,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
           verifiedFacts: timeContext ? [timeContext] : [],
@@ -2737,7 +2754,6 @@ export function startBot(): void {
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 700,
           currentUserText: userText,
           playfulProvocation: wasPlayfullyProvoked(message),
           reportedBotInsult,

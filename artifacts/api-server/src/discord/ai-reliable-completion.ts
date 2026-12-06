@@ -26,7 +26,7 @@ import type { CorrectionContext } from "./ai-correction-policy.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
 import { measureVoiceLatency } from "../lib/voice-latency.js";
 
-type Params = { model: string; max_completion_tokens: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
+type Params = { model: string; max_completion_tokens?: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
   verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean; latencyContext?: "voice" };
 type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {

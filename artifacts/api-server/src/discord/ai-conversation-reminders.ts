@@ -7,14 +7,13 @@ import {
 import { randomUUID } from "node:crypto";
 import { logger } from "../lib/logger.js";
 import {
-  cancelPrivateAgendaReminder,
   createConversationAgendaEvent,
   createConversationReminder,
-  deletePrivateAgendaEvent,
   getPrivateAgendaTimezone,
   editPrivateAgendaEvent,
   listConversationAgendaEvents,
   listPendingConversationReminders,
+  requestPrivateAgendaDeletionConfirmation,
   reschedulePrivateAgendaReminder,
   snoozePrivateAgendaReminder,
   type PrivateAgendaDependencies,
@@ -94,11 +93,6 @@ function recentReminderReference(message: Message): string | undefined {
     return undefined;
   }
   return entry.eventId;
-}
-
-function clearRecentReminderReference(message: Message, eventId: string): void {
-  const key = recentReminderReferenceKey(message);
-  if (recentReminderReferences.get(key)?.eventId === eventId) recentReminderReferences.delete(key);
 }
 
 export type ConversationReminderParse =
@@ -725,12 +719,16 @@ async function handleConversationAgendaManagement(
     }
   }
 
-  const reply = async (content: string, pendingRequestText?: string) => {
+  const reply = async (
+    content: string,
+    pendingRequestText?: string,
+    components: ActionRowBuilder<ButtonBuilder>[] = [],
+  ) => {
     let responseMessage: Message | null = null;
     if (privateStatus) {
-      responseMessage = await privateStatus.edit({ content, allowedMentions: { parse: [] } }).catch(() => null);
+      responseMessage = await privateStatus.edit({ content, components, allowedMentions: { parse: [] } }).catch(() => null);
       if (!responseMessage) {
-        responseMessage = await message.author.send({ content, allowedMentions: { parse: [] } }).catch(() => null);
+        responseMessage = await message.author.send({ content, components, allowedMentions: { parse: [] } }).catch(() => null);
       }
       await message.reply({
         content: responseMessage
@@ -739,7 +737,7 @@ async function handleConversationAgendaManagement(
         allowedMentions: { parse: [] },
       }).catch(() => null);
     } else {
-      responseMessage = await message.reply({ content, allowedMentions: { parse: [] } }).catch(() => null);
+      responseMessage = await message.reply({ content, components, allowedMentions: { parse: [] } }).catch(() => null);
     }
     if (pendingRequestText && responseMessage) {
       const now = Date.now();
@@ -798,9 +796,14 @@ async function handleConversationAgendaManagement(
 
     const event = matching[0]!;
     if (request.action === "delete") {
-      const result = await deletePrivateAgendaEvent(message.author.id, event.id, isFrench, dependencies);
-      if (result.startsWith("🗑️")) clearRecentReminderReference(message, event.id);
-      await reply(result);
+      const confirmation = await requestPrivateAgendaDeletionConfirmation(
+        message.author.id,
+        event.id,
+        "delete",
+        isFrench,
+        dependencies,
+      );
+      await reply(confirmation.content, undefined, confirmation.components);
       return;
     }
 
@@ -1133,6 +1136,7 @@ async function handleConversationReminderManagement(
   message: Message,
   request: Extract<ConversationReminderManagementParse, { kind: "ready" | "clarify" }>,
   language: UserLang,
+  dependencies?: PrivateAgendaDependencies,
 ): Promise<void> {
   const isFrench = french(language);
   let privateStatus: Message | null = null;
@@ -1191,7 +1195,7 @@ async function handleConversationReminderManagement(
   }
 
   try {
-    const agenda = await listPendingConversationReminders(message.author.id, undefined, request.action === "snooze");
+    const agenda = await listPendingConversationReminders(message.author.id, dependencies, request.action === "snooze");
     const queryWords = new Set(request.titleTerms);
     let matching = agenda.events
       .filter(event => {
@@ -1243,16 +1247,22 @@ async function handleConversationReminderManagement(
     }
 
     const event = matching[0]!;
-    const result = request.action === "cancel"
-      ? await cancelPrivateAgendaReminder(message.author.id, event.id, isFrench)
-      : request.action === "snooze"
-        ? await snoozePrivateAgendaReminder(message.author.id, event.id, request.durationMs!, isFrench)
-        : await reschedulePrivateAgendaReminder(message.author.id, event.id, request.dueAtMs!, isFrench);
-    if (result.startsWith("✅")) {
-      if (request.action === "cancel") clearRecentReminderReference(message, event.id);
-      else rememberRecentReminder(message, event.id);
+    if (request.action === "cancel") {
+      const confirmation = await requestPrivateAgendaDeletionConfirmation(
+        message.author.id,
+        event.id,
+        "disable_reminder",
+        isFrench,
+        dependencies,
+      );
+      await reply(confirmation.content, confirmation.components);
+      return;
     }
-    await reply(result, result.startsWith("✅") && request.action !== "cancel"
+    const result = request.action === "snooze"
+      ? await snoozePrivateAgendaReminder(message.author.id, event.id, request.durationMs!, isFrench, dependencies)
+      : await reschedulePrivateAgendaReminder(message.author.id, event.id, request.dueAtMs!, isFrench, dependencies);
+    if (result.startsWith("✅")) rememberRecentReminder(message, event.id);
+    await reply(result, result.startsWith("✅")
       ? [buildReminderCancelRow(event.id, language)]
       : []);
   } catch (error) {
@@ -1369,7 +1379,7 @@ export async function handleExplicitConversationReminder(
     recentReminderReference(message),
   );
   if (management.kind !== "none") {
-    await handleConversationReminderManagement(message, management, language);
+    await handleConversationReminderManagement(message, management, language, dependencies);
     return true;
   }
   const agendaEvent = parseConversationAgendaEvent(text, Date.now(), timezone);

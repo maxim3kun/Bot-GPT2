@@ -141,6 +141,15 @@ test("The real completion adapter honors an explicit request not to reply", asyn
   assert.equal(Object.hasOwn(requests[0]!, "currentUserText"), false);
 });
 
+test("The main conversation adapter can send a request without a forced output-token cap", async () => {
+  const { client, requests } = provider([completion("Réponse complète.")]);
+  await createReliableCompletion(client, {
+    model: "test", currentUserText: "Explique-moi",
+    messages: [{ role: "user", content: "Explique-moi" }],
+  });
+  assert.equal(Object.hasOwn(requests[0]!, "max_completion_tokens"), false);
+});
+
 test("Short colloquial French questions are recognized as French", () => {
   assert.equal(detectUserLanguage("Cb de fois tu te branles ?"), "fr");
   assert.equal(detectUserLanguage("Combien de fois @Unknown par jour ?"), "fr");

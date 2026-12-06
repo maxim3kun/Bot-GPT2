@@ -33,11 +33,11 @@ Birthday memory should concern only an explicitly self-declared user birthday, n
 
 **How to apply:** Use existing private-memory opt-in; retain day/month rather than birth year or inferred age. A private memory is not permission to enroll someone in public birthday announcements.
 
-Do not enable a paid voice service for this bot.
+The user approved their configured ElevenLabs clone for French voice replies and a one-time batch of ten fixed, generic greeting clips stored in MongoDB. This approval does not extend to caching private replies or transcripts.
 
-**Why:** The user said they want a better voice and voice conversation but do not want to pay.
+**Why:** The user later configured the cloned ElevenLabs voice and explicitly chose to generate all ten greeting clips in one batch to reduce repeated synthesis use.
 
-**How to apply:** Distinguish local open-source voice processing from free API quotas; never promise unlimited free service or automatic paid fallback.
+**How to apply:** Only pre-generate the fixed greeting bank; reuse stored clips, and do not send user-specific conversation text to this cache.
 
 Joining voice must never start capture. Each speaker explicitly opts in; existing AI consent covers the disclosed Groq transcription, and raw audio is not retained. Hide written AI replies by default; `!subtitles` controls both replies and transcripts.
 
