@@ -1043,10 +1043,12 @@ export async function speakText(
       await state.textChannel.send(`🤖 **${label}**: *${text}*`).catch(() => null);
     }
 
-    const selected = isVoiceId(voiceId) ? voiceId : await getBotVoice(guildId).catch(() => DEFAULT_VOICE);
-    const provider = voiceId === undefined
-      ? await getBotTtsProvider(guildId).catch(() => isElevenLabsConfigured() ? "elevenlabs" : "gilles")
-      : "gilles";
+    const [selected, provider] = await Promise.all([
+      isVoiceId(voiceId) ? Promise.resolve(voiceId) : getBotVoice(guildId).catch(() => DEFAULT_VOICE),
+      voiceId === undefined
+        ? getBotTtsProvider(guildId).catch(() => isElevenLabsConfigured() ? "elevenlabs" as const : "gilles" as const)
+        : Promise.resolve("gilles" as const),
+    ]);
     const audio = await speechAudio(spokenText, lang, selected, provider === "elevenlabs");
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     const mouthLevels = await decodeSpeechMouthLevels(guildId, audio);

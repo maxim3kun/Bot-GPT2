@@ -417,6 +417,7 @@ function buildAiSystemPrompt(
   prefix = "!",
   ownerPreferenceGuidance = "",
   voiceInterruption = false,
+  voiceInput = false,
 ): string {
   const languageGuard = buildLanguageGuardPrompt(language);
   const research = webContext
@@ -429,9 +430,13 @@ function buildAiSystemPrompt(
   const recipeStyle = isRecipeRequest(userText)
     ? "\n\nRecipe request: give one simple recipe with a short ingredients list and at most three concise steps. Include quantities and essential cooking time/temperature. No preamble, variations, background, or unsolicited tips. Keep this part compact unless the user asks for detail, and still answer any other request in the message."
     : "";
-  const interruptionStyle = voiceInterruption
-    ? "\n\nThe user interrupted your spoken reply. Treat this as normal: briefly acknowledge the change when natural, then answer their new words. Do not complain or apologize automatically. Treat corrections as authoritative and do not resume the cut-off answer unless asked."
-    : "";
+  const interruptionStyle =
+    (voiceInterruption
+      ? "\n\nThe user interrupted your spoken reply. Treat this as normal: briefly acknowledge the change when natural, then answer their new words. Do not complain or apologize automatically. Treat corrections as authoritative and do not resume the cut-off answer unless asked."
+      : "") +
+    (voiceInput
+      ? "\n\nVoice answer: start with the answer and use at most two short sentences unless the user asks for detail. Avoid a preamble; speak naturally."
+      : "");
 
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
 ${FACTUAL_ACCURACY_GUIDANCE}
@@ -769,23 +774,28 @@ export function startBot(): void {
       const ownerKnowledge = await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang);
       if (ownerKnowledge.handled) return;
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
-      const memoryContext = await buildMemberMemoryContext(message, prompt);
+      const history = getAiHistory(conversationKey(message));
       const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
       const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-      if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
-      const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
-      const timeContext = timeQuery
-          ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang)
-        : "";
       const shouldSearch = isTopListQuery(prompt) || route.needsResearch ||
         Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       const searchQuery = shouldSearch
         ? isLatestNewsRequest(prompt) ? prompt : buildMessageResearchQuery(message, prompt)
         : prompt;
-      let research = await researchForTurn(message, prompt, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang,
-        undefined, undefined, undefined, undefined, multiIntent);
+      const [memoryContext, timeContext, initialResearch, speakerContext] = await Promise.all([
+        buildMemberMemoryContext(message, prompt),
+        (async () => {
+          if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
+          const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
+          return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
+        })(),
+        researchForTurn(message, prompt, history, shouldSearch, searchQuery, aiResponseLang,
+          undefined, undefined, undefined, undefined, multiIntent),
+        buildSpeakerContext(message, prompt),
+      ]);
+      let research = initialResearch;
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       let webResults = research.results;
       if (research.immediateReply) {
@@ -801,16 +811,16 @@ export function startBot(): void {
         return;
       }
       let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-        { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption) },
-        { role: "system", content: await buildSpeakerContext(message, prompt) },
+        { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption, commandOptions.voiceInput) },
+        { role: "system", content: speakerContext },
         { role: "system", content: research.guidance },
-        ...getAiHistory(conversationKey(message)),
+        ...history,
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
         max_completion_tokens: isRecipeRequest(prompt) && !multiIntent
           ? 180
-          : commandOptions.voiceInput ? (shouldSearch ? 480 : 320) : 900,
+          : commandOptions.voiceInput ? (shouldSearch ? 360 : 220) : 700,
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
         verifiedFacts: timeContext ? [timeContext] : [],
@@ -859,7 +869,7 @@ export function startBot(): void {
         research = fallbackResearch;
         webResults = research.results;
         messages = [
-          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption) },
+          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption, commandOptions.voiceInput) },
           { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
@@ -2497,20 +2507,26 @@ export function startBot(): void {
         if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
-        const memoryContext = await buildMemberMemoryContext(message, userText);
+        const history = getAiHistory(conversationKey(message));
         const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-        if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
-        const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
-        const timeContext = timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
         const shouldSearch = isTopListQuery(userText) || route.needsResearch ||
           Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
         const searchQuery = shouldSearch
           ? isLatestNewsRequest(userText) ? userText : buildMessageResearchQuery(message, userText)
           : userText;
-        const research = await researchForTurn(message, userText, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang,
-          undefined, undefined, undefined, undefined, multiIntent);
+        const [memoryContext, timeContext, research, speakerContext] = await Promise.all([
+          buildMemberMemoryContext(message, userText),
+          (async () => {
+            if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
+            const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
+            return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
+          })(),
+          researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
+            undefined, undefined, undefined, undefined, multiIntent),
+          buildSpeakerContext(message, userText),
+        ]);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
         const webResults = research.results;
         if (research.immediateReply) {
@@ -2525,13 +2541,13 @@ export function startBot(): void {
         const webContext = formatSearchContext(webResults);
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
-          { role: "system", content: await buildSpeakerContext(message, userText) },
+          { role: "system", content: speakerContext },
           { role: "system", content: research.guidance },
-          ...getAiHistory(conversationKey(message)),
+          ...history,
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 900,
+          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 700,
           currentUserText: userText,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
           verifiedFacts: timeContext ? [timeContext] : [],
@@ -2679,20 +2695,26 @@ export function startBot(): void {
         const ownerKnowledge = await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
         if (ownerKnowledge.handled) return;
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
-        const memoryContext = await buildMemberMemoryContext(message, userText);
+        const history = getAiHistory(conversationKey(message));
         const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-        if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
-        const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
-        const timeContext = timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
         const shouldSearch = isTopListQuery(userText) || route.needsResearch ||
           Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
         const searchQuery = shouldSearch
           ? isLatestNewsRequest(userText) ? userText : buildMessageResearchQuery(message, userText)
           : userText;
-        const research = await researchForTurn(message, userText, getAiHistory(conversationKey(message)), shouldSearch, searchQuery, aiResponseLang,
-          undefined, undefined, undefined, undefined, multiIntent);
+        const [memoryContext, timeContext, research, speakerContext] = await Promise.all([
+          buildMemberMemoryContext(message, userText),
+          (async () => {
+            if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
+            const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
+            return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
+          })(),
+          researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
+            undefined, undefined, undefined, undefined, multiIntent),
+          buildSpeakerContext(message, userText),
+        ]);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
         const webResults = research.results;
         if (research.immediateReply) {
@@ -2708,13 +2730,13 @@ export function startBot(): void {
         const webContext = formatSearchContext(webResults);
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
-          { role: "system", content: await buildSpeakerContext(message, userText) },
+          { role: "system", content: speakerContext },
           { role: "system", content: research.guidance },
-          ...getAiHistory(conversationKey(message)),
+          ...history,
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 900,
+          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 700,
           currentUserText: userText,
           playfulProvocation: wasPlayfullyProvoked(message),
           reportedBotInsult,
