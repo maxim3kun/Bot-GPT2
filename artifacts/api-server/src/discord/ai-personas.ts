@@ -180,6 +180,16 @@ async function loadPersonaSession(
   return session;
 }
 
+export async function getPersonaRequestScope(userId: string, guildId: string | null): Promise<string | null> {
+  if (!isDbReady()) return null;
+  try {
+    const session = await loadPersonaSession(userId, guildId);
+    return session?.activePersonaId ?? session?.lastPersonaId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function persistPersonaSession(session: AiPersonaSessionRecord): Promise<void> {
   const previous = !session.activePersonaId && !session.lastPersonaId
     ? await getAiPersonaSessionFromDb(session.userId, session.guildId)

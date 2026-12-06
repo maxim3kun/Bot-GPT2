@@ -184,7 +184,7 @@ export async function dispatchAiCommand(message: Message, action: AiCommandActio
   if (seen.has(identity)) return;
   if (seen.size >= 2000) { await message.reply(language === "fr" ? "Trop de demandes. Réessaie plus tard." : "Too many requests. Try later."); return; }
   seen.set(identity, now + 300000);
-  const key = `${message.guildId ?? message.author.id}:${needsVoice(action) ? "music" : action.name}`;
+  const key = JSON.stringify([scopeKey(message, options), needsVoice(action) ? "music" : action.name]);
   if (activeCommands.has(key)) {
     await message.reply(language === "fr"
       ? "Une action de ce type est déjà en cours."
@@ -224,7 +224,7 @@ async function runCommandRequest(message: Message, text: string, openai: OpenAI 
   const binding = intent.kind === "clarify" && intent.parameter && parameters.size < 1000
     ? { parameter: intent.parameter, promptId: "", expires: now + 120000 } : undefined;
   if (binding) parameters.set(scope, binding);
-  const key = `${message.guildId}:${message.channelId}:${message.author.id}`;
+  const key = scopeKey(message, options);
   if (activeRequests.has(key)) {
     if (binding && parameters.get(scope) === binding) parameters.delete(scope);
     await message.reply(language === "fr" ? "Une demande est déjà en cours ici. Réessaie dans un instant." : "A request is already running here. Try again shortly.");

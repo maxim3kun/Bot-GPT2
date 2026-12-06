@@ -76,6 +76,7 @@ import { getAiPromptContext, handleExplicitMemoryRequest } from "./discord/ai-me
 import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.js";
 import {
   handleAiPersonaNaturalMessage,
+  getPersonaRequestScope,
   maybeAskMainAssistantCreatorPrivately,
 } from "./discord/ai-personas.js";
 import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-moderation.js";
@@ -99,6 +100,11 @@ import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
 import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
+import {
+  AiInFlightRequestRegistry,
+  aiInFlightNotice,
+  type AiInFlightRequestIdentity,
+} from "./discord/ai-inflight-requests.js";
 import { registerAiFeedback, trackAiReplies } from "./discord/ai-feedback.js";
 import { classifyUnansweredTopic, recordOwnerLearningGap } from "./discord/ai-owner-learning.js";
 import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
@@ -366,6 +372,46 @@ function isBotMentioned(message: Message, botId: string): boolean {
 
 function stripMentions(content: string): string {
   return stripBotMention(content, _botClient?.user?.id);
+}
+
+interface AiMessageRequestDescriptor {
+  surface: string;
+  text: string;
+  traceMode: AiRequestTraceMode;
+  personaAware: boolean;
+}
+
+function describeAiMessageRequest(
+  message: Message,
+  botId: string,
+  prefix: string,
+): AiMessageRequestDescriptor | null {
+  const content = message.content.trimStart();
+  if (content.startsWith(prefix)) {
+    const command = content.slice(prefix.length).trim().split(/\s+/, 1)[0]?.toLowerCase();
+    if (!isMessageAiCommand(command)) return null;
+    return {
+      surface: `command:${command}`,
+      text: content.slice(prefix.length).trim(),
+      traceMode: message.channel.type === ChannelType.DM ? "dm" : "command",
+      personaAware: false,
+    };
+  }
+  if (message.channel.type === ChannelType.DM) {
+    return { surface: "dm", text: content, traceMode: "dm", personaAware: true };
+  }
+  if (botId && isBotMentioned(message, botId)) {
+    return {
+      surface: "mention",
+      text: stripBotMention(content, botId),
+      traceMode: "mention",
+      personaAware: true,
+    };
+  }
+  if (hasAiCommandParameterReply(message)) {
+    return { surface: "parameter-reply", text: content, traceMode: "command", personaAware: false };
+  }
+  return null;
 }
 
 function isPornographicSiteListRequest(text: string): boolean {
@@ -672,6 +718,47 @@ export function startBot(): void {
 
   if (!openai) logger.warn("GROQ_API_KEY not set — AI features disabled");
 
+  const inFlightAiRequests = new AiInFlightRequestRegistry();
+  const runInFlightAiRequest = async (
+    message: Message,
+    identity: AiInFlightRequestIdentity,
+    work: () => Promise<void>,
+    responseLanguage = getEffectiveLanguage(message.guildId, message.author.id),
+  ): Promise<void> => {
+    const pending = inFlightAiRequests.start(identity, work);
+    const language = responseLanguage === "fr" ? "fr" : "en";
+    if (pending.status === "full") {
+      await message.reply({
+        content: aiInFlightNotice(language, "full"),
+        allowedMentions: { parse: [], repliedUser: false },
+      }).catch((error) => logger.warn({ err: error }, "Could not acknowledge a busy AI request queue"));
+      return;
+    }
+    if (pending.status === "joined") {
+      const receipt = await message.reply({
+        content: aiInFlightNotice(language, "joined"),
+        allowedMentions: { parse: [], repliedUser: false },
+      }).catch((error) => {
+        logger.warn({ err: error }, "Could not acknowledge a repeated AI request");
+        return null;
+      });
+      if (receipt) {
+        void pending.promise.then(
+          () => receipt.edit({
+            content: aiInFlightNotice(language, "finished"),
+            allowedMentions: { parse: [], repliedUser: false },
+          }),
+          () => receipt.edit({
+            content: aiInFlightNotice(language, "failed"),
+            allowedMentions: { parse: [], repliedUser: false },
+          }),
+        ).catch((error) => logger.debug({ err: error }, "Could not update a repeated AI request notice"));
+      }
+      return;
+    }
+    await pending.promise;
+  };
+
   const answerAiQuestionInner = async (
     message: Message,
     userText: string,
@@ -940,11 +1027,21 @@ export function startBot(): void {
     prefix: string,
     commandOptions: CommandOptions = {},
   ): Promise<void> => {
-    if (currentAiRequestTraceId()) {
-      return answerAiQuestionInner(message, userText, responseLang, prefix, commandOptions);
-    }
     const mode: AiRequestTraceMode = commandOptions.voiceInput ? "voice" : "command";
-    return withAiRequestTrace(mode, () => answerAiQuestionInner(message, userText, responseLang, prefix, commandOptions));
+    const work = () => currentAiRequestTraceId()
+      ? answerAiQuestionInner(message, userText, responseLang, prefix, commandOptions)
+      : withAiRequestTrace(mode, () => answerAiQuestionInner(message, userText, responseLang, prefix, commandOptions));
+    if (!commandOptions.voiceInput) return work();
+    return runInFlightAiRequest(message, {
+      guildId: message.guildId,
+      channelId: message.channelId,
+      userId: message.author.id,
+      personaId: commandOptions.personaId ?? null,
+      surface: "voice",
+      text: userText,
+      replyToMessageId: message.reference?.messageId ?? null,
+      attachmentIds: [...message.attachments.keys()],
+    }, work, responseLang);
   };
 
   let voiceTurnSequence = 0;
@@ -4940,24 +5037,26 @@ export function startBot(): void {
       await handleMessageCreateInner(message);
       return;
     }
-    const content = message.content.trimStart();
     const prefix = getPrefix(message.guildId);
-    let traceMode: AiRequestTraceMode | null = null;
-    if (message.channel.type === ChannelType.DM && !content.startsWith(prefix)) {
-      traceMode = "dm";
-    } else if (client.user?.id && isBotMentioned(message, client.user.id)) {
-      traceMode = "mention";
-    } else if (content.startsWith(prefix)) {
-      const command = content.slice(prefix.length).trim().split(/\s+/, 1)[0]?.toLowerCase();
-      if (isMessageAiCommand(command)) {
-        traceMode = message.channel.type === ChannelType.DM ? "dm" : "command";
-      }
-    }
-    if (!traceMode) {
+    const request = describeAiMessageRequest(message, client.user?.id ?? "", prefix);
+    if (!request) {
       await handleMessageCreateInner(message);
       return;
     }
-    await withAiRequestTrace(traceMode, () => handleMessageCreateInner(message));
+
+    const personaId = request.personaAware
+      ? await getPersonaRequestScope(message.author.id, message.guildId)
+      : null;
+    await runInFlightAiRequest(message, {
+      guildId: message.guildId,
+      channelId: message.channelId,
+      userId: message.author.id,
+      personaId,
+      surface: request.surface,
+      text: request.text,
+      replyToMessageId: message.reference?.messageId ?? null,
+      attachmentIds: [...message.attachments.keys()],
+    }, () => withAiRequestTrace(request.traceMode, () => handleMessageCreateInner(message)));
   };
 
   setFavoriteCommandRunner(async (source, command) => {

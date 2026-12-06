@@ -5,6 +5,7 @@ import type OpenAI from "openai";
 import { commandExecutor, dispatchAiCommand, handleAiCommandRequest } from "../src/discord/ai-command-dispatch.js";
 import { handleAiActionRequest, requestAiAction } from "../src/discord/ai-actions.js";
 import { handleAiActionPlanRequest, parseNaturalActionPlan } from "../src/discord/ai-action-plan.js";
+import { AiInFlightRequestRegistry, aiInFlightNotice } from "../src/discord/ai-inflight-requests.js";
 import { fixture, fakeMessage, fakeModel, audioState } from "./fixtures/ai-commands.js";
 
 // The test runner replaces only I/O boundaries (Discord/provider/domain
@@ -438,6 +439,113 @@ test("Message retries, including a new object with the same ID, execute only onc
   const retry = { ...fakeMessage(), id: message.id } as unknown as Message;
   await handleAiCommandRequest(retry, "Mets NRJ", null, "fr");
   assert.deepEqual(fixture.handlers, ["radio:nrj"]);
+});
+
+test("Identical AI requests join only while the first request is running", async () => {
+  const registry = new AiInFlightRequestRegistry();
+  const identity = {
+    guildId: "guild",
+    channelId: "channel",
+    userId: "user",
+    personaId: "assistant",
+    surface: "mention",
+    text: "  Donne-moi   la météo ",
+  };
+  let calls = 0;
+  let finish!: (value: string) => void;
+  const slowWork = new Promise<string>((resolve) => { finish = resolve; });
+  const first = registry.start(identity, () => { calls += 1; return slowWork; });
+  const duplicate = registry.start({ ...identity, text: "donne-moi la météo" }, () => {
+    calls += 1;
+    return Promise.resolve("duplicate");
+  });
+
+  assert.equal(first.status, "started");
+  assert.equal(duplicate.status, "joined");
+  assert.match(aiInFlightNotice("fr", "joined"), /je la traite/);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  finish("one result");
+  if (duplicate.status !== "joined") throw new Error("Expected the duplicate to join");
+  assert.equal(await duplicate.promise, "one result");
+  assert.equal(registry.size, 0);
+
+  const later = registry.start(identity, async () => { calls += 1; return "new request"; });
+  assert.equal(later.status, "started");
+  await later.promise;
+  assert.equal(calls, 2);
+});
+
+test("AI request coalescing never crosses members, servers, channels, personas, or request surfaces", async () => {
+  const registry = new AiInFlightRequestRegistry();
+  const identity = {
+    guildId: "guild",
+    channelId: "channel",
+    userId: "user",
+    personaId: "persona-a",
+    surface: "mention",
+    text: "Comment vas-tu ?",
+  };
+  const releases: Array<(value: string) => void> = [];
+  const start = (request: typeof identity) => registry.start(request, () => new Promise<string>((resolve) => {
+    releases.push(resolve);
+  }));
+  const first = start(identity);
+  const distinct = [
+    { ...identity, userId: "other-user" },
+    { ...identity, guildId: "other-guild" },
+    { ...identity, channelId: "other-channel" },
+    { ...identity, personaId: "persona-b" },
+    { ...identity, surface: "dm" },
+    { ...identity, text: "Comment vas-tu aujourd’hui ?" },
+  ].map(start);
+  assert.equal(first.status, "started");
+  assert.ok(distinct.every((request) => request.status === "started"));
+  assert.equal(registry.size, 7);
+  await Promise.resolve();
+  releases.forEach((release, index) => release(`result-${index}`));
+  await Promise.all([
+    first.promise,
+    ...distinct.flatMap((request) => request.status === "started" ? [request.promise] : []),
+  ]);
+  assert.equal(registry.size, 0);
+});
+
+test("A failed AI request is released for a later deliberate retry, without automatic retry", async () => {
+  const registry = new AiInFlightRequestRegistry();
+  const identity = {
+    guildId: null,
+    channelId: "dm",
+    userId: "user",
+    personaId: null,
+    surface: "dm",
+    text: "Explique cette question",
+  };
+  const failed = registry.start(identity, async () => { throw new Error("provider failed"); });
+  assert.equal(failed.status, "started");
+  if (failed.status !== "started") throw new Error("Expected the first request to start");
+  await assert.rejects(failed.promise, /provider failed/);
+  assert.equal(registry.size, 0);
+  assert.match(aiInFlightNotice("fr", "failed"), /résultat n’est pas confirmé/);
+  const deliberateRetry = registry.start(identity, async () => "confirmed result");
+  assert.equal(deliberateRetry.status, "started");
+  if (deliberateRetry.status !== "started") throw new Error("Expected the deliberate retry to start");
+  assert.equal(await deliberateRetry.promise, "confirmed result");
+});
+
+test("Concurrent action locks stay isolated by member, channel, and persona", async () => {
+  fixture.reset();
+  const sameChannelOtherMember = { ...fakeMessage(), author: { id: "other-user" } } as unknown as Message;
+  const otherChannel = { ...fakeMessage(), channelId: "other-channel" } as unknown as Message;
+  const otherPersona = fakeMessage() as unknown as Message;
+  await Promise.all([
+    handleAiCommandRequest(fakeMessage() as unknown as Message, "Lance un démineur", null, "fr", { personaId: "persona-a" }),
+    handleAiCommandRequest(otherPersona, "Lance un démineur", null, "fr", { personaId: "persona-b" }),
+    handleAiCommandRequest(sameChannelOtherMember, "Lance un démineur", null, "fr", { personaId: "persona-a" }),
+    handleAiCommandRequest(otherChannel, "Lance un démineur", null, "fr", { personaId: "persona-a" }),
+  ]);
+  assert.equal(fixture.handlers.filter((name) => name === "minesweeper:medium").length, 4);
+  assert.equal(fixture.replies.filter((reply) => typeof reply === "string" && reply.includes("déjà en cours")).length, 0);
 });
 test("Removed custom radio stations and malformed typed actions cannot execute", async () => {
   fixture.reset(); fixture.custom.set("local", { name: "Radio locale" });
