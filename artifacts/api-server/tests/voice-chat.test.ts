@@ -149,6 +149,19 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     assert.equal(prepared.shouldProcess, true, text);
     assert.doesNotMatch(prepared.transcript, /maxime/i, text);
   }
+  for (const text of [
+    "Comment ça va, Massime Duquette ?",
+    "Maxime, tu peux me dire l'heure ?",
+    "Maxime tu peux me dire l'heure",
+    "What time is it, Maxime?",
+  ]) {
+    const prepared = prepareVoiceInput(text);
+    assert.equal(prepared.wakeWordDetected, true, text);
+    assert.equal(prepared.shouldProcess, true, text);
+    assert.doesNotMatch(prepared.transcript, /maxime|massime|duquette/i, text);
+  }
+  assert.equal(prepareVoiceInput("Massime Duquette est arrivé hier.").shouldProcess, false);
+  assert.equal(prepareVoiceInput("Pourquoi Maxime est parti").wakeWordDetected, true);
   assert.equal(prepareVoiceInput("Salut Maxime, GPT4, réponds-moi.").transcript, "réponds-moi.");
   assert.equal(prepareVoiceInput("Hey bot, réponds-moi").shouldProcess, true);
   assert.equal(prepareVoiceInput("Tu peux me dire l'heure ?").shouldProcess, true);

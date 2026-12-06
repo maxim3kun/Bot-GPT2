@@ -3,6 +3,10 @@ export const VOICE_END_OF_SPEECH_MS = 1_000;
 
 const VOICE_WAKE_WORD_PATTERN =
   /(?<![\p{Letter}\p{Number}])maxime?[\s,;:.!?-]*g[\s,;:.!?-]*p[\s,;:.!?-]*[td](?:[\s,;:.!?-]*4)?(?![\p{Letter}\p{Number}])/iu;
+const VOICE_NAME_PATTERN =
+  /(?<![\p{Letter}\p{Number}])(?:maxime?|massime)(?:[\s,;:.!?-]*(?:g[\s,;:.!?-]*p[\s,;:.!?-]*[td](?:[\s,;:.!?-]*4)?|duquette))?(?![\p{Letter}\p{Number}])/iu;
+const QUESTION_START_PATTERN =
+  /^(?:(?:est[\s-]ce\s+que|qu\s+est[\s-]ce\s+que|peux[\s-]tu|pourrais[\s-]tu|sais[\s-]tu|tu\s+peux|tu\s+pourrais|dis\s+moi|explique\s+moi|raconte\s+moi|aide\s+moi|donne\s+moi|cherche\s+moi|tell\s+me|help\s+me|show\s+me|find\s+me|où|quand|comment|pourquoi|qui|que|quoi|quel(?:le)?s?|combien|what|when|where|why|who|whom|whose|which|how|can\s+you|could\s+you|would\s+you|do\s+you|does\s+it|is\s+it|are\s+you|qué|cuándo|dónde|por\s+qué|quién|cuál(?:es)?|cómo|cuánto(?:s)?|puedes|sabes)\b)/iu;
 
 export function isVoiceOperationalError(text: string): boolean {
   return /^\s*(?:⚠️|❌|⛔)/u.test(text)
@@ -31,6 +35,22 @@ export function voiceWakeWordMatch(text: string): string | null {
   return text.match(VOICE_WAKE_WORD_PATTERN)?.[0] ?? null;
 }
 
+function isQuestionLike(text: string): boolean {
+  return /[?؟]\s*$/u.test(text.trim()) || QUESTION_START_PATTERN.test(normalizeVoiceCommand(text));
+}
+
+function removeMatchedName(text: string, match: string): string {
+  const index = text.toLocaleLowerCase("fr").indexOf(match.toLocaleLowerCase("fr"));
+  return index < 0
+    ? text
+    : `${text.slice(0, index)} ${text.slice(index + match.length)}`
+      .replace(/\s+([,;:.!?])/gu, "$1")
+      .replace(/([,;:])\s*([,;:])/gu, "$2")
+      .replace(/^[\s,;:!?-]+|[\s,;:!?-]+$/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+}
+
 export function leadingVoiceWakeWord(text: string): string | null {
   const wakeWord = voiceWakeWordMatch(text);
   if (!wakeWord) return null;
@@ -39,12 +59,19 @@ export function leadingVoiceWakeWord(text: string): string | null {
 }
 
 export function prepareVoiceInput(text: string): PreparedVoiceInput {
-  const wakeWord = leadingVoiceWakeWord(text);
+  const leadingWakeWord = leadingVoiceWakeWord(text);
+  const possibleQuestionName = !leadingWakeWord ? text.match(VOICE_NAME_PATTERN)?.[0] ?? null : null;
+  const questionName = possibleQuestionName
+    && isQuestionLike(removeMatchedName(text, possibleQuestionName))
+    ? possibleQuestionName
+    : null;
+  const wakeWord = leadingWakeWord ?? questionName;
   const wakeWordDetected = Boolean(wakeWord);
-  const wakeWordIndex = wakeWord ? text.indexOf(wakeWord) : -1;
-  const transcript = (wakeWordIndex >= 0
-    ? text.slice(wakeWordIndex + wakeWord!.length)
-    : text)
+  const transcript = (leadingWakeWord
+    ? text.slice(text.indexOf(leadingWakeWord) + leadingWakeWord.length)
+    : questionName
+      ? removeMatchedName(text, questionName)
+      : text)
     .replace(/\s+([,;:.])/gu, "$1")
     .replace(/^[\s,;:!?-]+/gu, "")
     .replace(/[,;:]\s*[!?]+\s*$/gu, "")
