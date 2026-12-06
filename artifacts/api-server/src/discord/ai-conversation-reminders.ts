@@ -233,6 +233,7 @@ function cleanAgendaEventTitle(text: string, dateMatch?: string, timeMatch?: str
     if (match) title = title.replace(match, " ");
   }
   return title
+    .replace(/^\s*(?:please|s['’]il te plaît|stp)\s*[,;:]?\s*/i, "")
     .replace(/\b(?:demain|tomorrow|aujourd['’]hui|today)\b/gi, " ")
     .replace(/^\s*(?:pour\s+le|pour|le|for|on)\s+/i, "")
     .replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, "")
@@ -987,6 +988,7 @@ async function saveConversationAgendaEvent(
 export async function handlePendingConversationAgendaClarification(
   message: Message,
   language: UserLang,
+  dependencies?: PrivateAgendaDependencies,
 ): Promise<boolean> {
   const referenceId = message.reference?.messageId;
   if (!referenceId) return false;
@@ -1010,7 +1012,7 @@ export async function handlePendingConversationAgendaClarification(
   }
   pendingAgendaClarifications.delete(referenceId);
 
-  const timezone = await getPrivateAgendaTimezone(message.author.id).catch(() => "Europe/Paris");
+  const timezone = await getPrivateAgendaTimezone(message.author.id, dependencies).catch(() => "Europe/Paris");
   const today = localDateAt(nowMs, timezone);
   if (!today) return true;
   const answer = message.content.replace(/<@!?\d+>/g, " ").trim();
@@ -1079,7 +1081,7 @@ export async function handlePendingConversationAgendaClarification(
     await askAgendaClarification(message, pending, "invalid-time", undefined, language);
     return true;
   }
-  await saveConversationAgendaEvent(message, resolved.epochMs, pending.title, language);
+  await saveConversationAgendaEvent(message, resolved.epochMs, pending.title, language, dependencies);
   return true;
 }
 

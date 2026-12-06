@@ -87,7 +87,7 @@ export function parseNaturalQuestRequest(input: string): NaturalQuestRequest | n
   ).exec(text);
   if (improve) return { action: "improve", text };
   const add = new RegExp(
-    `^${polite}${requestLead}(?:crée|cree|créer|ajoute|ajouter|make|create|add)(?:-moi|\\s+(?:moi|me))?\\s+(?:(?:une?|des?|plusieurs?)\\s+)?(?:nouvelle?s?\\s+)?(?:quêtes?|objectifs?|quests?|goals?)\\b\\s*(?:(?:pour|sur|de|:|about|for)\\s*)?(.*)$`,
+    `^${polite}${requestLead}(?:crée|cree|créer|ajoute|ajouter|make|create|add)(?:-moi|\\s+(?:moi|me))?\\s+(?:(?:une?|des?|plusieurs?|several|multiple|two|three|four|five|six|seven|eight|nine)\\s+)?(?:nouvelle?s?\\s+)?(?:quêtes?|objectifs?|quests?|goals?)\\b\\s*(?:(?:pour|sur|de|:|about|for)\\s*)?(.*)$`,
     "iu",
   ).exec(text);
   if (add) return { action: "add", text: add[1]!.trim() };
@@ -1119,9 +1119,9 @@ export async function setSchedule(message: Message, input: string): Promise<void
 
 export function buildQuestCommandHelp(language: string, prefix = "!"): string {
   if (language === "fr") {
-    return `📋 **Commandes de quêtes**\n\`${prefix}quest start\` · \`${prefix}quest add <objectif>\` · \`${prefix}quest list\`\n\`${prefix}quest improve\` · \`${prefix}quest edit <demande>\` · \`${prefix}quest negotiate\`\n\`${prefix}quest done <N|all>\` · \`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nL’IA rend les quêtes actives plus claires et vérifiables, puis te montre les changements. Rien ne change avant ton clic sur **Confirmer**. Les quêtes terminées, leur difficulté et l’XP acquis sont protégés. Les rappels sont irréguliers, jusqu’à trois par semaine.`;
+    return `📋 **Commandes de quêtes**\n\`${prefix}quest start\` · \`${prefix}quest add <objectif(s)>\` · \`${prefix}quest list\`\n\`${prefix}quest improve\` · \`${prefix}quest edit <demande>\` · \`${prefix}quest negotiate\`\n\`${prefix}quest done <N|all>\` · \`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nTu peux demander plusieurs objectifs en une fois : l’IA les sépare et te montre toutes les quêtes avant de les enregistrer. Rien ne change avant ton clic sur **Confirmer**. Les quêtes terminées et l’XP acquis sont protégés. Les rappels sont irréguliers, jusqu’à trois par semaine.`;
   }
-  return `📋 **Quest commands**\n\`${prefix}quest start\` · \`${prefix}quest add <goal>\` · \`${prefix}quest list\`\n\`${prefix}quest improve\` · \`${prefix}quest edit <request>\` · \`${prefix}quest negotiate\`\n\`${prefix}quest done <N|all>\` · \`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nAI makes active quests clearer and checkable, then shows you the changes. Nothing changes until you click **Confirm**. Completed quests, difficulty, and earned XP stay unchanged. Reminders are irregular, up to three per week.`;
+  return `📋 **Quest commands**\n\`${prefix}quest start\` · \`${prefix}quest add <goal(s)>\` · \`${prefix}quest list\`\n\`${prefix}quest improve\` · \`${prefix}quest edit <request>\` · \`${prefix}quest negotiate\`\n\`${prefix}quest done <N|all>\` · \`${prefix}quest profile\` · \`${prefix}quest stats\` · \`${prefix}quest remind\`\nYou can request several goals at once: AI separates them and previews every quest before saving. Nothing changes until you click **Confirm**. Completed quests and earned XP stay protected. Reminders are irregular, up to three per week.`;
 }
 
 interface QuestFlowOptions {

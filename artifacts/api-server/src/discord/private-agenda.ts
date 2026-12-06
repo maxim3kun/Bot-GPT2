@@ -606,17 +606,46 @@ export async function editPrivateAgendaEvent(
     event.startsAt = new Date(resolved.epochMs).toISOString();
     event.updatedAt = new Date(dependencies.now()).toISOString();
     if (event.reminderStatus !== "cancelled" || parsed.explicitlySet) {
-      event.reminderLeadMs = parsed.leadMs;
-      event.reminderAt = new Date(resolved.epochMs - parsed.leadMs).toISOString();
+      if (event.reminderPlan?.length && !parsed.explicitlySet) {
+        const rebased = event.reminderPlan.map(item => {
+          if (item.leadMs >= 23 * 60 * 60_000) {
+            const local = localDateTimeAt(resolved.epochMs, agenda.timezone);
+            const previousDate = local ? addLocalCalendarDays(local.date, -1) : null;
+            const previousDay = local && previousDate
+              ? resolveLocalDateTime(previousDate, local.time, agenda.timezone)
+              : null;
+            return previousDay?.ok
+              ? { ...item, at: new Date(previousDay.epochMs).toISOString(), leadMs: resolved.epochMs - previousDay.epochMs }
+              : null;
+          }
+          return { ...item, at: new Date(resolved.epochMs - item.leadMs).toISOString() };
+        }).filter((item): item is { at: string; leadMs: number } => item !== null);
+        const remaining = rebased.filter(item => Date.parse(item.at) > dependencies.now() + 10_000);
+        event.reminderPlan = remaining.length ? remaining : [rebased.at(-1)!];
+        event.reminderLeadMs = event.reminderPlan[0]!.leadMs;
+        event.reminderAt = event.reminderPlan[0]!.at;
+      } else {
+        event.reminderLeadMs = parsed.leadMs;
+        event.reminderAt = new Date(resolved.epochMs - parsed.leadMs).toISOString();
+        delete event.reminderPlan;
+      }
       event.reminderStatus = "pending";
-      delete event.reminderPlan;
       delete event.reminderClaimedAt;
     }
+    const reminderTimes = event.reminderPlan?.length
+      ? event.reminderPlan.map(item => Date.parse(item.at))
+      : event.reminderAt ? [Date.parse(event.reminderAt)] : [];
+    const reminderLabel = reminderTimes.length > 1
+      ? (french ? "Rappels" : "Reminders")
+      : (french ? "Rappel" : "Reminder");
+    const reminderSummary = reminderTimes.length
+      ? `\n${reminderLabel} : ${reminderTimes.map(at => formatAgendaTime(at, agenda.timezone, french)).join(" · ")}`
+      : `\n${french ? "Rappel désactivé" : "Reminder disabled"}`;
     return {
       changed: true,
       value: french
-        ? `✅ Événement \`${event.id}\` modifié.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, true)}${event.reminderAt ? `\nRappel : ${formatAgendaTime(Date.parse(event.reminderAt), agenda.timezone, true)}` : "\nRappel désactivé"}`
-        : `✅ Event \`${event.id}\` updated.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, false)}${event.reminderAt ? `\nReminder: ${formatAgendaTime(Date.parse(event.reminderAt), agenda.timezone, false)}` : "\nReminder disabled"}`,
+        ? `✅ Événement \`${event.id}\` modifié.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, true)}${reminderSummary}`
+        : `✅ Event \`${event.id}\` updated.\n${event.title}\n${formatAgendaTime(resolved.epochMs, agenda.timezone, false)}${reminderSummary}`,
     };
   });
 }
@@ -748,7 +777,8 @@ async function mutateEvent(
     if (!isValidTimeZone(agenda.timezone)) {
       return { changed: false, value: french ? "❌ Fuseau horaire invalide; règle-le avant de réactiver le rappel." : "❌ Invalid time zone; update it before re-enabling the reminder." };
     }
-    event.reminderAt = new Date(Date.parse(event.startsAt) - event.reminderLeadMs).toISOString();
+    event.reminderAt = event.reminderPlan?.[0]?.at
+      ?? new Date(Date.parse(event.startsAt) - event.reminderLeadMs).toISOString();
     event.reminderStatus = "pending";
     delete event.reminderClaimedAt;
     event.updatedAt = new Date(dependencies.now()).toISOString();
@@ -805,6 +835,7 @@ export async function reschedulePrivateAgendaReminder(
     }
     event.reminderAt = nextReminderAt;
     event.reminderStatus = "pending";
+    delete event.reminderPlan;
     delete event.reminderClaimedAt;
     event.updatedAt = new Date(dependencies.now()).toISOString();
     const formatted = formatAgendaTime(dueAtMs, agenda.timezone, french);

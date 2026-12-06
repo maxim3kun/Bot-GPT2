@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import type { Client, Message } from "discord.js";
 import { decrypt, encrypt, hashUserId, type PrivateAgendaData } from "../src/lib/db.js";
 import {
+  createConversationAgendaEvent,
   cancelPrivateAgendaReminder,
+  editPrivateAgendaEvent,
   handlePrivateAgendaCommand,
   handlePrivateTimerCommand,
   reschedulePrivateAgendaReminder,
@@ -240,6 +242,44 @@ async function assertTimerAndRestartedReminder(): Promise<void> {
   assert.equal(delivered.length, 1);
 }
 
+async function assertConversationAppointmentGetsTwoReminders(): Promise<void> {
+  const nowMs = Date.parse("2027-01-01T12:00:00.000Z");
+  const { dependencies, records, delivered } = makeDependencies(nowMs);
+  const startsAt = nowMs + 3 * 86_400_000;
+  const result = await createConversationAgendaEvent(
+    "appointment-owner", startsAt, "Rendez-vous important", true, dependencies,
+  );
+  assert.equal(result.ok, true);
+  assert.match(result.ok ? result.confirmation : "", /la veille/);
+  assert.match(result.ok ? result.confirmation : "", /10 min avant/);
+  const event = records.get("appointment-owner")?.events[0];
+  assert.equal(event?.reminderPlan?.length, 2);
+  assert.equal(event?.reminderStatus, "pending");
+  const edited = await editPrivateAgendaEvent(
+    "appointment-owner", event!.id, "2027-01-05", "13:00", ["Rendez-vous important"], true, dependencies,
+  );
+  assert.match(edited, /Rappels/);
+  const editedEvent = records.get("appointment-owner")?.events[0];
+  assert.equal(editedEvent?.reminderPlan?.length, 2, "editing an appointment preserves both reminders");
+
+  const fakeClient = {} as Client;
+  const firstAt = Date.parse(editedEvent!.reminderAt!);
+  await runPrivateAgendaReminderCycle(fakeClient, new Date(firstAt), dependencies);
+  const afterFirst = records.get("appointment-owner")?.events[0];
+  assert.equal(delivered.length, 1);
+  assert.equal(afterFirst?.reminderStatus, "pending");
+  assert.equal(afterFirst?.reminderLeadMs, 10 * 60_000);
+  assert.equal(afterFirst?.reminderPlan?.length, 1);
+  assert.match(delivered[0]?.content ?? "", /day-before reminder/);
+
+  await runPrivateAgendaReminderCycle(fakeClient, new Date(Date.parse(afterFirst!.reminderAt!)), dependencies);
+  const afterSecond = records.get("appointment-owner")?.events[0];
+  assert.equal(delivered.length, 2);
+  assert.equal(afterSecond?.reminderStatus, "sent");
+  assert.equal(afterSecond?.reminderPlan, undefined);
+  assert.match(delivered[1]?.content ?? "", /10-minute reminder/);
+}
+
 async function assertRecentEventUndo(): Promise<void> {
   const nowMs = Date.parse("2026-11-13T12:00:00.000Z");
   const { dependencies, records } = makeDependencies(nowMs);
@@ -430,6 +470,7 @@ async function main(): Promise<void> {
   assertEncryptedPersistencePrimitives();
   await assertPrivateCrudAndIsolation();
   await assertTimerAndRestartedReminder();
+  await assertConversationAppointmentGetsTwoReminders();
   await assertRecentEventUndo();
   await assertRecurringSeriesSnoozeAndDst();
   console.log("private agenda: recurrence, DST, private CRUD, user isolation, snoozes, restart delivery, and duplicate prevention passed");

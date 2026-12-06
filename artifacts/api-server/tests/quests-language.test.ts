@@ -131,7 +131,7 @@ test("Generated quests keep difficulty rewards bounded and never alter existing 
   assert.equal(invalid.description, "Faire une promenade");
   assert.equal(invalid.difficulty, "medium");
   assert.equal(invalid.points, 25);
-  assert.ok(buildQuestCommandHelp("fr", "??").includes("`??quest add <objectif>`"));
+  assert.ok(buildQuestCommandHelp("fr", "??").includes("`??quest add <objectif(s)>`"));
   assert.match(buildQuestCommandHelp("fr", "??"), /jusqu’à trois par semaine/);
   const priorPoints = f.profile.totalPoints;
   const priorQuest = structuredClone(f.profile.quests[0]);
@@ -144,6 +144,14 @@ test("natural quest requests recognize direct add/edit requests without treating
   assert.deepEqual(
     parseNaturalQuestRequest("Crée-moi une quête pour lire 10 pages chaque soir"),
     { action: "add", text: "lire 10 pages chaque soir" },
+  );
+  assert.deepEqual(
+    parseNaturalQuestRequest("Crée-moi plusieurs quêtes : lire 10 pages et marcher 20 minutes"),
+    { action: "add", text: "lire 10 pages et marcher 20 minutes" },
+  );
+  assert.deepEqual(
+    parseNaturalQuestRequest("Add me two quests: read and exercise"),
+    { action: "add", text: "read and exercise" },
   );
   assert.deepEqual(
     parseNaturalQuestRequest("Peux-tu modifier ma quête 1 pour lire 15 pages ?"),
@@ -159,6 +167,50 @@ test("natural quest requests recognize direct add/edit requests without treating
   );
   assert.equal(parseNaturalQuestRequest("Comment créer une quête ?"), null);
   assert.equal(parseNaturalQuestRequest("Imagine que tu modifies ma quête"), null);
+});
+
+test("One quest request can preview and confirm several separate goals together", async () => {
+  const before = structuredClone(f.profile);
+  await initQuestStore();
+  const replies: any[] = [];
+  const sent = { id: "batch-proposal", edit: async () => sent };
+  const message = {
+    author: { id: "user", username: "Test" }, guildId: "fr-guild", channelId: "channel",
+    client: { user: { id: "bot" } }, mentions: { users: new Map() },
+    channel: { isTextBased: () => true, isSendable: () => true },
+    reply: async (payload: any) => { replies.push(payload); return sent; },
+  } as unknown as Message;
+  const model = {
+    chat: { completions: { create: async () => ({
+      choices: [{ message: { content: JSON.stringify({
+        action: "ready",
+        quests: [
+          { title: "Lecture", description: "Lire 10 pages aujourd'hui.", difficulty: "easy" },
+          { title: "Marche", description: "Marcher 20 minutes aujourd'hui.", difficulty: "medium" },
+        ],
+      }) } }],
+    }) } },
+  };
+  await addQuestWithCoach(message, "Lire 10 pages et marcher 20 minutes", model as any);
+  assert.equal(f.profile.quests.length, before.quests.length);
+  const preview = replies[0];
+  const previewText = JSON.stringify(preview.embeds[0].toJSON());
+  assert.match(previewText, /Lecture/);
+  assert.match(previewText, /Marche/);
+  const confirmId = preview.components[0].components[0].data.custom_id as string;
+  let saved: any;
+  await handleQuestProposalButton({
+    customId: confirmId,
+    guildId: "fr-guild",
+    user: { id: "user" },
+    update: async (payload: any) => { saved = payload; },
+  } as any);
+  assert.deepEqual(f.profile.quests.slice(-2).map(quest => quest.title), ["Lecture", "Marche"]);
+  assert.deepEqual(f.profile.quests.slice(-2).map(quest => quest.id), [2, 3]);
+  assert.equal(f.profile.totalPoints, before.totalPoints);
+  assert.match(saved.content, /Tes quêtes sont enregistrées/);
+  Object.assign(f.profile, before);
+  await initQuestStore();
 });
 
 test("AI quest creation asks for missing detail and waits for owner confirmation before saving", async () => {

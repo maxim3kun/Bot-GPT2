@@ -13,6 +13,7 @@ import {
   buildAgendaCreationControlsRow,
   buildReminderCancelRow,
   handleExplicitConversationReminder,
+  handlePendingConversationAgendaClarification,
   handlePendingConversationReminderClarification,
   parseConversationAgendaEvent,
   parseConversationAgendaManagement,
@@ -109,6 +110,36 @@ test("A missing reminder date can be supplied by its requester, not another memb
   assert.equal(records.get("requester")?.events[0]?.kind, "event");
   assert.match(answer.dms.join("\n"), /ranger ma chambre/);
   assert.doesNotMatch(answer.replies.join("\n"), /ranger ma chambre/);
+});
+
+test("Agenda clarification asks only for the missing date and keeps the time and event title", async () => {
+  const records = new Map<string, PrivateAgendaData>();
+  const now = Date.now();
+  const dependencies: PrivateAgendaDependencies = {
+    load: async userId => records.get(userId) ?? null,
+    save: async (userId, data) => { records.set(userId, structuredClone(data)); },
+    list: async () => [...records.values()],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => now,
+    sendReminder: async () => undefined,
+  };
+  const original = makeReminderMessage(
+    "agenda-owner",
+    "Please, put in my agenda my appointment with my baddies at 15:00",
+  );
+  assert.equal(await handleExplicitConversationReminder(
+    original.message as never, original.message.content, "en", dependencies,
+  ), true);
+  assert.match(original.replies[0] ?? "", /What date should I add/);
+  assert.match(original.replies[0] ?? "", /15:00/);
+  assert.doesNotMatch(original.replies[0] ?? "", /date and time/i);
+  assert.equal(records.size, 0);
+
+  const answer = makeReminderMessage("agenda-owner", "Yes 2027-06-12 at 3pm", "clarification-1");
+  assert.equal(await handlePendingConversationAgendaClarification(answer.message as never, "en", dependencies), true);
+  const event = records.get("agenda-owner")?.events[0];
+  assert.equal(event?.title, "my appointment with my baddies");
+  assert.match(event?.startsAt ?? "", /^2027-06-12T13:00:00\.000Z$/);
 });
 
 test("Explicit natural reminder resolves a local date and time using the agenda timezone", () => {
@@ -605,4 +636,26 @@ test("A conversation agenda event is private and gets the standard ten-minute re
   assert.equal(event?.startsAt, new Date(startsAt).toISOString());
   assert.equal(event?.reminderAt, new Date(startsAt - 10 * 60_000).toISOString());
   assert.equal(event?.reminderLeadMs, 10 * 60_000);
+});
+
+test("A future conversation agenda event schedules a day-before and ten-minute reminder", async () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  const records = new Map<string, PrivateAgendaData>();
+  const dependencies: PrivateAgendaDependencies = {
+    load: async userId => records.get(userId) ?? null,
+    save: async (userId, data) => { records.set(userId, structuredClone(data)); },
+    list: async () => [...records.values()],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => now,
+    sendReminder: async () => undefined,
+  };
+  const startsAt = now + 3 * 86_400_000;
+  const result = await createConversationAgendaEvent("user-1", startsAt, "Rendez-vous", true, dependencies);
+  assert.equal(result.ok, true);
+  assert.match(result.ok ? result.confirmation : "", /Rappels : la veille/);
+  assert.match(result.ok ? result.confirmation : "", /10 min avant/);
+  const event = records.get("user-1")?.events[0];
+  assert.equal(event?.reminderPlan?.length, 2);
+  assert.equal(event?.reminderLeadMs, 24 * 60 * 60_000);
+  assert.equal(event?.reminderPlan?.[1]?.leadMs, 10 * 60_000);
 });

@@ -1266,7 +1266,8 @@ function isPrivateAgendaPayload(value: unknown): value is PrivateAgendaData {
       && (event.reminderPlan === undefined || (
         Array.isArray(event.reminderPlan) && event.reminderPlan.length <= 4
         && event.reminderPlan.every(item =>
-          typeof item.at === "string" && Number.isFinite(Date.parse(item.at))
+          !!item && typeof item === "object"
+          && typeof item.at === "string" && Number.isFinite(Date.parse(item.at))
           && Number.isSafeInteger(item.leadMs) && item.leadMs >= 0,
         )
       ))
