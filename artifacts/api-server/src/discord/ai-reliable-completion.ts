@@ -24,10 +24,11 @@ import { localizeGenericSafetyRefusal } from "./ai-language-guard.js";
 import type { WebSearchResult } from "../lib/web-search.js";
 import type { CorrectionContext } from "./ai-correction-policy.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
+import { measureVoiceLatency } from "../lib/voice-latency.js";
 
 type Params = { model: string; max_completion_tokens: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
-  verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean };
+  verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean; latencyContext?: "voice" };
 type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
@@ -82,8 +83,9 @@ function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
 }
 
 /** The model gets a bounded calculator, never command execution or arbitrary code. */
-export async function createReliableCompletion(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
-  const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], playfulProvocation, reportedBotInsult, ...request } = params;
+async function createReliableCompletionInner(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
+  const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], playfulProvocation, reportedBotInsult,
+    latencyContext: _latencyContext, ...request } = params;
   const verifiedCalculations: unknown[] = [];
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
@@ -226,4 +228,9 @@ export async function createReliableCompletion(openai: OpenAI, params: Params): 
     }
   }
   throw new Error("No final AI response");
+}
+
+export async function createReliableCompletion(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
+  if (params.latencyContext !== "voice") return createReliableCompletionInner(openai, params);
+  return measureVoiceLatency("generation", () => createReliableCompletionInner(openai, params));
 }

@@ -1,0 +1,74 @@
+import { logger } from "./logger.js";
+
+export type VoiceLatencyStage = "capture" | "transcription" | "generation" | "synthesis";
+export type VoiceLatencyOutcome = "ok" | "empty" | "short" | "error";
+
+const MAX_WINDOW_SAMPLES = 500;
+const SUMMARY_INTERVAL = 10;
+const samplesByStage = new Map<VoiceLatencyStage, number[]>();
+const totalSamplesByStage = new Map<VoiceLatencyStage, number>();
+
+export function calculateVoiceLatencyPercentiles(values: readonly number[]): {
+  p50Ms: number;
+  p95Ms: number;
+} | null {
+  if (!values.length) return null;
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const nearestRank = (percentile: number) =>
+    sorted[Math.max(0, Math.ceil(percentile * sorted.length) - 1)]!;
+  return {
+    p50Ms: Math.round(nearestRank(0.5)),
+    p95Ms: Math.round(nearestRank(0.95)),
+  };
+}
+
+/** Record timing only; never pass transcript, prompt, audio, or identity data here. */
+export function recordVoiceLatency(
+  stage: VoiceLatencyStage,
+  durationMs: number,
+  outcome: VoiceLatencyOutcome = "ok",
+): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return;
+  const roundedDuration = Math.round(durationMs);
+  const samples = samplesByStage.get(stage) ?? [];
+  samples.push(roundedDuration);
+  if (samples.length > MAX_WINDOW_SAMPLES) samples.shift();
+  samplesByStage.set(stage, samples);
+
+  const total = (totalSamplesByStage.get(stage) ?? 0) + 1;
+  totalSamplesByStage.set(stage, total);
+  logger.info(
+    { metric: "voice_latency", stage, durationMs: roundedDuration, outcome },
+    "Voice stage duration",
+  );
+
+  if (total % SUMMARY_INTERVAL !== 0) return;
+  const percentiles = calculateVoiceLatencyPercentiles(samples);
+  if (!percentiles) return;
+  logger.info(
+    {
+      metric: "voice_latency_percentiles",
+      stage,
+      sampleCount: samples.length,
+      totalSamples: total,
+      ...percentiles,
+    },
+    "Voice stage latency percentiles",
+  );
+}
+
+export async function measureVoiceLatency<T>(
+  stage: Exclude<VoiceLatencyStage, "capture">,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const startedAt = performance.now();
+  try {
+    const result = await operation();
+    recordVoiceLatency(stage, performance.now() - startedAt, result == null ? "empty" : "ok");
+    return result;
+  } catch (error) {
+    recordVoiceLatency(stage, performance.now() - startedAt, "error");
+    throw error;
+  }
+}

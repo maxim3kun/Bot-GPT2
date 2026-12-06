@@ -824,6 +824,7 @@ export function startBot(): void {
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
         verifiedFacts: timeContext ? [timeContext] : [],
+        latencyContext: commandOptions.voiceInput ? "voice" : undefined,
         messages,
       });
       let response = await createAnswer(webResults, research.correction);
@@ -991,7 +992,7 @@ export function startBot(): void {
             const result = await sendVoiceChatResponse(
               () => textChannel.send(outgoing as Parameters<typeof textChannel.send>[0]),
               text && voiceRepliesEnabled && !isVoiceOperationalError(text)
-                ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false)
+                ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false, undefined, true)
                 : null,
               voiceSubtitlesEnabled(guildId),
             );
@@ -1012,7 +1013,7 @@ export function startBot(): void {
     if (voiceRepliesEnabled) {
       commandOptions.voiceReply = async text => {
         const speech = sanitizeSpeechText(text);
-        if (speech) await speakText(guildId, speech, voiceResponseLanguage, client.user?.username, false);
+        if (speech) await speakText(guildId, speech, voiceResponseLanguage, client.user?.username, false, undefined, true);
       };
     }
     await answerAiQuestion(voiceMessage, voicePrompt, language, await getPrefix(guildId), commandOptions);

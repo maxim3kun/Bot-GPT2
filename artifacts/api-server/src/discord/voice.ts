@@ -44,6 +44,7 @@ import {
   publishActivityAvatarMouthLevel,
 } from "./discord-activity-events.js";
 import { pcm16leToMouthLevels } from "./voice-mouth-meter.js";
+import { measureVoiceLatency, recordVoiceLatency } from "../lib/voice-latency.js";
 
 // ── Google Translate TTS ──────────────────────────────────────────────────────
 
@@ -737,6 +738,7 @@ function setupReceiverForGuild(
       activationChimeTimers.delete(guildId);
     }
 
+    const captureStartedAt = performance.now();
     const opusStream = receiver.subscribe(userId, {
       end: { behavior: EndBehaviorType.AfterSilence, duration: VOICE_END_OF_SPEECH_MS },
     });
@@ -767,12 +769,19 @@ function setupReceiverForGuild(
     });
 
     decoder.on("end", async () => {
+      const pcm = pcmChunks.length > 0 ? Buffer.concat(pcmChunks) : Buffer.alloc(0);
+      const tooShort = pcm.length > 0
+        && pcm.length < (capture.interruptOnly ? 16_000 : 115_200);
+      recordVoiceLatency(
+        "capture",
+        performance.now() - captureStartedAt,
+        pcm.length === 0 ? "empty" : tooShort ? "short" : "ok",
+      );
       try {
         const s = guildStates.get(guildId);
         if (!s || s.activeCaptures.get(userId) !== capture
-          || !userStillInVoiceChat(s, guildId, userId) || pcmChunks.length === 0) return;
-        const pcm = Buffer.concat(pcmChunks);
-        if (pcm.length < (capture.interruptOnly ? 16_000 : 115_200)) {
+          || !userStillInVoiceChat(s, guildId, userId) || pcm.length === 0) return;
+        if (tooShort) {
           if (s.subtitles) await s.textChannel.send("🎙️ Je n’ai pas compris cet extrait. Réessaie en parlant un peu plus longtemps.").catch(() => null);
           return;
         }
@@ -787,12 +796,12 @@ function setupReceiverForGuild(
         const wav = pcmToWav(pcm);
         const controller = new AbortController();
         capture.abortController = controller;
-        const transcript = await transcribeGroq(
+        const transcript = await measureVoiceLatency("transcription", () => transcribeGroq(
           wav,
           groqKey,
           getEffectiveLanguage(guildId, userId),
           controller.signal,
-        );
+        ));
         if (!transcript) {
           if (s.subtitles) await s.textChannel.send("🎙️ Je n’ai pas compris cet extrait. Réessaie en parlant un peu plus longtemps.").catch(() => null);
           return;
@@ -854,6 +863,7 @@ function setupReceiverForGuild(
     });
 
     decoder.on("error", () => {
+      recordVoiceLatency("capture", performance.now() - captureStartedAt, "error");
       const s = guildStates.get(guildId);
       if (s) {
         s.listeningUsers.delete(userId);
@@ -1025,6 +1035,7 @@ export async function speakText(
   senderName?: string,
   includeSubtitle = true,
   voiceId?: string,
+  measureVoiceChatLatency = false,
 ): Promise<boolean> {
   const state = guildStates.get(guildId);
   const spokenText = sanitizeSpeechText(text);
@@ -1049,7 +1060,9 @@ export async function speakText(
         ? getBotTtsProvider(guildId).catch(() => isElevenLabsConfigured() ? "elevenlabs" as const : "gilles" as const)
         : Promise.resolve("gilles" as const),
     ]);
-    const audio = await speechAudio(spokenText, lang, selected, provider === "elevenlabs");
+    const audio = measureVoiceChatLatency
+      ? await measureVoiceLatency("synthesis", () => speechAudio(spokenText, lang, selected, provider === "elevenlabs"))
+      : await speechAudio(spokenText, lang, selected, provider === "elevenlabs");
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     const mouthLevels = await decodeSpeechMouthLevels(guildId, audio);
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
