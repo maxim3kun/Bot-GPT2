@@ -14,6 +14,7 @@ import {
   spinRoulette,
 } from "../src/discord/game-economy-logic.js";
 import { createCasinoWalletService, InsufficientCoinsError } from "../src/discord/casino-store.js";
+import { buildBlackjackEmbed, buildRouletteResultEmbed } from "../src/discord/casino-visuals.js";
 
 interface FakeWallet {
   _id: string;
@@ -218,6 +219,51 @@ test("blackjack handles soft aces, busts, pushes, dealer draws, and natural payo
   const deck = createShuffledDeck(() => 0);
   assert.equal(deck.length, 52);
   assert.equal(new Set(deck.map(card => `${card.rank}${card.suit}`)).size, 52);
+});
+
+test("casino results use clear, consistent Discord embeds without changing game amounts", () => {
+  const blackjack = buildBlackjackEmbed(
+    { wager: 100, netCoins: -100, dailyPlayRewardCoins: 50 },
+    {
+      playerCards: [{ rank: "10", suit: "♦" }, { rank: "2", suit: "♣" }, { rank: "10", suit: "♥" }],
+      dealerCards: [{ rank: "J", suit: "♦" }, { rank: "4", suit: "♠" }, { rank: "J", suit: "♣" }],
+    },
+    true,
+    "lose",
+  ).toJSON();
+  assert.match(blackjack.author?.name ?? "", /MAXIMEGPT.*CASINO/);
+  assert.equal(blackjack.title, "🂡 Blackjack");
+  assert.match(blackjack.description ?? "", /Défaite/);
+  assert.match(blackjack.fields?.find(field => field.name.startsWith("🙋"))?.value ?? "", /10♦.*2♣.*10♥/);
+  assert.equal(blackjack.fields?.find(field => field.name === "📊 Gain net")?.value, "**−100 pièces**");
+  assert.equal(blackjack.fields?.find(field => field.name === "🎁 Bonus quotidien")?.value, "**+50 pièces**");
+
+  const active = buildBlackjackEmbed(
+    { wager: 100 },
+    {
+      playerCards: [{ rank: "A", suit: "♠" }, { rank: "8", suit: "♥" }],
+      dealerCards: [{ rank: "9", suit: "♣" }, { rank: "K", suit: "♦" }],
+    },
+    false,
+  ).toJSON();
+  const dealerField = active.fields?.find(field => field.name.startsWith("🎩"))?.value ?? "";
+  assert.match(dealerField, /🂠/);
+  assert.match(dealerField, /Une carte est cachée/);
+  assert.doesNotMatch(dealerField, /K♦/);
+
+  const roulette = buildRouletteResultEmbed({
+    number: 22,
+    bet: "black",
+    wager: 150,
+    netCoins: 150,
+    won: true,
+    dailyPlayRewardCoins: 50,
+  }).toJSON();
+  assert.match(roulette.author?.name ?? "", /MAXIMEGPT.*CASINO/);
+  assert.match(roulette.title ?? "", /22.*Noir/);
+  assert.match(roulette.description ?? "", /pari est gagnant/);
+  assert.equal(roulette.fields?.find(field => field.name === "🎯 Ton pari")?.value, "**Noir**");
+  assert.equal(roulette.fields?.find(field => field.name === "📊 Gain net")?.value, "**+150 pièces**");
 });
 
 test("wallet debits are atomic and idempotent; daily coins and game locks are enforced", async () => {

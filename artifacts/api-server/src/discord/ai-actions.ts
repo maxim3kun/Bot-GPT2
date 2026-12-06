@@ -9,6 +9,7 @@ import type { UserLang } from "./user-lang-store.js";
 import type { AiCommandAction } from "./ai-command-tools.js";
 import { commandSafety } from "./ai-command-intent.js";
 import { handleAiActionPlanRequest } from "./ai-action-plan.js";
+import { measureAiRequestStage } from "./ai-request-tracing.js";
 
 // Mentions, personas and !ask share one router. A no-tool response must not
 // trigger another provider request when the same message reaches a later path.
@@ -37,7 +38,7 @@ export function handleAiActionRequest(
 ): Promise<boolean> {
   const previous = attempted.get(message);
   if (previous) return previous;
-  const request = (async () => {
+  const request = measureAiRequestStage("action", async () => {
     const safety = commandSafety(text);
     if (safety === "quoted") return false;
     if (safety === "multiple") return handleAiActionPlanRequest(message, text, openai, language, options);
@@ -49,7 +50,10 @@ export function handleAiActionRequest(
     }
     // Domain handlers keep their own limits. No model selection request is needed.
     return handleAiCommandRequest(message, text, openai, language, options);
-  })();
+    },
+    undefined,
+    result => result,
+  );
   attempted.set(message, request);
   return request;
 }

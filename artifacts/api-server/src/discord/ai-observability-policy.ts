@@ -32,6 +32,7 @@ export function diagnosticCategory(error: unknown): string {
   if (value.name === "GenerationLimit") return "generation_limit";
   if (value.name === "EmptyAiResponse") return "empty_response";
   if (value.name === "RejectedCalculation") return "calculation_rejected";
+  if (value.name === "DiscordDeliveryIncomplete") return "delivery_partial";
   if (value.status === 429) return "rate_limit";
   if (value.status === 401 || value.status === 403 || value.code === 50013 || value.code === 50007) return "permissions";
   if (typeof value.status === "number" && value.status >= 500 && value.status < 600) return "provider_unavailable";
@@ -39,6 +40,119 @@ export function diagnosticCategory(error: unknown): string {
   if (typeof value.name === "string" && /timeout|abort/i.test(value.name)) return "timeout";
   if (typeof value.name === "string" && /connect|network/i.test(value.name)) return "network";
   return "operation_failed";
+}
+
+export type AiRequestTraceMode = "mention" | "dm" | "command" | "voice";
+export type AiRequestTraceStage = "intake" | "routing" | "research" | "action" | "provider" | "delivery" | "request";
+export type AiRequestTraceOutcome = "ok" | "error";
+
+export interface AiRequestTraceMetadata {
+  eventType: "request_trace";
+  traceId: string;
+  mode: AiRequestTraceMode;
+  stage: AiRequestTraceStage;
+  outcome: AiRequestTraceOutcome;
+  durationMs: number;
+  category?: string;
+  at: Date;
+}
+
+const TRACE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const TRACE_MODES = new Set<AiRequestTraceMode>(["mention", "dm", "command", "voice"]);
+const TRACE_STAGES = new Set<AiRequestTraceStage>(["intake", "routing", "research", "action", "provider", "delivery", "request"]);
+
+export function buildAiRequestTraceMetadata(
+  traceId: string,
+  mode: AiRequestTraceMode,
+  stage: AiRequestTraceStage,
+  outcome: AiRequestTraceOutcome,
+  durationMs: number,
+  error?: unknown,
+  at = new Date(),
+): AiRequestTraceMetadata | null {
+  if (!TRACE_ID_PATTERN.test(traceId) || !TRACE_MODES.has(mode) || !TRACE_STAGES.has(stage)) return null;
+  if (outcome !== "ok" && outcome !== "error") return null;
+  if (!Number.isFinite(durationMs) || durationMs < 0) return null;
+  const category = outcome === "error" ? diagnosticCategory(error) : undefined;
+  return {
+    eventType: "request_trace",
+    traceId,
+    mode,
+    stage,
+    outcome,
+    durationMs: Math.min(Math.round(durationMs), 24 * 60 * 60_000),
+    ...(category ? { category } : {}),
+    at: new Date(at),
+  };
+}
+
+export function formatAiRequestTraceSummary(
+  events: readonly AiRequestTraceMetadata[],
+): string {
+  const stageLabels: Record<AiRequestTraceStage, string> = {
+    intake: "Réception",
+    routing: "Routage",
+    research: "Recherche",
+    action: "Action",
+    provider: "Réponse IA",
+    delivery: "Envoi Discord",
+    request: "Demande complète",
+  };
+  const categoryLabels: Record<string, string> = {
+    rate_limit: "limite du fournisseur",
+    permissions: "permissions/accès",
+    timeout: "délai dépassé",
+    network: "réseau",
+    provider_unavailable: "fournisseur indisponible",
+    storage: "stockage",
+    generation_limit: "limite de génération",
+    empty_response: "réponse vide",
+    calculation_rejected: "calcul refusé",
+    delivery_partial: "livraison partielle",
+    operation_failed: "échec d’opération",
+    unknown: "catégorie inconnue",
+  };
+  const requestIds = new Set(events.filter(event => event.stage === "request").map(event => event.traceId));
+  const measuredStages = new Map<AiRequestTraceStage, AiRequestTraceMetadata[]>();
+  for (const event of events) {
+    if (event.stage === "intake" || event.stage === "request") continue;
+    const samples = measuredStages.get(event.stage) ?? [];
+    samples.push(event);
+    measuredStages.set(event.stage, samples);
+  }
+  const stageOrder: AiRequestTraceStage[] = ["routing", "research", "action", "provider", "delivery"];
+  const lines = stageOrder.flatMap(stage => {
+    const samples = measuredStages.get(stage);
+    if (!samples?.length) return [];
+    const durations = samples.map(sample => sample.durationMs).sort((a, b) => a - b);
+    const p95 = durations[Math.max(0, Math.ceil(durations.length * 0.95) - 1)] ?? 0;
+    const failures = samples.filter(sample => sample.outcome === "error").length;
+    return [`• ${stageLabels[stage]} : p95 ${p95} ms · ${failures} échec(s) / ${samples.length}`];
+  });
+  const seenFailures = new Set<string>();
+  const failures = [...events]
+    .filter(event => event.outcome === "error")
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .filter(event => {
+      const key = `${event.traceId}:${event.stage}`;
+      if (seenFailures.has(key)) return false;
+      seenFailures.add(key);
+      return true;
+    })
+    .slice(0, 4)
+    .map(event => {
+      const reference = TRACE_ID_PATTERN.test(event.traceId) ? event.traceId.slice(0, 8) : "inconnu";
+      const time = event.at.toLocaleTimeString("fr-FR", {
+        timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit",
+      });
+      const category = categoryLabels[event.category ?? ""] ?? "autre";
+      return `• \`${reference}\` · ${stageLabels[event.stage]} · ${category} · ${event.durationMs} ms · ${time}`;
+    });
+  if (requestIds.size === 0 && lines.length === 0 && failures.length === 0) {
+    return "\n\n**Parcours des demandes IA**\nAucune trace disponible sur cette période.";
+  }
+  return `\n\n**Parcours des demandes IA (${requestIds.size})**\n${lines.join("\n") || "Aucune étape mesurée."}` +
+    `${failures.length ? `\n**Derniers échecs**\n${failures.join("\n")}` : ""}`;
 }
 
 /** Latest active emoji per voter and entire answer, not per message chunk. */

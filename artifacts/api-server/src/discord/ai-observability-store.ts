@@ -1,7 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getBotTelemetryCollection } from "../lib/db.js";
 import { logger } from "../lib/logger.js";
-import { createSerializedFlush, diagnosticCategory, feedbackSummaryPipeline, type FeedbackVote } from "./ai-observability-policy.js";
+import {
+  buildAiRequestTraceMetadata,
+  createSerializedFlush,
+  diagnosticCategory,
+  feedbackSummaryPipeline,
+  formatAiRequestTraceSummary,
+  type AiRequestTraceMetadata,
+  type AiRequestTraceMode,
+  type AiRequestTraceOutcome,
+  type AiRequestTraceStage,
+  type FeedbackVote,
+} from "./ai-observability-policy.js";
 
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 export interface ResponseMetadata {
@@ -12,7 +23,19 @@ export interface VoteMetadata {
   kind: ResponseMetadata["kind"]; vote: FeedbackVote; at: Date; expiresAt: Date;
 }
 interface DiagnosticMetadata {
-  _id: string; module: string; category: string; dependency?: string; count: number; at: Date; expiresAt: Date;
+  _id: string;
+  module?: string;
+  category?: string;
+  dependency?: string;
+  count?: number;
+  eventType?: "request_trace";
+  traceId?: string;
+  mode?: AiRequestTraceMode;
+  stage?: AiRequestTraceStage;
+  outcome?: AiRequestTraceOutcome;
+  durationMs?: number;
+  at: Date;
+  expiresAt: Date;
 }
 export interface DigestDelivery {
   _id: string;
@@ -37,6 +60,8 @@ export async function initializeObservability(): Promise<void> {
   await Promise.all(collections.map((collection) => collection!.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })));
   await voteCollection()!.createIndex({ at: 1 });
   await eventCollection()!.createIndex({ at: 1 });
+  await eventCollection()!.createIndex({ eventType: 1, at: -1 });
+  await eventCollection()!.createIndex({ traceId: 1, at: 1 });
   await deliveryCollection()!.createIndex({ at: -1 });
   initialized = true;
   await flushDiagnosticEvents();
@@ -86,6 +111,26 @@ export function recordDiagnosticMetadata(module: string, error: unknown, depende
   void flushDiagnosticEvents();
 }
 
+export function recordAiRequestTraceEvent(
+  traceId: string,
+  mode: AiRequestTraceMode,
+  stage: AiRequestTraceStage,
+  outcome: AiRequestTraceOutcome,
+  durationMs: number,
+  error?: unknown,
+): void {
+  const metadata = buildAiRequestTraceMetadata(traceId, mode, stage, outcome, durationMs, error);
+  if (!metadata) return;
+  const record: DiagnosticMetadata = {
+    ...metadata,
+    _id: randomUUID(),
+    expiresAt: new Date(metadata.at.getTime() + RETENTION_MS),
+  };
+  if (buffered.size < 500) buffered.set(record._id, record);
+  else overflow++;
+  void flushDiagnosticEvents();
+}
+
 export function flushDiagnosticEvents(): Promise<void> {
   const collection = eventCollection();
   if (!collection) return Promise.resolve();
@@ -114,18 +159,23 @@ export async function diagnosticSummary(since: Date, until: Date): Promise<strin
   const events = eventCollection(), votes = voteCollection();
   if (!events || !votes) throw new Error("Diagnostic storage unavailable");
   const range = { $gte: since, $lt: until };
-  const [errors, ratings] = await Promise.all([
+  const [errors, ratings, traces] = await Promise.all([
     events.aggregate<{ _id: { module: string; category: string; dependency?: string }; count: number }>([
-      { $match: { at: range } },
+      { $match: { at: range, eventType: { $ne: "request_trace" } } },
       { $group: { _id: { module: "$module", category: "$category", dependency: "$dependency" }, count: { $sum: "$count" } } },
       { $sort: { count: -1 } },
     ]).toArray(),
     votes.aggregate<{ _id: { kind: string; vote: number }; count: number }>(feedbackSummaryPipeline(since, until)).toArray(),
+    events.find(
+      { eventType: "request_trace", at: range },
+      { projection: { _id: 0, traceId: 1, mode: 1, stage: 1, outcome: 1, durationMs: 1, category: 1, at: 1 } },
+    ).sort({ at: -1 }).limit(3_000).toArray(),
   ]);
   const total = errors.reduce((sum, item) => sum + item.count, 0);
   const categories: Record<string, string> = {
     rate_limit: "limite du fournisseur", permissions: "permissions/accès", timeout: "délai dépassé",
     network: "réseau", provider_unavailable: "fournisseur indisponible", storage: "stockage",
+    delivery_partial: "livraison Discord partielle",
     generation_limit: "limite de génération atteinte", empty_response: "réponse vide", calculation_rejected: "calcul invalide refusé",
     operation_failed: "échec d’opération", unknown: "catégorie inconnue", buffer_overflow: "événements regroupés après saturation",
   };
@@ -137,5 +187,5 @@ export async function diagnosticSummary(since: Date, until: Date): Promise<strin
   const pendingWarning = buffered.size || overflow
     ? `\n⚠️ ${buffered.size + overflow} événement(s) encore en attente de persistance.`
     : "";
-  return `**Erreurs suivies par le technicien : ${total}**\n${lines.join("\n") || "Aucune erreur enregistrée sur cette période."}${pendingWarning}${errors.length > 8 ? `\n… et ${errors.length - 8} autre(s) catégorie(s).` : ""}\n\n**Votes actifs ajoutés ou modifiés sur la période**\n${feedback.join("\n")}\nLes votes signalent les réponses à examiner ; ils ne réentraînent pas le modèle. Aucun texte de conversation n’est inclus.`;
+  return `${formatAiRequestTraceSummary(traces as AiRequestTraceMetadata[])}\n\n**Erreurs suivies par le technicien : ${total}**\n${lines.join("\n") || "Aucune erreur enregistrée sur cette période."}${pendingWarning}${errors.length > 8 ? `\n… et ${errors.length - 8} autre(s) catégorie(s).` : ""}\n\n**Votes actifs ajoutés ou modifiés sur la période**\n${feedback.join("\n")}\nLes votes signalent les réponses à examiner ; ils ne réentraînent pas le modèle. Aucun texte de conversation n’est inclus.`;
 }

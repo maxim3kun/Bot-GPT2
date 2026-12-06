@@ -89,6 +89,11 @@ import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
 import { buildBotCommandContext } from "./discord/ai-command-context.js";
 import { handleAiActionRequest } from "./discord/ai-actions.js";
 import { handleAiActionPlanRequest } from "./discord/ai-action-plan.js";
+import {
+  currentAiRequestTraceId, measureAiRequestStage, setAiRequestTraceRecorder, withAiRequestTrace,
+} from "./discord/ai-request-tracing.js";
+import type { AiRequestTraceMode } from "./discord/ai-observability-policy.js";
+import { recordAiRequestTraceEvent } from "./discord/ai-observability-store.js";
 import { clarifyAmbiguousTransportRequest } from "./discord/ai-intent-triage.js";
 import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
@@ -543,7 +548,11 @@ async function replyWithAiAnswer(
       allowedMentions: { parse: [] as const },
     })),
   ];
-  const delivery = await sendReplySequence(payloads, (payload) => message.reply(payload));
+  const delivery = await measureAiRequestStage(
+    "delivery",
+    () => sendReplySequence(payloads, (payload) => message.reply(payload)),
+    (result) => result.complete ? undefined : { name: "DiscordDeliveryIncomplete" },
+  );
   const replies = delivery.sent;
   if (!delivery.complete) {
     logger.warn({ messageId: message.id, deliveredChunks: replies.length, expectedChunks: payloads.length },
@@ -583,7 +592,8 @@ async function reportAiQuestionFailure(
   } catch (reportError) {
     logger.warn({ messageId: message.id, reportError }, "AI failure could not be reported to diagnostics");
   }
-  await message.reply(moduleFallbackMessage("ai", language)).catch(() => null);
+  await measureAiRequestStage("delivery", () => message.reply(moduleFallbackMessage("ai", language)))
+    .catch(() => null);
 }
 
 async function replyWithLatestNews(
@@ -641,6 +651,7 @@ let _botClient: Client | null = null;
 export function getBotClient(): Client | null { return _botClient; }
 
 export function startBot(): void {
+  setAiRequestTraceRecorder(recordAiRequestTraceEvent);
   const token = process.env["DISCORD_TOKEN"];
   const token2 = process.env["DISCORD_TOKEN_2"];
   const groqKey = process.env["GROQ_API_KEY"];
@@ -661,7 +672,7 @@ export function startBot(): void {
 
   if (!openai) logger.warn("GROQ_API_KEY not set — AI features disabled");
 
-  const answerAiQuestion = async (
+  const answerAiQuestionInner = async (
     message: Message,
     userText: string,
     responseLang: Parameters<typeof botText>[0],
@@ -722,7 +733,8 @@ export function startBot(): void {
       if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
-      const resolved = await resolveMixedRequestWithGemini(message, prompt, aiResponseLang, multiIntent);
+      const resolved = await measureAiRequestStage("routing", () =>
+        resolveMixedRequestWithGemini(message, prompt, aiResponseLang, multiIntent));
       if (resolved.handled) return;
       multiIntent = resolved.plan;
     }
@@ -731,7 +743,7 @@ export function startBot(): void {
       transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
     } else if (await handleTransportDialogue(message, prompt, aiResponseLang)) return;
     if (await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
-    const route = classifyAiMessage(prompt);
+    const route = await measureAiRequestStage("routing", () => classifyAiMessage(prompt));
     if (!multiIntent && route.intent === "greeting") {
       const greeting = commandOptions.voiceInput && aiResponseLang === "fr"
         ? getRandomFrenchVoiceGreeting().text
@@ -809,8 +821,8 @@ export function startBot(): void {
           const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
           return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
         })(),
-        researchForTurn(message, prompt, history, shouldSearch, searchQuery, aiResponseLang,
-          undefined, undefined, undefined, undefined, multiIntent),
+        measureAiRequestStage("research", () => researchForTurn(message, prompt, history, shouldSearch, searchQuery, aiResponseLang,
+          undefined, undefined, undefined, undefined, multiIntent)),
         buildSpeakerContext(message, prompt),
       ]);
       let research = initialResearch;
@@ -852,14 +864,14 @@ export function startBot(): void {
         if (isSendable(message.channel)) await message.channel.sendTyping();
         let fallbackResearch: Awaited<ReturnType<typeof researchForTurn>>;
         try {
-          fallbackResearch = await researchForTurn(
+          fallbackResearch = await measureAiRequestStage("research", () => researchForTurn(
             message,
             prompt,
             getAiHistory(conversationKey(message)),
             true,
             buildMessageResearchQuery(message, prompt),
             aiResponseLang,
-          );
+          ));
         } catch (error) {
           logger.warn({ err: error }, "Uncertain answer web fallback failed");
           void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
@@ -919,6 +931,20 @@ export function startBot(): void {
       logger.error({ err }, "Prefixed AI question error");
       await reportAiQuestionFailure(message, err, aiResponseLang, process.env["GROQ_API_KEY"] ? "groq" : undefined);
     }
+  };
+
+  const answerAiQuestion = (
+    message: Message,
+    userText: string,
+    responseLang: Parameters<typeof botText>[0],
+    prefix: string,
+    commandOptions: CommandOptions = {},
+  ): Promise<void> => {
+    if (currentAiRequestTraceId()) {
+      return answerAiQuestionInner(message, userText, responseLang, prefix, commandOptions);
+    }
+    const mode: AiRequestTraceMode = commandOptions.voiceInput ? "voice" : "command";
+    return withAiRequestTrace(mode, () => answerAiQuestionInner(message, userText, responseLang, prefix, commandOptions));
   };
 
   let voiceTurnSequence = 0;
@@ -2335,7 +2361,7 @@ export function startBot(): void {
   // ── Message handler ──────────────────────────────────────────────────────────
 
   const messageEventDeduper = new MessageEventDeduper();
-  const handleMessageCreate = async (message: Message) => {
+  const handleMessageCreateInner = async (message: Message) => {
     if (message.author.bot) return;
     if (await handleMessageLookupConsentReply(message, getEffectiveLanguage(message.guildId, message.author.id))) return;
     if (await handleAdminUnlockTrigger(message, client)) return;
@@ -2457,11 +2483,12 @@ export function startBot(): void {
       let transportHandledSeparately = false;
       if (openai && isPotentialMixedRequest(userText)) {
         if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
-        const resolved = await resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent);
+        const resolved = await measureAiRequestStage("routing", () =>
+          resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent));
         if (resolved.handled) return;
         multiIntent = resolved.plan;
       }
-      const route = classifyAiMessage(userText);
+      const route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
       if (!multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
@@ -2542,8 +2569,8 @@ export function startBot(): void {
             const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
             return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
           })(),
-          researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
-            undefined, undefined, undefined, undefined, multiIntent),
+          measureAiRequestStage("research", () => researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
+            undefined, undefined, undefined, undefined, multiIntent)),
           buildSpeakerContext(message, userText),
         ]);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
@@ -2640,11 +2667,12 @@ export function startBot(): void {
         if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
-        const resolved = await resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent);
+        const resolved = await measureAiRequestStage("routing", () =>
+          resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent));
         if (resolved.handled) return;
         multiIntent = resolved.plan;
       }
-      const route = classifyAiMessage(userText);
+      const route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
       if (!multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
@@ -2729,8 +2757,8 @@ export function startBot(): void {
             const savedTime = timeQuery ? await getAiTimezone(message.author.id) : null;
             return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
           })(),
-          researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
-            undefined, undefined, undefined, undefined, multiIntent),
+          measureAiRequestStage("research", () => researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
+            undefined, undefined, undefined, undefined, multiIntent)),
           buildSpeakerContext(message, userText),
         ]);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
@@ -4905,6 +4933,31 @@ export function startBot(): void {
         allowedMentions: { parse: [], repliedUser: false },
       }).catch(() => null);
     }
+  };
+
+  const handleMessageCreate = async (message: Message): Promise<void> => {
+    if (currentAiRequestTraceId() || message.author.bot) {
+      await handleMessageCreateInner(message);
+      return;
+    }
+    const content = message.content.trimStart();
+    const prefix = getPrefix(message.guildId);
+    let traceMode: AiRequestTraceMode | null = null;
+    if (message.channel.type === ChannelType.DM && !content.startsWith(prefix)) {
+      traceMode = "dm";
+    } else if (client.user?.id && isBotMentioned(message, client.user.id)) {
+      traceMode = "mention";
+    } else if (content.startsWith(prefix)) {
+      const command = content.slice(prefix.length).trim().split(/\s+/, 1)[0]?.toLowerCase();
+      if (isMessageAiCommand(command)) {
+        traceMode = message.channel.type === ChannelType.DM ? "dm" : "command";
+      }
+    }
+    if (!traceMode) {
+      await handleMessageCreateInner(message);
+      return;
+    }
+    await withAiRequestTrace(traceMode, () => handleMessageCreateInner(message));
   };
 
   setFavoriteCommandRunner(async (source, command) => {

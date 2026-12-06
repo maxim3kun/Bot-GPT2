@@ -8,6 +8,11 @@ import {
   type ChatInputCommandInteraction,
 } from "discord.js";
 import { addBotSectionBrand, BOT_EMBED_COLORS, safeEmbedName } from "./bot-visual-style.js";
+import {
+  buildBlackjackEmbed,
+  buildRouletteResultEmbed,
+  formatCasinoCoins as formatCoins,
+} from "./casino-visuals.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import type { CasinoGameDoc } from "../lib/db.js";
 import {
@@ -29,12 +34,10 @@ import {
   CASINO_GAME_LABELS,
   type GameChallengeCadence,
   MAX_GAME_WAGER,
-  cardLabel,
   createShuffledDeck,
   dealerShouldHit,
   handValue,
   isNaturalBlackjack,
-  rouletteColor,
   roulettePayout,
   settleBlackjack,
   spinRoulette,
@@ -48,7 +51,6 @@ import {
 import { handleCasinoNicknameCommand } from "./casino-nickname-shop.js";
 
 const BLACKJACK_EXPIRY_MS = 10 * 60 * 1000;
-const GAME_COLOR = 0x5865f2;
 
 interface BlackjackState {
   deck: PlayingCard[];
@@ -80,56 +82,19 @@ function playDealerHand(state: BlackjackState): void {
   while (dealerShouldHit(state.dealerCards)) state.dealerCards.push(drawCard(state));
 }
 
-function formatCoins(amount: number): string {
-  return `${amount.toLocaleString("fr-FR")} pièce${amount === 1 ? "" : "s"}`;
-}
-
-function resultLabel(result: string): string {
-  const labels: Record<string, string> = {
-    blackjack: "Blackjack naturel",
-    win: "Victoire",
-    push: "Égalité, mise rendue",
-    lose: "Défaite",
-    bust: "Plus de 21",
-  };
-  return labels[result] ?? result;
-}
-
-function buildBlackjackEmbed(game: CasinoGameDoc, state: BlackjackState, finished: boolean, result?: string): EmbedBuilder {
-  const player = handValue(state.playerCards);
-  const dealer = handValue(state.dealerCards);
-  const dealerCards = finished
-    ? state.dealerCards.map(cardLabel).join(" · ")
-    : `${cardLabel(state.dealerCards[0]!)} · 🂠`;
-  const description = [
-    `Mise : **${formatCoins(game.wager)}**`,
-    `Ta main : **${state.playerCards.map(cardLabel).join(" · ")}** (${player.total})`,
-    `Croupier : **${dealerCards}**${finished ? ` (${dealer.total})` : ""}`,
-    finished && result ? `\n**${resultLabel(result)}**` : "",
-    finished && (game.dailyPlayRewardCoins ?? 0) > 0
-      ? `🎁 Bonus de jeu quotidien : +${game.dailyPlayRewardCoins} pièces.`
-      : "",
-  ].filter(Boolean).join("\n");
-
-  return new EmbedBuilder()
-    .setColor(finished ? (result === "lose" || result === "bust" ? 0xed4245 : 0x57f287) : GAME_COLOR)
-    .setTitle("🂡 Blackjack")
-    .setDescription(description)
-    .setFooter({ text: "Le croupier tire jusqu’à 17. Un blackjack naturel paie 3:2, arrondi à la pièce inférieure." });
-}
-
 function blackjackButtons(gameId: string, disabled = false): ActionRowBuilder<ButtonBuilder>[] {
+  if (disabled) return [];
   return [new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(`casino:blackjack:hit:${gameId}`)
       .setLabel("Tirer")
-      .setStyle(ButtonStyle.Primary)
-      .setDisabled(disabled),
+      .setEmoji("🃏")
+      .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(`casino:blackjack:stand:${gameId}`)
       .setLabel("Rester")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(disabled),
+      .setEmoji("✋")
+      .setStyle(ButtonStyle.Secondary),
   )];
 }
 
@@ -355,20 +320,17 @@ async function playRoulette(interaction: ChatInputCommandInteraction): Promise<v
       result: stored.result ?? `number:${actualResult}`,
       won: stored.won ?? false,
     });
-    const color = rouletteColor(actualResult);
-    const colorLabel = color === "green" ? "vert" : color === "red" ? "rouge" : "noir";
-    const choice = actualBet === "number"
-      ? `le numéro **${actualNumber}**`
-      : `**${({ red: "rouge", black: "noir", odd: "impair", even: "pair" } as const)[actualBet]}**`;
-    const outcome = settledGame.won
-      ? `Tu gagnes **${formatCoins(settledGame.netCoins ?? 0)} nets**.`
-      : "La mise est perdue.";
-    const activityBonus = (settledGame.dailyPlayRewardCoins ?? 0) > 0
-      ? ` 🎁 Bonus de jeu quotidien : +${settledGame.dailyPlayRewardCoins} pièces.`
-      : "";
-    await interaction.editReply(
-      `🎡 La roulette s’arrête sur **${actualResult} ${colorLabel}**. Ton pari : ${choice}, mise : **${formatCoins(stored.wager)}**. ${outcome}${activityBonus}\nConsulte \`/casino solde\` pour voir ton solde en privé.`,
-    );
+    await interaction.editReply({
+      embeds: [buildRouletteResultEmbed({
+        number: actualResult,
+        bet: actualBet,
+        chosenNumber: actualNumber,
+        wager: stored.wager,
+        netCoins: settledGame.netCoins ?? 0,
+        won: settledGame.won ?? false,
+        dailyPlayRewardCoins: settledGame.dailyPlayRewardCoins,
+      })],
+    });
   } catch (error) {
     if (error instanceof InsufficientCoinsError) {
       if (stored?.status === "starting") {
@@ -600,7 +562,12 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
       result: game.result ?? "Settled",
       won: game.won ?? false,
     });
-    await interaction.editReply({ embeds: [new EmbedBuilder().setTitle("🂡 Blackjack").setDescription(resultLabel(settled.result ?? ""))], components: blackjackButtons(gameId, true) });
+    const state = asBlackjackState(settled.state);
+    if (!state) throw new Error("Invalid saved blackjack state.");
+    await interaction.editReply({
+      embeds: [buildBlackjackEmbed(settled, state, true, settled.result)],
+      components: blackjackButtons(gameId, true),
+    });
     return;
   }
   if (game.status !== "active") {
@@ -610,9 +577,13 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
   if (Date.now() - game.updatedAt.getTime() >= BLACKJACK_EXPIRY_MS) {
     const refunded = await cancelAndRefundCasinoGame(gameId, interaction.user.id, "Expired; wager refunded.");
     await interaction.editReply({
-      embeds: [new EmbedBuilder().setColor(0x747f8d).setTitle("🂡 Partie expirée").setDescription(refunded
-        ? "La mise a été rendue."
-        : "La banque vérifie la partie et régularisera le solde.")],
+      embeds: [addBotSectionBrand(new EmbedBuilder()
+        .setColor(BOT_EMBED_COLORS.neutral)
+        .setTitle("🕒 Blackjack terminé")
+        .setDescription(refunded
+          ? "La partie a expiré. Ta mise a été rendue."
+          : "La banque vérifie la partie et régularisera ton solde.")
+        .setFooter({ text: "Solde global · /casino solde" }), "CASINO", true)],
       components: blackjackButtons(gameId, true),
     });
     return;

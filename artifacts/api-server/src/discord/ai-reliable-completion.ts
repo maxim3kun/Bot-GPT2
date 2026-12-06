@@ -25,6 +25,7 @@ import type { WebSearchResult } from "../lib/web-search.js";
 import type { CorrectionContext } from "./ai-correction-policy.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
 import { measureVoiceLatency } from "../lib/voice-latency.js";
+import { measureAiRequestStage } from "./ai-request-tracing.js";
 
 type Params = { model: string; max_completion_tokens?: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
@@ -231,6 +232,7 @@ async function createReliableCompletionInner(openai: OpenAI, params: Params): Pr
 }
 
 export async function createReliableCompletion(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
-  if (params.latencyContext !== "voice") return createReliableCompletionInner(openai, params);
-  return measureVoiceLatency("generation", () => createReliableCompletionInner(openai, params));
+  const completion = () => measureAiRequestStage("provider", () => createReliableCompletionInner(openai, params));
+  if (params.latencyContext !== "voice") return completion();
+  return measureVoiceLatency("generation", completion);
 }

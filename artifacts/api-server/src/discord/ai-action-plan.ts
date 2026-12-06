@@ -15,6 +15,7 @@ import {
 import { getPrivateAgendaTimezone } from "./private-agenda.js";
 import type { UserLang } from "./user-lang-store.js";
 import type { AiCommandAction } from "./ai-command-tools.js";
+import { measureAiRequestStage } from "./ai-request-tracing.js";
 
 type PlannedStep =
   | { kind: "command"; text: string; action: AiCommandAction; domain: string; readOnly: boolean }
@@ -188,20 +189,22 @@ export function handleAiActionPlanRequest(
   language: UserLang,
   options: CommandOptions = {},
 ): Promise<boolean> {
-  const hasMultipleSteps = splitNaturalActionSegments(text).length > 1 || commandSafety(text) === "multiple";
-  if (!hasMultipleSteps) return runAiActionPlanRequest(message, text, openai, language, options);
-  const now = Date.now();
-  for (const [identity, entry] of attemptedPlans) if (entry.expiresAt <= now) attemptedPlans.delete(identity);
-  const identity = `${message.guildId ?? "dm"}:${message.channelId}:${message.author.id}:${message.id}`;
-  const previous = attemptedPlans.get(identity);
-  if (previous) return previous.promise;
-  if (attemptedPlans.size >= 1000) {
-    const oldest = attemptedPlans.keys().next().value;
-    if (oldest) attemptedPlans.delete(oldest);
-  }
-  const promise = runAiActionPlanRequest(message, text, openai, language, options);
-  attemptedPlans.set(identity, { expiresAt: now + 5 * 60_000, promise });
-  return promise;
+  return measureAiRequestStage("action", () => {
+    const hasMultipleSteps = splitNaturalActionSegments(text).length > 1 || commandSafety(text) === "multiple";
+    if (!hasMultipleSteps) return runAiActionPlanRequest(message, text, openai, language, options);
+    const now = Date.now();
+    for (const [identity, entry] of attemptedPlans) if (entry.expiresAt <= now) attemptedPlans.delete(identity);
+    const identity = `${message.guildId ?? "dm"}:${message.channelId}:${message.author.id}:${message.id}`;
+    const previous = attemptedPlans.get(identity);
+    if (previous) return previous.promise;
+    if (attemptedPlans.size >= 1000) {
+      const oldest = attemptedPlans.keys().next().value;
+      if (oldest) attemptedPlans.delete(oldest);
+    }
+    const promise = runAiActionPlanRequest(message, text, openai, language, options);
+    attemptedPlans.set(identity, { expiresAt: now + 5 * 60_000, promise });
+    return promise;
+  });
 }
 
 async function runAiActionPlanRequest(

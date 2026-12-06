@@ -11,7 +11,13 @@ import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/disco
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
 import { actionAccessFailure, executeAuthorizedAction, isAiActionCandidate, parseAiAction, type AiActionAccess } from "../src/discord/ai-action-policy.js";
 import { calculateVerified, multiplicationTableReply, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
-import { createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce, diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, reactionVote } from "../src/discord/ai-observability-policy.js";
+import {
+  buildAiRequestTraceMetadata, createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce,
+  diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, formatAiRequestTraceSummary, reactionVote,
+} from "../src/discord/ai-observability-policy.js";
+import {
+  currentAiRequestTraceId, measureAiRequestStage, setAiRequestTraceRecorder, withAiRequestTrace,
+} from "../src/discord/ai-request-tracing.js";
 import {
   confidentNonviolentComeback,
   isReportedBotSexualizedInsult,
@@ -493,6 +499,66 @@ test("Diagnostic metadata never copies an error's private message or raw payload
   assert.equal(diagnosticCategory({ name: "GenerationLimit" }), "generation_limit");
   assert.equal(diagnosticCategory({ name: "EmptyAiResponse" }), "empty_response");
   assert.equal(diagnosticCategory({ name: "RejectedCalculation" }), "calculation_rejected");
+});
+
+test("AI request traces keep only opaque stage metadata and summarize failures", () => {
+  const at = new Date("2026-12-06T12:00:00.000Z");
+  const traceId = "6c714c5c-7d4d-4c2b-98af-7de0bd159751";
+  const providerFailure = buildAiRequestTraceMetadata(
+    traceId, "mention", "provider", "error", 1_234,
+    { status: 503, message: "private prompt and member id 12345" }, at,
+  );
+  assert.deepEqual(providerFailure, {
+    eventType: "request_trace", traceId, mode: "mention", stage: "provider",
+    outcome: "error", durationMs: 1_234, category: "provider_unavailable", at,
+  });
+  assert.doesNotMatch(JSON.stringify(providerFailure), /private prompt|12345/);
+  assert.equal(buildAiRequestTraceMetadata("not-a-trace", "mention", "provider", "error", 10, new Error("x")), null);
+
+  const summary = formatAiRequestTraceSummary([
+    { ...providerFailure! },
+    { eventType: "request_trace", traceId, mode: "mention", stage: "request", outcome: "ok", durationMs: 1_300, at },
+    { eventType: "request_trace", traceId, mode: "mention", stage: "delivery", outcome: "ok", durationMs: 35, at },
+  ]);
+  assert.match(summary, /Parcours des demandes IA \(1\)/);
+  assert.match(summary, /Réponse IA : p95 1234 ms · 1 échec/);
+  assert.match(summary, /6c714c5c.*Réponse IA · fournisseur indisponible/);
+  assert.doesNotMatch(summary, /member id|private prompt|12345/);
+});
+
+test("AI request trace context follows async stages and stays request-local", async () => {
+  assert.equal(currentAiRequestTraceId(), null);
+  let traceId: string | null = null;
+  setAiRequestTraceRecorder(() => { throw new Error("telemetry unavailable"); });
+  try {
+    await withAiRequestTrace("voice", async () => {
+      traceId = currentAiRequestTraceId();
+      assert.ok(traceId);
+      const result = await measureAiRequestStage("provider", async () => {
+        await Promise.resolve();
+        assert.equal(currentAiRequestTraceId(), traceId);
+        return "answer";
+      });
+      assert.equal(result, "answer");
+    });
+    assert.equal(currentAiRequestTraceId(), null);
+  } finally {
+    setAiRequestTraceRecorder(() => {});
+  }
+});
+
+test("AI request traces omit action checks that did not execute an action", async () => {
+  const recordedStages: string[] = [];
+  setAiRequestTraceRecorder((_traceId, _mode, stage) => recordedStages.push(stage));
+  try {
+    await withAiRequestTrace("mention", async () => {
+      await measureAiRequestStage("action", () => false, undefined, result => result);
+      await measureAiRequestStage("action", () => true, undefined, result => result);
+    });
+  } finally {
+    setAiRequestTraceRecorder(() => {});
+  }
+  assert.equal(recordedStages.filter(stage => stage === "action").length, 1);
 });
 
 test("Diagnostics use a stable Paris morning slot no more often than every 48 hours", () => {

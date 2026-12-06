@@ -28,6 +28,7 @@ import { reportModuleFailure } from "./module-technician.js";
 import { parseGeminiCommandInput, resolvePersonalCommandLanguage, splitDiscordMessage } from "./message-ai-command-routing.js";
 import { resolveAiResponseLanguage } from "./ai-language-guard.js";
 import { isBotOwner } from "./owner.js";
+import { measureAiRequestStage } from "./ai-request-tracing.js";
 
 export { isMessageAiCommand } from "./message-ai-command-routing.js";
 
@@ -160,12 +161,13 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
             return true;
           }
 
-          const result = await answerDirectlyWithGemini(
-            input.text,
-            {
+          const result = await measureAiRequestStage(
+            "provider",
+            () => answerDirectlyWithGemini(input.text, {
               authorName: message.author.globalName ?? message.author.username,
               createdAt: message.createdAt,
-            },
+            }),
+            (answer) => answer.ok ? undefined : { name: "ProviderUnavailable", status: 503 },
           );
           if (!result.ok) {
             const failure = result.reason === "not_configured"
