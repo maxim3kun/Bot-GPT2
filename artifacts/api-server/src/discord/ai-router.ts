@@ -94,6 +94,11 @@ function normalize(text: string): string {
     .trim();
 }
 
+export function isRecipeRequest(text: string): boolean {
+  return /\b(?:recipe|recette|recetas?|rezepte?|ricette?|receitas?|рецепт(?:ы|а)?|przepisy?|yemek\s+tarifi|tarifler|tarifleri|レシピ)\b/i
+    .test(normalize(text));
+}
+
 function includesAny(text: string, terms: string[]): boolean {
   return terms.some((term) => text.includes(normalize(term)));
 }

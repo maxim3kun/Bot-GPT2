@@ -69,6 +69,12 @@ The voice-chat activation sound should be gentle and non-alarming.
 
 **How to apply:** Keep activation feedback short, soft, and clearly melodic rather than sharp or ominous. If a radio is playing, use the text confirmation instead of triggering a brief radio-stream handoff for the chime.
 
+Voice chat should stay silent between spoken replies; do not add a continuous hum or ambient sound bed.
+
+**Why:** The user said the background buzz served no purpose and asked to remove it.
+
+**How to apply:** Keep only actual speech and the brief activation cue; do not fill idle or listening silence with generated audio.
+
 When voice chat runs over radio, lower music only when a real spoken reply is ready; never duck or interrupt music for an AI failure notice. Restore radio immediately after speech.
 
 **Why:** The user reported needless volume changes and silence after speech on Railway.

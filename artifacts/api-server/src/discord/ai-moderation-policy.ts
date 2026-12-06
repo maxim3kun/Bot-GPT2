@@ -10,6 +10,31 @@ export function shouldNotifyCreatorOfBotBully(
     (lastMentionAt === 0 || now - lastMentionAt >= CREATOR_BULLY_MENTION_COOLDOWN_MS);
 }
 
+const MODERATION_CUES = [
+  /\b(?:idiot|idiots|stupid|dumb|moron|useless|worthless|pathetic|loser|annoying|trash|dumbass|asshole|bitch|bastard|fuck(?:er|ing)?|shit|shut up|hate|kill|murder|die|hurt|attack|threat|rape|molest|harass(?:ment)?|racis(?:t|m)|nazi|homophob(?:e|ia)|slur|sexual abuse)\b/,
+  /\b(?:connard|connasse|conne?|abruti|ordure|salope|pute|encule|fdp|tg|ta gueule|ferme ta gueule|creve|sers? a rien|inutile|tuer|menace|viol(?:er|ence)?|harcel(?:er|ement)|racis(?:te|me)|nazi|homophob(?:e|ie))\b/,
+  /\b(?:idiota|estupido|imbecil|inutil|cabron|puta|puto|mierda|matar|amenaza|violacion|racista|nazi|perdon|lo siento|para de molestar)\b/,
+  /\b(?:idiot|dumm|arschloch|hurensohn|scheisse|fick|umbringen|drohung|vergewaltig|rassist|entschuldig|es tut mir leid|hor auf)\b/,
+  /\b(?:idiota|estupido|imbecil|inutil|babaca|filho da puta|merda|matar|ameaca|estupro|racista|desculpa|sinto muito|para de me)\b/,
+  /\b(?:idiota|stupido|inutile|stronzo|puttana|merda|uccidere|minaccia|stupro|razzista|scusa|mi dispiace|smettila)\b/,
+  /\b(?:идиот|тупой|убью|убить|угроза|изнасил|расист|нацист|прости|извини|перестань)\b/,
+  /\b(?:idiota|glupi|debil|kretyn|zabije|zabic|grozba|gwalt|rasista|przepraszam|przestan)\b/,
+  /\b(?:aptal|salak|serefsiz|siktir|oldur|tehdit|tecavuz|irkci|ozur dilerim|kes sesini)\b/,
+  /\b(?:ばか|馬鹿|死ね|殺す|脅迫|レイプ|差別|ごめん|やめて|黙れ)\b/,
+  /\b(?:idioot|stom|klootzak|hoer|kanker|vermoorden|bedreiging|verkrachting|racist|sorry|het spijt me|hou op)\b/,
+  /\b(?:sorry|apolog(?:y|ize|ise)|my bad|desole|pardon|excuse-moi|excuse me|lo siento|es tut mir leid|mi dispiace|perdon|desculpa|przepraszam|ごめん|ozur dilerim|stop|arrete|tais-toi|leave me alone|stop teasing|stop joking|smettila|hor auf|перестань)\b/,
+];
+
+/**
+ * Keep routine conversation off the extra moderation-model call. Messages
+ * containing likely abuse, threat, harassment, or repair cues still go through
+ * the full multilingual classifier.
+ */
+export function shouldRunAiModeration(text: string): boolean {
+  const normalized = text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  return MODERATION_CUES.some((pattern) => pattern.test(normalized));
+}
+
 export const AI_MODERATION_GUIDANCE =
   "You are a Discord safety classifier. Analyze the current author's actual message, in any language. " +
   "Classify direct insults, harassment, threats, hate, sexual abuse, or repeated hostile baiting toward the bot. " +

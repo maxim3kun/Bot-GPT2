@@ -40,3 +40,4 @@
 - [Discord Activity setup](discord-activity-setup.md) — A browser preview is not an Activity launch; Discord needs the application ID, a public URL, and Developer Portal URL mapping.
 - [Discord Activity privacy model](discord-activity-privacy.md) — One shared session per server, with personalized private state per authenticated member.
 - [Tracked assets for Railway builds](tracked-assets-railway.md) — The machine-wide Git ignore excludes attached_assets; verify required imports are tracked before deployment.
+- [AI moderation cost gate](ai-moderation-cost-gate.md) — Skip the extra moderation model for routine chat, but keep broad multilingual risk and repair cues.

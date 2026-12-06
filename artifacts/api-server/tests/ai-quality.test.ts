@@ -3,7 +3,7 @@ import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
 import {
   classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
-  buildResearchQuery, isCurrentGameOverviewRequest, isGtaRatingRequest,
+  buildResearchQuery, isCurrentGameOverviewRequest, isGtaRatingRequest, isRecipeRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
@@ -48,6 +48,7 @@ import { isGuildPeopleQuestion } from "../src/discord/ai-guild-member-context.js
 import {
   AI_MODERATION_GUIDANCE,
   CREATOR_BULLY_MENTION_COOLDOWN_MS,
+  shouldRunAiModeration,
   shouldNotifyCreatorOfBotBully,
 } from "../src/discord/ai-moderation-policy.js";
 import {
@@ -62,6 +63,24 @@ const allowedAccess: AiActionAccess = {
   blocked: false, consentAccepted: true, aiEnabled: true, moduleEnabled: true,
   featuresEnabled: true, inGuild: true, canPost: true, admin: false, voiceReady: true,
 };
+
+test("Simple recipe asks stay compact and routine messages skip the extra moderation model", () => {
+  for (const text of ["Fais-moi la recette à la pomme", "Give me an apple recipe", "Dame una receta de manzana"]) {
+    assert.equal(isRecipeRequest(text), true, text);
+    assert.equal(classifyAiMessage(text).needsResearch, false, text);
+  }
+  for (const text of ["Quelle heure est-il ?", "Hi MaximeGPT", "How do I make a cake?"]) {
+    assert.equal(isRecipeRequest(text), false, text);
+    assert.equal(shouldRunAiModeration(text), false, text);
+  }
+  for (const text of [
+    "Tu es un connard",
+    "You are useless",
+    "I'll kill you",
+    "I am sorry, stop teasing me",
+    "lo siento, para de molestar",
+  ]) assert.equal(shouldRunAiModeration(text), true, text);
+});
 
 test("French and English action requests reach the planner, normal conversation does not", () => {
   for (const text of ["Peux-tu me lancer un démineur ?", "Lance un jeu", "Play a radio", "Quel module est en panne ?", "Afficher le diagnostic"]) {

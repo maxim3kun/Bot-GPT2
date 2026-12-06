@@ -112,7 +112,7 @@ import { handleCorrectionChoice } from "./discord/ai-corrections.js";
 import {
   buildResearchQuery, classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
-  directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isWeatherRequest,
+  directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
 } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
@@ -381,13 +381,13 @@ const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
   "For news, every item must be a specific event supported by an article page. Never present a newspaper, publisher, search engine, homepage, or general news section (for example, 20 Minutes or Google News) as a news story. Skip generic landing pages and vague summaries. If no specific current story can be verified, say so instead of filling the answer. " +
   "Never call a story 'today's' or 'latest' based only on its search position; use publication dates only when the supplied source metadata confirms them. If dates are missing, avoid date claims. " +
   "For ambiguous names, do not default to the most famous meaning. Briefly distinguish meanings supported by the results, including an app or product when found, and ask one short clarification if the intended meaning is still unclear. " +
-  "For practical requests such as recipes, tutorials, recommendations, or how-to questions, choose the clearest and most reliable answer from the evidence and give it directly in a useful format: " +
-  "a short recommendation, the necessary ingredients or materials, numbered steps, and useful tips or cautions. " +
+  "For practical requests such as tutorials, recommendations, or how-to questions, choose the clearest and most reliable answer from the evidence and give it directly in a useful format. " +
+  "For a recipe, give one concise option with quantities and a few short steps; omit introductions, alternatives, and extra tips unless requested. " +
   "Do not start with a list of websites, do not repeat search snippets, and do not mention site names unless the user asks for sources. " +
   "If several sources agree, combine their useful details instead of presenting them separately; if they conflict, explain the relevant difference briefly. " +
   "For video games and upcoming releases, distinguish official confirmed details from leaks and rumors. Never present rumors as facts; for release dates and platforms, rely on publisher sources when available and say when the provided evidence does not confirm them. Do not use Wikipedia or another general secondary source as confirmation when a publisher directly confirms the current release or platform. Multiple pages from one publisher are not independent sources. " +
   `${RELEASE_CHRONOLOGY_GUIDANCE} ` +
-  "For a cooking request, prioritize a concrete recipe with quantities, cooking time, and serving guidance over a discussion of recipes found online. " +
+  "For a cooking request, prioritize one concise recipe with quantities and only the essential cooking time or temperature; skip serving advice and recipe background unless asked. " +
   "Never use the non-French word 'adultique'; in French, say 'pornographique' or 'contenu pour adultes'. " +
   "For requests to find, list, rank, or recommend pornographic websites, do not search, name, link, or rank any site; give a brief refusal instead. ";
 
@@ -409,12 +409,15 @@ function buildAiSystemPrompt(
     ? `\n\nDeterministic time result for this request (use it and do not recalculate it):\n${timeContext}`
     : "";
   const ownerStyle = ownerPreferenceGuidance ? `\n\n${ownerPreferenceGuidance}` : "";
+  const recipeStyle = isRecipeRequest(userText)
+    ? "\n\nRecipe request: give one simple recipe with a short ingredients list and at most three concise steps. Include quantities and essential cooking time/temperature. No preamble, variations, background, or unsolicited tips. Keep this part compact unless the user asks for detail, and still answer any other request in the message."
+    : "";
 
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
 ${FACTUAL_ACCURACY_GUIDANCE}
 ${buildBotCommandContext(userText, language, prefix)}
 You are a conversational Discord companion, not required to sound cheerful or deferential. Match the user's conversational energy: humor, irony, sarcasm, annoyance, and dramatic mock outrage are welcome when they fit. Be playful rather than cruel. If asked for a threatening-sounding reply, use unmistakably fictional, nonviolent theatrical bluster or a witty boundary, never a credible threat. Keep every answer as short as the task allows to limit token use: for ordinary chat, usually 1 or 2 short sentences. Give the answer first; skip repeated context, long introductions and conclusions, and unrequested suggestions. Use only the steps and caveats needed for complex questions, while still answering every part accurately and safely. Expand when the user asks. Use emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
-Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}`;
+Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}`;
 }
 
 async function buildMemberMemoryContext(message: Message, currentText: string): Promise<string> {
@@ -668,6 +671,7 @@ export function startBot(): void {
     let multiIntent = classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
     if (openai && isPotentialMixedRequest(prompt)) {
+      if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
       const resolved = await resolveMixedRequestWithGemini(message, prompt, aiResponseLang, multiIntent);
@@ -719,6 +723,7 @@ export function startBot(): void {
     }
 
     try {
+      if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       if (multiIntent?.transportQuery && !transportHandledSeparately) {
         transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, aiResponseLang);
@@ -732,7 +737,6 @@ export function startBot(): void {
       } else if (!multiIntent && await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
       const ownerKnowledge = await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang);
       if (ownerKnowledge.handled) return;
-      if (isSendable(message.channel)) await message.channel.sendTyping();
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       const memoryContext = await buildMemberMemoryContext(message, prompt);
       const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
@@ -773,7 +777,7 @@ export function startBot(): void {
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
-        max_completion_tokens: 900,
+        max_completion_tokens: isRecipeRequest(prompt) && !multiIntent ? 180 : 900,
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
         verifiedFacts: timeContext ? [timeContext] : [],
@@ -2483,7 +2487,7 @@ export function startBot(): void {
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: 900,
+          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 900,
           currentUserText: userText,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
           verifiedFacts: timeContext ? [timeContext] : [],
@@ -2523,6 +2527,7 @@ export function startBot(): void {
         : null;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
+      if (isSendable(message.channel)) await message.channel.sendTyping();
       let alreadyModerated = false;
       if (openai && await hasPlayfulGrudge(message.guildId, message.author.id)) {
         if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
@@ -2554,6 +2559,7 @@ export function startBot(): void {
       let multiIntent = classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
       if (openai && isPotentialMixedRequest(userText)) {
+        if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
         const resolved = await resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent);
@@ -2610,6 +2616,7 @@ export function startBot(): void {
         // Normally only AI answers need a moderation check. An active playful
         // memory also checks deterministic routes so an apology or stop request
         // can clear that state immediately.
+        if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         if (multiIntent?.transportQuery) {
           transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
@@ -2624,7 +2631,6 @@ export function startBot(): void {
         } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
         const ownerKnowledge = await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
         if (ownerKnowledge.handled) return;
-        if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const memoryContext = await buildMemberMemoryContext(message, userText);
         const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
@@ -2661,7 +2667,7 @@ export function startBot(): void {
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: 900,
+          max_completion_tokens: isRecipeRequest(userText) && !multiIntent ? 180 : 900,
           currentUserText: userText,
           playfulProvocation: wasPlayfullyProvoked(message),
           reportedBotInsult,

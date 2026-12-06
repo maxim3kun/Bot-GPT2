@@ -9,7 +9,7 @@ import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { USER_LANG_NAMES, type UserLang } from "./user-lang-store.js";
 import { DISCORD_OWNER_ID } from "./owner.js";
 import { clearPlayfulGrudgeForRepair, recordPlayfulGrudge } from "./ai-banter-memory.js";
-import { AI_MODERATION_GUIDANCE, shouldNotifyCreatorOfBotBully } from "./ai-moderation-policy.js";
+import { AI_MODERATION_GUIDANCE, shouldNotifyCreatorOfBotBully, shouldRunAiModeration } from "./ai-moderation-policy.js";
 import type { BanterRepair, BanterTarget } from "./ai-banter-memory-policy.js";
 
 type ModerationSeverity = "none" | "rude" | "severe";
@@ -164,7 +164,7 @@ async function applySafetyActions(message: Message, decision: ModerationDecision
 }
 
 export async function moderateMentionedMessage(message: Message, openai: OpenAI, language: UserLang = "en"): Promise<boolean> {
-  if (!message.guildId || !message.content.trim()) return false;
+  if (!message.guildId || !shouldRunAiModeration(message.content)) return false;
 
   try {
     const response = await openai.chat.completions.create({
