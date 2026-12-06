@@ -503,6 +503,30 @@ export function directCreatorAnswer(language: UserLang = "en", isConfiguredOwner
   return answers[language];
 }
 
+export function creatorClaimAcknowledgementReply(
+  text: string,
+  language: UserLang,
+  isConfiguredOwner: boolean,
+): string | null {
+  const normalized = normalize(text);
+  const isClaim = /\bje suis ton createur\b|\bje suis ton developpeur\b|\bi am your creator\b|\bi am your developer\b/.test(normalized);
+  if (!isConfiguredOwner || !isClaim || /[?؟]/u.test(text)) return null;
+  const replies: Record<UserLang, string> = {
+    en: "Oh right, boss 😄",
+    fr: "Ah oui, patron 😄",
+    es: "Ah, claro, jefe 😄",
+    de: "Stimmt, Chef 😄",
+    pt: "Ah, é verdade, chefe 😄",
+    it: "Ah già, capo 😄",
+    ja: "そうだった、ボス 😄",
+    nl: "O ja, baas 😄",
+    ru: "Точно, шеф 😄",
+    pl: "Racja, szefie 😄",
+    tr: "Doğru ya, patron 😄",
+  };
+  return replies[language];
+}
+
 export const CREATOR_PREFERENCE_GUIDANCE =
   "Maxime has explicitly stated that he prefers women. Mention this only when directly asked about his preference, and answer in one short sentence without extra reasons or commentary. Never introduce it in unrelated conversations or use it to decide social outcomes.";
 

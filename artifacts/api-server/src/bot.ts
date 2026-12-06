@@ -108,9 +108,10 @@ import { hasPlayfulGrudge } from "./discord/ai-banter-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
+import { simpleArithmeticReply } from "./discord/ai-calculator.js";
 import { handleCorrectionChoice } from "./discord/ai-corrections.js";
 import {
-  buildResearchQuery, classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
+  buildResearchQuery, classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
   directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
@@ -687,6 +688,14 @@ export function startBot(): void {
       return;
     }
 
+    const arithmeticReply = simpleArithmeticReply(prompt, aiResponseLang);
+    if (arithmeticReply) {
+      addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
+      addToHistory(conversationKey(message), "assistant", arithmeticReply);
+      await message.reply(arithmeticReply);
+      return;
+    }
+
     let multiIntent = classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
     if (openai && isPotentialMixedRequest(prompt)) {
@@ -712,7 +721,10 @@ export function startBot(): void {
       return;
     }
     if (!multiIntent && route.intent === "creator") {
-      await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
+      await message.reply(
+        creatorClaimAcknowledgementReply(prompt, aiResponseLang, isBotOwner(message.author.id))
+          ?? directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)),
+      );
       return;
     }
     if (!multiIntent && route.intent === "creator_preference") {
@@ -888,6 +900,7 @@ export function startBot(): void {
     const language = getEffectiveLanguage(guildId, userId);
     const voiceInput = prepareVoiceInput(transcript);
     const voicePrompt = voiceInput.transcript;
+    const voiceResponseLanguage = getAiResponseLanguage(userId, voicePrompt || transcript, language);
     const voiceConversationKey = conversationKey(contextMessage);
     const recentFollowUp = isVoiceConversationFollowUp(voiceConversationLastTurn.get(voiceConversationKey));
     const availableVoiceStations = [
@@ -968,7 +981,7 @@ export function startBot(): void {
             const result = await sendVoiceChatResponse(
               () => textChannel.send(outgoing as Parameters<typeof textChannel.send>[0]),
               text && voiceRepliesEnabled && !isVoiceOperationalError(text)
-                ? () => speakText(guildId, text, language, client.user?.username, false)
+                ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false)
                 : null,
               voiceSubtitlesEnabled(guildId),
             );
@@ -981,7 +994,7 @@ export function startBot(): void {
     });
 
     if (voiceInput.wakeWordDetected && !voicePrompt) {
-      await voiceMessage.reply(language === "fr" ? "Oui, je t’écoute." : "Yes, I'm listening.");
+      await voiceMessage.reply(voiceResponseLanguage === "fr" ? "Oui, je t’écoute." : "Yes, I'm listening.");
       return true;
     }
     if (await handleTransportVoiceInput(voiceMessage, voicePrompt)) return true;
@@ -989,7 +1002,7 @@ export function startBot(): void {
     if (voiceRepliesEnabled) {
       commandOptions.voiceReply = async text => {
         const speech = sanitizeSpeechText(text);
-        if (speech) await speakText(guildId, speech, language, client.user?.username, false);
+        if (speech) await speakText(guildId, speech, voiceResponseLanguage, client.user?.username, false);
       };
     }
     await answerAiQuestion(voiceMessage, voicePrompt, language, await getPrefix(guildId), commandOptions);
@@ -2429,7 +2442,10 @@ export function startBot(): void {
         return;
       }
       if (!multiIntent && route.intent === "creator") {
-        await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
+        await message.reply(
+          creatorClaimAcknowledgementReply(userText, aiResponseLang, isBotOwner(message.author.id))
+            ?? directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)),
+        );
         return;
       }
       if (!multiIntent && route.intent === "creator_preference") {
@@ -2604,7 +2620,10 @@ export function startBot(): void {
         return;
       }
       if (!multiIntent && route.intent === "creator") {
-        await message.reply(directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)));
+        await message.reply(
+          creatorClaimAcknowledgementReply(userText, aiResponseLang, isBotOwner(message.author.id))
+            ?? directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)),
+        );
         return;
       }
       if (!multiIntent && route.intent === "creator_preference") {

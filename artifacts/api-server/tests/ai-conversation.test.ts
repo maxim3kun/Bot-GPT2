@@ -144,6 +144,8 @@ test("The real completion adapter honors an explicit request not to reply", asyn
 test("Short colloquial French questions are recognized as French", () => {
   assert.equal(detectUserLanguage("Cb de fois tu te branles ?"), "fr");
   assert.equal(detectUserLanguage("Combien de fois @Unknown par jour ?"), "fr");
+  assert.equal(detectUserLanguage("Combien font 5 x 5 ?"), "fr");
+  assert.equal(resolveAiResponseLanguage("Combien font 5 x 5 ?", undefined, "en"), "fr");
 });
 
 test("English creator questions and explicit language requests stay in English", () => {

@@ -63,7 +63,7 @@ export function leadingVoiceWakeWord(text: string): string | null {
   const wakeWord = voiceWakeWordMatch(text);
   if (!wakeWord) return null;
   const prefix = text.slice(0, text.indexOf(wakeWord)).trim();
-  return prefix === "" || /^(?:hey|hi|eh|salut|yo)[,;:.!?-]*$/iu.test(prefix) ? wakeWord : null;
+  return prefix === "" || /^(?:hey|hi|eh|salut|yo|dis|dit)[,;:.!?-]*$/iu.test(prefix) ? wakeWord : null;
 }
 
 export function prepareVoiceInput(text: string): PreparedVoiceInput {

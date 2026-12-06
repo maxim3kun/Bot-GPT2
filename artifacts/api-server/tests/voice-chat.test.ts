@@ -149,6 +149,11 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     assert.equal(prepared.shouldProcess, true, text);
     assert.doesNotMatch(prepared.transcript, /maxime/i, text);
   }
+  for (const text of ["Dis MaximeGPT", "Dis MaximeGPT, combien font 5 x 5 ?"]) {
+    const prepared = prepareVoiceInput(text);
+    assert.equal(prepared.wakeWordDetected, true, text);
+    assert.equal(prepared.shouldProcess, true, text);
+  }
   for (const text of [
     "Comment ça va, Massime Duquette ?",
     "Maxime, tu peux me dire l'heure ?",

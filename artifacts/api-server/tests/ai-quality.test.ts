@@ -2,7 +2,7 @@ import test from "node:test";
 import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
 import {
-  classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
+  classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
   buildResearchQuery, isCurrentGameOverviewRequest, isGtaRatingRequest, isRecipeRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
@@ -232,6 +232,9 @@ test("Actual creator questions still work", () => {
     assert.equal(classifyAiMessage(prompt).intent, "creator", prompt);
   }
   assert.equal(classifyAiMessage("Pourtant je suis ton créateur").intent, "creator");
+  assert.equal(creatorClaimAcknowledgementReply("Je suis ton créateur", "fr", true), "Ah oui, patron 😄");
+  assert.equal(creatorClaimAcknowledgementReply("Je suis ton créateur ?", "fr", true), null);
+  assert.equal(creatorClaimAcknowledgementReply("Je suis ton créateur", "fr", false), null);
   assert.match(directCreatorAnswer("fr", true), /c’est toi/);
   assert.match(directCreatorAnswer("fr", false), /créé et développé par \*\*Maxime\*\*/);
   assert.notEqual(classifyAiMessage("Qui est Einstein ?").intent, "creator");
@@ -421,6 +424,7 @@ test("The calculator refuses arbitrary code, invalid units, zero divisors and ov
 
 test("Plain arithmetic requests resolve locally with a bounded parser", () => {
   assert.equal(simpleArithmeticReply("Combien font 2 + 2 ?", "fr"), "2 + 2 = 4.");
+  assert.equal(simpleArithmeticReply("Combien font 5 x 5 ?", "fr"), "5 × 5 = 25.");
   assert.equal(simpleArithmeticReply("Calcule (2 + 3) × 4", "fr"), "( 2 + 3 ) × 4 = 20.");
   assert.equal(simpleArithmeticReply("what is 8 / 2?", "en"), "8 / 2 = 4.");
   assert.equal(simpleArithmeticReply("0,1 + 0,2", "fr"), "0.1 + 0.2 = 0,3.");
