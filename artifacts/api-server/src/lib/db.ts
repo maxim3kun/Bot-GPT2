@@ -64,6 +64,7 @@ export interface UserDoc {
 export interface GuildDoc {
   _id: string;
   ttsVoiceId?: string;
+  ttsProvider?: "elevenlabs" | "gilles";
   prefix?: string;
   lang?: string;
   casinoNicknameEnabled?: boolean;
@@ -1540,6 +1541,28 @@ export async function setGuildTtsVoice(guildId: string, voiceId: string | null):
     voiceId === null
       ? { $unset: { ttsVoiceId: "" }, $set: { updatedAt: new Date() } }
       : { $set: { ttsVoiceId: voiceId, updatedAt: new Date() } },
+    { upsert: true },
+  );
+}
+
+export async function getGuildTtsProvider(guildId: string): Promise<"elevenlabs" | "gilles" | null> {
+  if (!guildsCol) throw new Error("MongoDB is unavailable");
+  const guild = await guildsCol.findOne({ _id: guildId });
+  if (guild?.ttsProvider === "elevenlabs" || guild?.ttsProvider === "gilles") return guild.ttsProvider;
+  // Old !voice gilles settings are still meaningful as a local-voice override.
+  return guild?.ttsVoiceId === "gilles" ? "gilles" : null;
+}
+
+export async function setGuildTtsProvider(
+  guildId: string,
+  provider: "elevenlabs" | "gilles" | null,
+): Promise<void> {
+  if (!guildsCol) throw new Error("MongoDB is unavailable");
+  await guildsCol.updateOne(
+    { _id: guildId },
+    provider === null
+      ? { $unset: { ttsProvider: "", ttsVoiceId: "" }, $set: { updatedAt: new Date() } }
+      : { $set: { ttsProvider: provider, updatedAt: new Date() }, $unset: { ttsVoiceId: "" } },
     { upsert: true },
   );
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectVoice, handleBotVoiceSelection, getBotVoice, personaVoiceSelection } from "../src/discord/voice-settings.js";
+import { selectVoice, handleBotVoiceSelection, getBotVoice, getBotTtsProvider, setBotTtsProvider, personaVoiceSelection } from "../src/discord/voice-settings.js";
 import { DEFAULT_VOICE, PiperSynthesizer, PROJECT_ROOT } from "../src/discord/piper-tts.js";
 import { f } from "./fixtures/voice-settings.js";
 import type { Message } from "discord.js";
@@ -109,6 +109,32 @@ test("Voice status names ElevenLabs as primary and Gilles as the automatic fallb
     assert.match(description, /voix clonée ElevenLabs/);
     assert.match(description, /Gilles prend le relais/);
   } finally {
+    if (key === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = key;
+    if (voiceId === undefined) delete process.env.ELEVENLABS_VOICE_ID;
+    else process.env.ELEVENLABS_VOICE_ID = voiceId;
+  }
+});
+
+test("Owner voice setting can choose cloned or local speech per server", async () => {
+  const key = process.env.ELEVENLABS_API_KEY;
+  const voiceId = process.env.ELEVENLABS_VOICE_ID;
+  process.env.ELEVENLABS_API_KEY = "test-secret";
+  process.env.ELEVENLABS_VOICE_ID = "test-voice";
+  try {
+    f.guilds.voiceTest = {};
+    assert.equal(await getBotTtsProvider("voiceTest"), "elevenlabs");
+    await setBotTtsProvider("voiceTest", "gilles");
+    assert.equal(await getBotTtsProvider("voiceTest"), "gilles");
+    await setBotTtsProvider("voiceTest", "elevenlabs");
+    assert.equal(await getBotTtsProvider("voiceTest"), "elevenlabs");
+    await setBotTtsProvider("voiceTest", "default");
+    assert.equal(await getBotTtsProvider("voiceTest"), "elevenlabs");
+    f.fail = true;
+    assert.equal(await getBotTtsProvider("voiceTest"), "gilles");
+  } finally {
+    f.fail = false;
+    delete f.guilds.voiceTest;
     if (key === undefined) delete process.env.ELEVENLABS_API_KEY;
     else process.env.ELEVENLABS_API_KEY = key;
     if (voiceId === undefined) delete process.env.ELEVENLABS_VOICE_ID;

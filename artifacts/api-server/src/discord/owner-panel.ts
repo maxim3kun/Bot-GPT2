@@ -29,6 +29,8 @@ import { getLang } from "./lang-store.js";
 import { getPrefix } from "./prefix-store.js";
 import { COLLECTIVE_MEMORY_USER_ID, conversationMemoryRepository } from "./ai-conversation-store.js";
 import { USER_LANGUAGES, USER_LANG_LABELS } from "./user-lang-store.js";
+import { isElevenLabsConfigured } from "./elevenlabs-tts.js";
+import { getBotTtsProvider, setBotTtsProvider, type BotTtsProviderChoice } from "./voice-settings.js";
 
 type PanelOption = { label: string; value: string; description?: string };
 type ScheduleRepeat = "set" | "daily";
@@ -214,7 +216,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   };
   const showServerActions = async (interaction: MessageComponentInteraction, guild: Guild) => {
     await interaction.update(menuPayload(
-      `🏠 **${guild.name}**\nLangue, préfixe, accueil, annonces planifiées, sélecteur vocal et salon d’alertes. Le bot revérifie sa présence et ses droits avant chaque action.`,
+      `🏠 **${guild.name}**\nLangue, préfixe, accueil, annonces, voix principale et réglages serveur. Le bot revérifie sa présence et ses droits avant chaque action.`,
       selectRow(selectId, "Choisir un réglage serveur", [
         { label: "Langue du serveur", value: "server:language" },
         { label: "Changer le préfixe", value: "server:prefix" },
@@ -226,6 +228,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         { label: "Planifier un message une fois", value: "server:schedule-once" },
         { label: "Planifier un message quotidien", value: "server:schedule-daily" },
         { label: "Annuler un message planifié", value: "server:schedule-cancel" },
+        { label: "Voix principale du bot", value: "server:tts-voice" },
         { label: "Salons du sélecteur vocal", value: "server:voicepicker" },
         { label: "Salon d’alertes administratives", value: "server:admin-channel" },
         { label: "Mémoire collective", value: "server:memory" },
@@ -275,6 +278,27 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       `🔊 **Sélecteur vocal · ${guild.name}**\nChoisis un ou deux salons à proposer. Ne sélectionne pas « Réinitialiser » avec un autre salon.`,
       multiSelectRow(selectId, "Choisir jusqu’à deux salons", options, 2),
     );
+  };
+  const renderTtsVoiceOptions = async (guild: Guild, notice = "") => {
+    const provider = await getBotTtsProvider(guild.id);
+    const providerName = provider === "elevenlabs" ? "ElevenLabs · voix clonée" : "Gilles · voix locale";
+    await update(
+      `${notice ? `${notice}\n\n` : ""}🎙️ **Voix principale · ${guild.name}**\nVoix active : **${providerName}**.${provider === "elevenlabs" ? " Les réponses vocales françaises consomment des crédits ElevenLabs; Gilles sert de secours si l’API échoue." : " Gilles fonctionne localement, sans crédits ElevenLabs."}\n\nLes autres langues restent sur Google TTS.`,
+      selectRow(selectId, "Choisir la voix principale", [
+        {
+          label: "Voix clonée ElevenLabs",
+          value: "server:tts-voice:elevenlabs",
+          description: isElevenLabsConfigured() ? "Consomme des crédits; Gilles prend le relais si besoin" : "Indisponible tant que les variables ne sont pas configurées",
+        },
+        { label: "Gilles, voix locale", value: "server:tts-voice:gilles", description: "Gratuit et disponible localement" },
+        { label: "Réglage par défaut", value: "server:tts-voice:default", description: "ElevenLabs si configuré, sinon Gilles" },
+        { label: "Retour aux réglages serveur", value: "server:menu" },
+      ]),
+    );
+  };
+  const showTtsVoiceOptions = async (interaction: MessageComponentInteraction, guild: Guild) => {
+    await interaction.deferUpdate();
+    await renderTtsVoiceOptions(guild);
   };
   const showChannelOptions = async (interaction: MessageComponentInteraction, guild: Guild, purpose: "welcome" | "schedule" | "admin") => {
     await interaction.deferUpdate();
@@ -466,6 +490,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       { label: "Planifier un message une fois", value: "server:schedule-once" },
       { label: "Planifier un message quotidien", value: "server:schedule-daily" },
       { label: "Annuler un message planifié", value: "server:schedule-cancel" },
+      { label: "Voix principale du bot", value: "server:tts-voice" },
       { label: "Salons du sélecteur vocal", value: "server:voicepicker" },
       { label: "Salon d’alertes administratives", value: "server:admin-channel" },
       { label: "Mémoire collective", value: "server:memory" },
@@ -762,6 +787,23 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
           await showModal(interaction, "server:prefix", selectedGuildId);
         } else if (action === "voicepicker") {
           await showVoicePickerOptions(interaction, guild);
+        } else if (action === "tts-voice") {
+          await showTtsVoiceOptions(interaction, guild);
+        } else if (action.startsWith("tts-voice:")) {
+          await interaction.deferUpdate();
+          const selected = action.slice("tts-voice:".length) as BotTtsProviderChoice;
+          if (selected === "elevenlabs" && !isElevenLabsConfigured()) {
+            await renderTtsVoiceOptions(guild, "⚠️ ElevenLabs n’est pas configuré sur cette instance. Aucun changement n’a été enregistré.");
+            return;
+          }
+          if (!["elevenlabs", "gilles", "default"].includes(selected)) {
+            await renderTtsVoiceOptions(guild, "⚠️ Choix inconnu. Aucun changement n’a été enregistré.");
+            return;
+          }
+          await setBotTtsProvider(guild.id, selected);
+          const provider = await getBotTtsProvider(guild.id);
+          const providerName = provider === "elevenlabs" ? "ElevenLabs" : "Gilles";
+          await renderTtsVoiceOptions(guild, `✅ Voix enregistrée pour **${guild.name}** : **${providerName}**.`);
         } else if (action === "admin-channel") {
           await showChannelOptions(interaction, guild, "admin");
         } else if (action === "memory" || action === "memory-refresh") {

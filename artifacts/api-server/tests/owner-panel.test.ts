@@ -241,10 +241,19 @@ test("selected server menu exposes its existing configuration tools", async () =
   const labels = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.map((option) => option.label);
   assert.ok(labels?.includes("Langue du serveur"));
   assert.ok(labels?.includes("Changer le préfixe"));
+  assert.ok(labels?.includes("Voix principale du bot"));
   assert.ok(labels?.includes("Salons du sélecteur vocal"));
   assert.ok(labels?.includes("Salon d’alertes administratives"));
   assert.ok(labels?.includes("Mémoire collective"));
 
+  await collect(interact(["server:tts-voice"]));
+  const voiceOptions = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.map((option) => option.label);
+  assert.ok(voiceOptions?.includes("Voix clonée ElevenLabs"));
+  assert.ok(voiceOptions?.includes("Gilles, voix locale"));
+  assert.ok(voiceOptions?.includes("Réglage par défaut"));
+  assert.match(edits.at(-1)?.content ?? "", /Voix active/u);
+
+  await collect(interact(["server:menu"]));
   await collect(interact(["server:language"]));
   const languageOptions = edits.at(-1)?.components[0]?.toJSON().components[0]?.options;
   assert.ok(languageOptions?.some((option) => option.value === "server:lang:fr"));

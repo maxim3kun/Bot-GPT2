@@ -111,6 +111,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!voice resume` — mode vocal complet
 - `!subtitles` — active/désactive la transcription
 - La voix clonée ElevenLabs est utilisée pour les réponses vocales en français si `ELEVENLABS_API_KEY` et `ELEVENLABS_VOICE_ID` sont configurés; la voix locale Gilles prend automatiquement le relais en cas d’erreur. Les autres langues conservent Google TTS. Les personas avec une voix explicite gardent leur réglage.
+- Dans `!admin` → Réglages serveur → Voix principale du bot, le propriétaire choisit par serveur ElevenLabs, Gilles ou le réglage par défaut. Le panneau précise si la sélection ElevenLabs consomme des crédits et refuse de l’activer si la clé ou l’ID de voix manque.
 - Après `!voice chat on`, dire « MaximeGPT » appelle directement le bot, même pendant une réponse. Une intervention vocale coupe la lecture en cours; pendant cette interruption, le bot ne répond que si la phrase lui est directement adressée.
 
 ### IA & Bataille

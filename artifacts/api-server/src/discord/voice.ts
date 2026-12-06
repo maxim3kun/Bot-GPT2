@@ -27,7 +27,7 @@ import prism from "prism-media";
 import { logger } from "../lib/logger";
 import { piper, DEFAULT_VOICE, isVoiceId } from "./piper-tts.js";
 import { isElevenLabsConfigured, synthesizeElevenLabsFrench } from "./elevenlabs-tts.js";
-import { getBotVoice } from "./voice-settings.js";
+import { getBotTtsProvider, getBotVoice } from "./voice-settings.js";
 import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText } from "./voice-audio-policy.js";
 import { recordModuleSuccess, recordModuleFailureState } from "./module-technician.js";
 import { getConsent, requireConsent } from "./ai-consent.js";
@@ -81,10 +81,10 @@ export async function textToSpeech(text: string, lang = "en"): Promise<Buffer> {
 const speakingGuilds = new Set<string>();
 const INTERRUPTION_PCM_THRESHOLD_BYTES = 16_000;
 const activeVoiceReplies = new Map<string, AbortController>();
-async function speechAudio(text: string, lang: string, voice: string, usePrimaryVoice = true): Promise<Buffer> {
+async function speechAudio(text: string, lang: string, voice: string, useElevenLabs = true): Promise<Buffer> {
   // The curated local models are French. Preserve existing multilingual speech.
   if (!/^fr(?:[-_]|$)/i.test(lang)) return textToSpeech(text, lang);
-  if (usePrimaryVoice && isElevenLabsConfigured()) {
+  if (useElevenLabs && isElevenLabsConfigured()) {
     try {
       const audio = await synthesizeElevenLabsFrench(text);
       recordModuleSuccess("feature:elevenlabs");
@@ -1004,7 +1004,10 @@ export async function speakText(
     }
 
     const selected = isVoiceId(voiceId) ? voiceId : await getBotVoice(guildId).catch(() => DEFAULT_VOICE);
-    const audio = await speechAudio(spokenText, lang, selected, voiceId === undefined);
+    const provider = voiceId === undefined
+      ? await getBotTtsProvider(guildId).catch(() => isElevenLabsConfigured() ? "elevenlabs" : "gilles")
+      : "gilles";
+    const audio = await speechAudio(spokenText, lang, selected, provider === "elevenlabs");
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     const mouthLevels = await decodeSpeechMouthLevels(guildId, audio);
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
@@ -1037,7 +1040,8 @@ export async function synthesizeActivitySpeech(
   const spokenText = sanitizeSpeechText(text);
   if (!spokenText || spokenText.length > 1_500) throw new Error("invalid_activity_speech");
   const voice = await getBotVoice(guildId).catch(() => DEFAULT_VOICE);
-  return speechAudio(spokenText, lang, voice);
+  const provider = await getBotTtsProvider(guildId).catch(() => isElevenLabsConfigured() ? "elevenlabs" : "gilles");
+  return speechAudio(spokenText, lang, voice, provider === "elevenlabs");
 }
 
 export async function synthesizePublicLiveSpeech(text: string, lang = "fr"): Promise<Buffer> {

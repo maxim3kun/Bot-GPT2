@@ -83,7 +83,7 @@ const stubs = {
   "logger.js": `export const logger = { info() {}, warn() {}, error() {}, debug() {} };`,
   "piper-tts.js": `export const piper = { synthesize: async () => Buffer.from("audio") }; export const DEFAULT_VOICE = "siwis"; export const isVoiceId = () => true;`,
   "elevenlabs-tts.js": `export const isElevenLabsConfigured = () => true; export const synthesizeElevenLabsFrench = async () => { throw Error("Simulated ElevenLabs outage"); };`,
-  "voice-settings.js": `export const getBotVoice = async () => "siwis";`,
+  "voice-settings.js": `export const getBotVoice = async () => "siwis"; export const getBotTtsProvider = async () => "elevenlabs";`,
   "module-technician.js": `export const recordModuleSuccess = () => {}; export const recordModuleFailureState = () => {};`,
   "ai-consent.js": `
     export const getConsent = async () => fixture.consent;

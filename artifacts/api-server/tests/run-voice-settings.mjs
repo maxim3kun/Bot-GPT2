@@ -8,6 +8,8 @@ const stubs = {
   "db.js": `
     export const getGuildDoc=async id=>f.guilds[id]??null;
     export const setGuildTtsVoice=async(id,voice)=>{if(f.fail)throw Error("DB unavailable");f.writes++;f.guilds[id]={ttsVoiceId:voice};};
+    export const getGuildTtsProvider=async id=>{if(f.fail)throw Error("DB unavailable");return f.guilds[id]?.ttsProvider??null;};
+    export const setGuildTtsProvider=async(id,provider)=>{if(f.fail)throw Error("DB unavailable");f.writes++;if(provider)f.guilds[id]={...f.guilds[id],ttsProvider:provider};else{delete f.guilds[id]?.ttsProvider;delete f.guilds[id]?.ttsVoiceId;}};
     export const getAiPersona=async id=>f.personas[id]??null;
     export const saveAiPersona=async p=>{if(f.fail)throw Error("DB unavailable");f.writes++;f.personas[p.id]={...p};};
   `,

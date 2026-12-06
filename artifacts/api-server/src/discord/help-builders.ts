@@ -1561,7 +1561,7 @@ export async function sendAdminGuide(message: Message, prefix = "!", language: H
     })
     .addFields({
       name: language === "fr" ? "Voix du bot" : "Bot voice",
-      value: `\`${p}voice status\` · \`${p}voice gilles\`\n${language === "fr" ? "Gilles, voix masculine, pour MaximeGPT. SIWIS reste disponible pour les personas." : "Gilles, male voice, for MaximeGPT. SIWIS remains available for personas."}`,
+      value: `\`${p}voice status\` · \`${p}voice gilles|elevenlabs|default\`\n${language === "fr" ? "Choisis la voix française principale; les administrateurs peuvent aussi la régler par serveur dans !admin. SIWIS reste disponible pour les personas." : "Choose the primary French voice; admins can also set it per server in !admin. SIWIS remains available for personas."}`,
     }, {
       name: language === "fr" ? "Mémoire commune du serveur" : "Shared server memory",
       value: `\`${p}ai server remember <information>\` · @bot “mémorise pour le serveur que …” · \`${p}ai server memory auto on|off\` · \`${p}ai server memory\` · \`${p}ai server forget\``,
