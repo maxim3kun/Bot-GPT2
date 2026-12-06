@@ -1,3 +1,5 @@
+import { leadingVoiceWakeWord, voiceWakeWordMatch } from "./voice-audio-policy.js";
+
 export interface WhisperVerboseSegment {
   text?: unknown;
   avg_logprob?: unknown;
@@ -57,5 +59,10 @@ export function parseWhisperVerboseTranscript(value: unknown): string | null {
   const text = usableSegments
     .map((segment) => (segment.text as string).trim())
     .join(" ");
-  return normalizeTranscript(text) || null;
+  const normalizedText = normalizeTranscript(text);
+  const leadingWakeWord = leadingVoiceWakeWord(fullText);
+  if (leadingWakeWord && !voiceWakeWordMatch(normalizedText)) {
+    return normalizeTranscript(`${leadingWakeWord} ${normalizedText}`) || null;
+  }
+  return normalizedText || null;
 }

@@ -60,7 +60,7 @@ test("Voice chat joins the member's channel directly when the bot is not connect
   assert.equal(fixture.joinCalls, 1);
   assert.equal(fixture.connection.joinConfig.channelId, "voice");
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1);
-  assert.equal(fixture.playerPlayCount, 1, "ambient bed begins after explicit voice opt-in");
+  assert.equal(fixture.playerPlayCount, 0, "idle voice chat stays silent");
   assert.match(x.replies[0], /Chat vocal activé dans Test Voice/);
   assert.match(x.replies[0], /MaximeGPT/);
   await disableVoiceChat(x.message);
@@ -81,7 +81,7 @@ test("Voice-chat opt-in reuses an active radio connection without stopping playb
   assert.equal(fixture.subscriptions, subscriptionsBefore);
   assert.equal(fixture.radioStates.has(x.message.guildId), true);
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1);
-  assert.equal(fixture.playerPlayCount, 0, "ambient bed never replaces radio playback");
+  assert.equal(fixture.playerPlayCount, 0, "voice chat does not add background audio over radio");
   await disableVoiceChat(x.message);
 });
 
@@ -124,7 +124,7 @@ test("Voice controls recognize stop and explicitly requested radio stations", ()
 });
 
 test("Voice input needs a wake phrase or clear direct request", () => {
-  assert.equal(VOICE_END_OF_SPEECH_MS, 1_500);
+  assert.equal(VOICE_END_OF_SPEECH_MS, 1_000);
   assert.deepEqual(prepareVoiceInput("MaximeGPT, tu peux m'aider ?"), {
     transcript: "tu peux m'aider ?",
     wakeWordDetected: true,
@@ -137,10 +137,23 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     directlyAddressed: true,
     shouldProcess: true,
   });
+  for (const text of [
+    "MaximeGPT4, tu peux m'aider ?",
+    "Maxime, GPT, quelle heure est-il ?",
+    "Maxim GPT, quelle heure est-il ?",
+    "Salut Maxime GPT 4, réponds-moi.",
+  ]) {
+    const prepared = prepareVoiceInput(text);
+    assert.equal(prepared.wakeWordDetected, true, text);
+    assert.equal(prepared.shouldProcess, true, text);
+    assert.doesNotMatch(prepared.transcript, /maxime/i, text);
+  }
+  assert.equal(prepareVoiceInput("Salut Maxime, GPT4, réponds-moi.").transcript, "réponds-moi.");
   assert.equal(prepareVoiceInput("Hey bot, réponds-moi").shouldProcess, true);
   assert.equal(prepareVoiceInput("Tu peux me dire l'heure ?").shouldProcess, true);
   assert.equal(prepareVoiceInput("Can you help me?").shouldProcess, true);
   assert.equal(prepareVoiceInput("On parlait du match hier").shouldProcess, false);
+  assert.equal(prepareVoiceInput("On parlait de MaximeGPT hier").shouldProcess, false);
   assert.equal(prepareVoiceInput("Maxime était au match").wakeWordDetected, false);
   assert.deepEqual(prepareVoiceInput("MaximeGPT"), {
     transcript: "",
@@ -166,7 +179,14 @@ test("Whisper confidence metadata removes low-confidence and silence-like segmen
       { text: "MaximeGPT répond.", avg_logprob: -1.4, no_speech_prob: 0.87, compression_ratio: 1.2 },
       { text: "Bonjour.", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 },
     ],
-  }), "Bonjour.");
+  }), "MaximeGPT Bonjour.");
+  assert.equal(parseWhisperVerboseTranscript({
+    text: "MaximeGPT4, quelle heure est-il ?",
+    segments: [
+      { text: "MaximeGPT4,", avg_logprob: -1.4, no_speech_prob: 0.87, compression_ratio: 1.2 },
+      { text: "quelle heure est-il ?", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 },
+    ],
+  }), "MaximeGPT4 quelle heure est-il?");
   assert.equal(parseWhisperVerboseTranscript({ text: "Bonjour.", segments: [] }), "Bonjour.");
 });
 
@@ -298,15 +318,15 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     setVoiceChatTurnHandler(async context => { turns.push(context); return true; });
     await joinVoice(x.message);
     assert.equal(await enableVoiceChat(x.message), true);
-    assert.equal(fixture.playerPlayCount, 1, "the ambient bed starts only after opt-in");
+    assert.equal(fixture.playerPlayCount, 0, "voice chat stays silent between replies");
     fixture.connection.receiver.speaking.emit("start", "member");
     await nextTick();
-    assert.equal(fixture.playerStopCount, 1, "the ambient bed pauses while a member speaks");
+    assert.equal(fixture.playerStopCount, 0, "voice chat does not start audio before a reply");
     fixture.decoder.emit("data", Buffer.alloc(288_000));
     fixture.decoder.emit("end");
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(turns.length, 1);
-    assert.equal(fixture.playerPlayCount, 2, "the ambient bed resumes after the voice turn");
+    assert.equal(fixture.playerPlayCount, 0, "voice chat does not add audio after a reply");
     assert.equal(turns[0].transcript, "Est-ce qu'il pleut?");
     assert.equal(turns[0].userId, "member");
     assert.deepEqual(Object.keys(turns[0]).sort(), ["guildId", "message", "transcript", "userId"]);

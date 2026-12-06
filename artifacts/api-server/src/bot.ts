@@ -777,7 +777,9 @@ export function startBot(): void {
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
-        max_completion_tokens: isRecipeRequest(prompt) && !multiIntent ? 180 : 900,
+        max_completion_tokens: isRecipeRequest(prompt) && !multiIntent
+          ? 180
+          : commandOptions.voiceInput ? (shouldSearch ? 480 : 320) : 900,
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
         verifiedFacts: timeContext ? [timeContext] : [],
@@ -865,9 +867,16 @@ export function startBot(): void {
   let voiceTurnSequence = 0;
   setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage }) => {
     const language = getEffectiveLanguage(guildId, userId);
-    if (!await requireConsent(contextMessage, language) || await getConsent(userId) !== "accepted") return false;
     const voiceInput = prepareVoiceInput(transcript);
     const voicePrompt = voiceInput.transcript;
+    const availableVoiceStations = [
+      ...Object.entries(RADIO_STATIONS).map(([key, station]) => ({ key, name: station.name })),
+      ...Array.from(customStations.entries()).map(([key, station]) => ({ key, name: station.name })),
+    ];
+    const requestedStation = spokenRadioStationCommand(voicePrompt, availableVoiceStations);
+    if (!voiceInput.shouldProcess && !isSpokenStopCommand(voicePrompt) && !requestedStation) return true;
+
+    if (!await requireConsent(contextMessage, language) || await getConsent(userId) !== "accepted") return false;
 
     const block = checkCommandBlock(userId);
     if (block.blocked) {
@@ -896,17 +905,11 @@ export function startBot(): void {
       interruptVoiceReply(guildId);
       return true;
     }
-    const requestedStation = spokenRadioStationCommand(voicePrompt, [
-      ...Object.entries(RADIO_STATIONS).map(([key, station]) => ({ key, name: station.name })),
-      ...Array.from(customStations.entries()).map(([key, station]) => ({ key, name: station.name })),
-    ]);
     if (requestedStation) {
       interruptVoiceReply(guildId);
       await playRadio(contextMessage, requestedStation);
       return true;
     }
-    if (!voiceInput.shouldProcess) return true;
-
     if (!openai) {
       await (contextMessage.channel as import("discord.js").TextChannel).send(
         "Les réponses IA ne sont pas configurées. Ta voix ne sera plus écoutée.",

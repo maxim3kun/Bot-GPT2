@@ -1,5 +1,8 @@
 export const RADIO_DUCK_VOLUME = 0.22;
-export const VOICE_END_OF_SPEECH_MS = 1_500;
+export const VOICE_END_OF_SPEECH_MS = 1_000;
+
+const VOICE_WAKE_WORD_PATTERN =
+  /(?<![\p{Letter}\p{Number}])maxime?[\s,;:.!?-]*g[\s,;:.!?-]*p[\s,;:.!?-]*t(?:[\s,;:.!?-]*4)?(?![\p{Letter}\p{Number}])/iu;
 
 export function isVoiceOperationalError(text: string): boolean {
   return /^\s*(?:⚠️|❌|⛔)/u.test(text)
@@ -24,11 +27,24 @@ export interface PreparedVoiceInput {
   shouldProcess: boolean;
 }
 
+export function voiceWakeWordMatch(text: string): string | null {
+  return text.match(VOICE_WAKE_WORD_PATTERN)?.[0] ?? null;
+}
+
+export function leadingVoiceWakeWord(text: string): string | null {
+  const wakeWord = voiceWakeWordMatch(text);
+  if (!wakeWord) return null;
+  const prefix = text.slice(0, text.indexOf(wakeWord)).trim();
+  return prefix === "" || /^(?:hey|hi|eh|salut|yo)[,;:.!?-]*$/iu.test(prefix) ? wakeWord : null;
+}
+
 export function prepareVoiceInput(text: string): PreparedVoiceInput {
-  const wakeWordPattern = /(?<![\p{Letter}\p{Number}])maxime[\s.-]*(?:g[\s.-]*p[\s.-]*t)(?![\p{Letter}\p{Number}])/iu;
-  const wakeWordDetected = wakeWordPattern.test(text);
-  const transcript = text
-    .replace(wakeWordPattern, " ")
+  const wakeWord = leadingVoiceWakeWord(text);
+  const wakeWordDetected = Boolean(wakeWord);
+  const wakeWordIndex = wakeWord ? text.indexOf(wakeWord) : -1;
+  const transcript = (wakeWordIndex >= 0
+    ? text.slice(wakeWordIndex + wakeWord!.length)
+    : text)
     .replace(/\s+([,;:.])/gu, "$1")
     .replace(/^[\s,;:!?-]+/gu, "")
     .replace(/[,;:]\s*[!?]+\s*$/gu, "")

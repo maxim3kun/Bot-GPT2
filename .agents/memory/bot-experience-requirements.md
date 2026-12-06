@@ -51,6 +51,12 @@ The user runs the bot on Railway.
 
 **How to apply:** Prepare runtime dependencies and voice models for Railway rather than assuming that a successful local Replit experiment is installed on the deployed bot.
 
+Voice chat should respond reliably when a member says “MaximeGPT” and continues with a question, without a long wait.
+
+**Why:** The user reported that the bot was slow and often failed to recognize a wake word followed by a question.
+
+**How to apply:** Handle common Whisper punctuation/name variants, preserve a clear leading wake word if only that segment is marked low-confidence, and keep end-of-speech delay short without weakening consent checks.
+
 MaximeGPT must use masculine Gilles for French speech; ignore legacy server voice choices, and keep SIWIS available only to personas. Other-language TTS must be clearly identified because its voice gender is not guaranteed.
 
 **Why:** The user asked for a male bot voice while allowing persona-specific voices.
