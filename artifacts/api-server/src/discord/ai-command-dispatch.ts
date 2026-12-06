@@ -34,6 +34,7 @@ const parameters = new Map<string, { promptId: string; expires: number; paramete
 export interface CommandOptions {
   personaId?: string;
   voiceInput?: boolean;
+  voiceInterruption?: boolean;
   voiceReply?: (text: string) => Promise<void>;
 }
 const scopeKey = (m: Message, options: CommandOptions = {}) => JSON.stringify([m.guildId, m.channelId, m.author.id, options.personaId ?? "bot"]);

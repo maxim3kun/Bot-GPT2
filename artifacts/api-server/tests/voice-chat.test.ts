@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
-import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
+import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
 import { parseWhisperVerboseTranscript } from "../src/discord/voice-transcription-policy.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
@@ -185,6 +185,25 @@ test("Voice follow-ups stay in context briefly and then require a fresh call", (
   assert.equal(isVoiceConversationFollowUp(startedAt, startedAt + 120_001), false);
   assert.equal(isVoiceConversationFollowUp(undefined, startedAt), false);
   assert.equal(isVoiceConversationFollowUp(startedAt, startedAt - 1), false);
+});
+
+test("Any clearly spoken question may address the bot without its wake word", () => {
+  for (const question of [
+    "Comment ça va ?",
+    "Et après ?",
+    "Tu en penses quoi",
+    "What time is it",
+    "¿Qué hora es?",
+  ]) {
+    assert.equal(isVoiceQuestion(question), true, question);
+  }
+  for (const statement of [
+    "Je vais bien.",
+    "On parlait du match hier.",
+    "Maxime était au match.",
+  ]) {
+    assert.equal(isVoiceQuestion(statement), false, statement);
+  }
 });
 
 test("Whisper confidence metadata removes low-confidence and silence-like segments", () => {

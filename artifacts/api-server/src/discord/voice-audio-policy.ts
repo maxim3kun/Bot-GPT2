@@ -8,6 +8,8 @@ const VOICE_NAME_PATTERN =
   /(?<![\p{Letter}\p{Number}])(?:maxime?|massime)(?:[\s,;:.!?-]*(?:g[\s,;:.!?-]*p[\s,;:.!?-]*[td](?:[\s,;:.!?-]*4)?|duquette))?(?![\p{Letter}\p{Number}])/iu;
 const QUESTION_START_PATTERN =
   /^(?:(?:est[\s-]ce\s+que|qu\s+est[\s-]ce\s+que|peux[\s-]tu|pourrais[\s-]tu|sais[\s-]tu|tu\s+peux|tu\s+pourrais|dis\s+moi|explique\s+moi|raconte\s+moi|aide\s+moi|donne\s+moi|cherche\s+moi|tell\s+me|help\s+me|show\s+me|find\s+me|où|quand|comment|pourquoi|qui|que|quoi|quel(?:le)?s?|combien|what|when|where|why|who|whom|whose|which|how|can\s+you|could\s+you|would\s+you|do\s+you|does\s+it|is\s+it|are\s+you|qué|cuándo|dónde|por\s+qué|quién|cuál(?:es)?|cómo|cuánto(?:s)?|puedes|sabes)\b)/iu;
+const QUESTION_END_PATTERN =
+  /\b(?:quoi|qui|où|quand|comment|pourquoi|lequel|laquelle|lesquels|lesquelles|combien|what|when|where|why|who|whom|whose|which|how|qué|cuándo|dónde|quién|cuál|cuáles|cómo|cuánto|cuántos|cuánta|cuántas)\s*[.!?؟]*$/iu;
 
 export function isVoiceOperationalError(text: string): boolean {
   return /^\s*(?:⚠️|❌|⛔)/u.test(text)
@@ -38,6 +40,11 @@ export function voiceWakeWordMatch(text: string): string | null {
 
 function isQuestionLike(text: string): boolean {
   return /[?؟]\s*$/u.test(text.trim()) || QUESTION_START_PATTERN.test(normalizeVoiceCommand(text));
+}
+
+export function isVoiceQuestion(text: string): boolean {
+  const normalized = normalizeVoiceCommand(text);
+  return isQuestionLike(text) || QUESTION_END_PATTERN.test(normalized);
 }
 
 function removeMatchedName(text: string, match: string): string {

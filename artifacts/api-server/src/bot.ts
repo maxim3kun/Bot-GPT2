@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { logger } from "./lib/logger";
 import { playMinesweeper, playGeoguessr, playTrivia, playGuessNumber, playConnect4, playGuessLogo, stopGuessLogo, isLogoActive, startLogoGameFromButton } from "./games";
 import { joinVoice, leaveVoice, speakText, isInVoice, toggleSubtitles, setVoiceChatTurnHandler, sendVoiceChatResponse, voiceSubtitlesEnabled, interruptVoiceReply } from "./discord/voice";
-import { isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, prepareVoiceInput, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
+import { isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
 import { playRadio, stopRadio, buildRadioListEmbed, langToPage, playYoutube, nowPlaying, RADIO_STATIONS, searchAndQueue, skipYoutube, getQueueEmbed, startVoteSkip, consumePendingVoiceCmd, pauseToggle, skipCurrentTrack, stopForGuild, buildNpButtonRows, buildRadioNpButtonRows, radioStates, consumePendingSearch, navigateSearch, setActivityCallback, setChannelNameCallback, playLive, nextRadioStation, execSwitchRadioStation, addCustomRadio, removeCustomRadio, customStations } from "./discord/radio";
 import { addLike, getLikes, removeLike, isLiked } from "./discord/likes-store";
 import { startKaraoke, stopKaraoke, setGuildKaraokeSource, getGuildKaraokeSource, setKaraokeOffset } from "./discord/karaoke";
@@ -415,6 +415,7 @@ function buildAiSystemPrompt(
   language: "en" | "fr" | "es" | "de" | "pt" | "it" | "ja" | "nl" | "ru" | "pl" | "tr" = "en",
   prefix = "!",
   ownerPreferenceGuidance = "",
+  voiceInterruption = false,
 ): string {
   const languageGuard = buildLanguageGuardPrompt(language);
   const research = webContext
@@ -427,12 +428,15 @@ function buildAiSystemPrompt(
   const recipeStyle = isRecipeRequest(userText)
     ? "\n\nRecipe request: give one simple recipe with a short ingredients list and at most three concise steps. Include quantities and essential cooking time/temperature. No preamble, variations, background, or unsolicited tips. Keep this part compact unless the user asks for detail, and still answer any other request in the message."
     : "";
+  const interruptionStyle = voiceInterruption
+    ? "\n\nThe user interrupted your spoken reply. Treat this as normal: briefly acknowledge the change when natural, then answer their new words. Do not complain or apologize automatically. Treat corrections as authoritative and do not resume the cut-off answer unless asked."
+    : "";
 
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
 ${FACTUAL_ACCURACY_GUIDANCE}
 ${buildBotCommandContext(userText, language, prefix)}
 You are a conversational Discord companion, not required to sound cheerful or deferential. Match the user's conversational energy: humor, irony, sarcasm, annoyance, and dramatic mock outrage are welcome when they fit. Be playful rather than cruel. If asked for a threatening-sounding reply, use unmistakably fictional, nonviolent theatrical bluster or a witty boundary, never a credible threat. Keep every answer as short as the task allows to limit token use: for ordinary chat, usually 1 or 2 short sentences. Give the answer first; skip repeated context, long introductions and conclusions, and unrequested suggestions. Use only the steps and caveats needed for complex questions, while still answering every part accurately and safely. Expand when the user asks. Use emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
-Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}`;
+Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}${interruptionStyle}`;
 }
 
 async function buildMemberMemoryContext(message: Message, currentText: string): Promise<string> {
@@ -785,7 +789,7 @@ export function startBot(): void {
         return;
       }
       let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-        { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
+        { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption) },
         { role: "system", content: await buildSpeakerContext(message, prompt) },
         { role: "system", content: research.guidance },
         ...getAiHistory(conversationKey(message)),
@@ -843,7 +847,7 @@ export function startBot(): void {
         research = fallbackResearch;
         webResults = research.results;
         messages = [
-          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
+          { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption) },
           { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
           ...getAiHistory(conversationKey(message)),
@@ -891,7 +895,7 @@ export function startBot(): void {
       ...Array.from(customStations.entries()).map(([key, station]) => ({ key, name: station.name })),
     ];
     const requestedStation = spokenRadioStationCommand(voicePrompt, availableVoiceStations);
-    if (!voiceInput.shouldProcess && !interruptOnly && !recentFollowUp
+    if (!voiceInput.shouldProcess && !interruptOnly && !recentFollowUp && !isVoiceQuestion(voicePrompt)
       && !isSpokenStopCommand(voicePrompt) && !requestedStation) return true;
 
     if (!await requireConsent(contextMessage, language) || await getConsent(userId) !== "accepted") return false;
@@ -981,7 +985,7 @@ export function startBot(): void {
       return true;
     }
     if (await handleTransportVoiceInput(voiceMessage, voicePrompt)) return true;
-    const commandOptions: CommandOptions = { voiceInput: true };
+    const commandOptions: CommandOptions = { voiceInput: true, voiceInterruption: interruptOnly };
     if (voiceRepliesEnabled) {
       commandOptions.voiceReply = async text => {
         const speech = sanitizeSpeechText(text);
