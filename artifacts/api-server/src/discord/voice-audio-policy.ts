@@ -2,7 +2,7 @@ export const RADIO_DUCK_VOLUME = 0.22;
 export const VOICE_END_OF_SPEECH_MS = 1_000;
 
 const VOICE_WAKE_WORD_PATTERN =
-  /(?<![\p{Letter}\p{Number}])maxime?[\s,;:.!?-]*g[\s,;:.!?-]*p[\s,;:.!?-]*t(?:[\s,;:.!?-]*4)?(?![\p{Letter}\p{Number}])/iu;
+  /(?<![\p{Letter}\p{Number}])maxime?[\s,;:.!?-]*g[\s,;:.!?-]*p[\s,;:.!?-]*[td](?:[\s,;:.!?-]*4)?(?![\p{Letter}\p{Number}])/iu;
 
 export function isVoiceOperationalError(text: string): boolean {
   return /^\s*(?:⚠️|❌|⛔)/u.test(text)
