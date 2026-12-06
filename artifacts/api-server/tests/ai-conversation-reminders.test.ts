@@ -600,6 +600,16 @@ test("Natural agenda requests can set several custom alerts and keep them out of
   if (parsed.kind !== "ready") return;
   assert.equal(parsed.title, "my appointment with Yomi");
   assert.deepEqual(parsed.reminderOffsetsMs, [2 * 60 * 60_000, 15 * 60_000]);
+
+  const french = parseConversationAgendaEvent(
+    "Mets dans mon agenda rendez-vous chez le dentiste le 12/06/2027 à 15h, rappels 2 heures avant et 15 minutes avant.",
+    Date.parse("2026-12-04T12:00:00.000Z"),
+    "Europe/Paris",
+  );
+  assert.equal(french.kind, "ready");
+  if (french.kind !== "ready") return;
+  assert.equal(french.title, "rendez-vous chez le dentiste");
+  assert.deepEqual(french.reminderOffsetsMs, [2 * 60 * 60_000, 15 * 60_000]);
 });
 
 test("A saved conversation reminder is private, user-owned and scheduled at the exact instant", async () => {

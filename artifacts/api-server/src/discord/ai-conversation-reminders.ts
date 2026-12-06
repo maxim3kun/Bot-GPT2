@@ -239,11 +239,11 @@ function requestedAgendaReminderOffsets(text: string): { offsets: number[]; matc
     matches.push(match);
   };
 
-  const durationPattern = /\b(\d{1,3})\s*(minutes?|mins?|min|m|hours?|hrs?|h|days?|d[ií]as?|d)\s*(avant|before|antes)\b/gi;
+  const durationPattern = /\b(\d{1,3})\s*(minutes?|minutos?|mins?|min|m|hours?|heures?|horas?|hrs?|h|days?|jours?|d[ií]as?|d)\s*(avant|before|antes)\b/gi;
   for (const match of text.matchAll(durationPattern)) {
     const amount = Number(match[1]);
     const unitText = match[2]!.toLowerCase();
-    const unit = /^(?:m|min)/.test(unitText) ? "m" : /^(?:h|hour|hr)/.test(unitText) ? "h" : "d";
+    const unit = /^(?:m|min)/.test(unitText) ? "m" : /^(?:h|hour|heure|hora|hr)/.test(unitText) ? "h" : "d";
     const duration = parseDurationMs(`${amount}${unit}`, true);
     if (duration !== null && match[0]) add(duration, match[0]);
   }
@@ -264,6 +264,7 @@ function requestedAgendaReminderOffsets(text: string): { offsets: number[]; matc
 function cleanAgendaEventTitle(text: string, dateMatch?: string, timeMatch?: string, reminderMatches: string[] = []): string {
   let title = text.replace(explicitAgendaEventPattern, " ");
   title = title.replace(explicitReminderPattern, " ");
+  title = title.replace(/\b(?:rappelle[-\s]+moi|remind\s+me|notify\s+me)\b/gi, " ");
   for (const match of [dateMatch, timeMatch, ...reminderMatches]) {
     if (match) title = title.replace(match, " ");
   }
@@ -272,7 +273,8 @@ function cleanAgendaEventTitle(text: string, dateMatch?: string, timeMatch?: str
     .replace(/\b(?:rappels?|alertes?|reminders?|alerts?|recordatorios?|alarmas?)\b/gi, " ")
     .replace(/\b(?:demain|tomorrow|aujourd['’]hui|today)\b/gi, " ")
     .replace(/^\s*(?:pour\s+le|pour|le|for|on)\s+/i, "")
-    .replace(/(?:\s+\b(?:and|et|y|also|avec|with)\b\s*)+$/i, " ")
+    .replace(/(?:[\s,;:.-]*\b(?:and|et|y|also|avec|with|con|también|tambien)\b[\s,;:.-]*)+$/i, " ")
+    .replace(/\b(?:at|on|à|le|for|pour)\s*[,;:]?\s*$/i, " ")
     .replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, "")
     .replace(/\s+/g, " ")
     .trim()

@@ -411,8 +411,10 @@ export async function researchForTurn(
   if (isGameRating) {
     results = results.filter((result) => {
       const content = `${result.title}\n${result.snippet}\n${result.content ?? ""}`;
-      return /\b(?:gta\s*(?:6|vi)|grand theft auto\s*(?:6|vi))\b/i.test(content)
-        && /\b(?:metacritic|opencritic|review|reviews|score|rating|ratings|critic|critics|note|avis)\b/i.test(content);
+      const hasGameContext = /\b(?:gta\s*(?:6|vi)|grand theft auto\s*(?:6|vi))\b/i.test(content);
+      const hasRatingContext = /\b(?:metacritic|opencritic|metascore|critic score|user score|review score|rating|note|avis)\b/i.test(content);
+      const hasVisibleScore = /\b(?:metascore|score|rating|note|avis)\b[\s:=-]{0,12}\d{1,3}(?:\.\d+)?(?:\s*\/\s*(?:10|100))?|\b\d{1,3}(?:\.\d+)?\s*\/\s*(?:10|100)\b/i.test(content);
+      return hasGameContext && hasRatingContext && hasVisibleScore;
     });
   }
   if (isGameOverview) {

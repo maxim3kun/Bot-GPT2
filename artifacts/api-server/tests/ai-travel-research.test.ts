@@ -51,7 +51,7 @@ test("GTA VI rating requests search critic-score sources instead of guessing a r
         title: "Grand Theft Auto VI Reviews - Metacritic",
         url: "https://www.metacritic.com/game/grand-theft-auto-vi/",
         snippet: "GTA VI Metascore critic reviews and user ratings.",
-        content: "GTA VI Metascore critic review score. ".repeat(10),
+        content: "GTA VI Metascore critic review score: 87/100. ".repeat(10),
       }];
     },
   );
