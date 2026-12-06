@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
-import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand } from "../src/discord/voice-audio-policy.js";
+import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS } from "../src/discord/voice-audio-policy.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
 function makeMessage(guildId = "guild") {
@@ -47,6 +47,7 @@ test("Joining a voice channel does not start listening until a member opts in", 
   fixture.connection.emit("ready");
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 0);
   assert.equal(fixture.subscriptions, 0);
+  assert.equal(fixture.playerPlayCount, 0);
   assert.equal(voiceSubtitlesEnabled("no-auto-listen"), false);
   assert.match(x.replies[0], /désactivée/);
 });
@@ -58,7 +59,9 @@ test("Voice chat joins the member's channel directly when the bot is not connect
   assert.equal(fixture.joinCalls, 1);
   assert.equal(fixture.connection.joinConfig.channelId, "voice");
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1);
+  assert.equal(fixture.playerPlayCount, 1, "ambient bed begins after explicit voice opt-in");
   assert.match(x.replies[0], /Chat vocal activé dans Test Voice/);
+  assert.match(x.replies[0], /MaximeGPT/);
   await disableVoiceChat(x.message);
 });
 
@@ -77,6 +80,7 @@ test("Voice-chat opt-in reuses an active radio connection without stopping playb
   assert.equal(fixture.subscriptions, subscriptionsBefore);
   assert.equal(fixture.radioStates.has(x.message.guildId), true);
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1);
+  assert.equal(fixture.playerPlayCount, 0, "ambient bed never replaces radio playback");
   await disableVoiceChat(x.message);
 });
 
@@ -119,6 +123,7 @@ test("Voice controls recognize stop and explicitly requested radio stations", ()
 });
 
 test("Voice input needs a wake phrase or clear direct request", () => {
+  assert.equal(VOICE_END_OF_SPEECH_MS, 1_000);
   assert.deepEqual(prepareVoiceInput("MaximeGPT, tu peux m'aider ?"), {
     transcript: "tu peux m'aider ?",
     wakeWordDetected: true,
@@ -256,12 +261,15 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     setVoiceChatTurnHandler(async context => { turns.push(context); return true; });
     await joinVoice(x.message);
     assert.equal(await enableVoiceChat(x.message), true);
+    assert.equal(fixture.playerPlayCount, 1, "the ambient bed starts only after opt-in");
     fixture.connection.receiver.speaking.emit("start", "member");
     await nextTick();
+    assert.equal(fixture.playerStopCount, 1, "the ambient bed pauses while a member speaks");
     fixture.decoder.emit("data", Buffer.alloc(288_000));
     fixture.decoder.emit("end");
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(turns.length, 1);
+    assert.equal(fixture.playerPlayCount, 2, "the ambient bed resumes after the voice turn");
     assert.equal(turns[0].transcript, "Est-ce qu'il pleut ?");
     assert.equal(turns[0].userId, "member");
     assert.deepEqual(Object.keys(turns[0]).sort(), ["guildId", "message", "transcript", "userId"]);

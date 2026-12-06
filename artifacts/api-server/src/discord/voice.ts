@@ -28,7 +28,9 @@ import { logger } from "../lib/logger";
 import { piper, DEFAULT_VOICE, isVoiceId } from "./piper-tts.js";
 import { isElevenLabsConfigured, synthesizeElevenLabsFrench } from "./elevenlabs-tts.js";
 import { getBotTtsProvider, getBotVoice } from "./voice-settings.js";
-import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText } from "./voice-audio-policy.js";
+import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText, VOICE_END_OF_SPEECH_MS } from "./voice-audio-policy.js";
+import { createVoiceAmbienceLoop, loopVoiceAmbience, VOICE_AMBIENCE_VOLUME } from "./voice-ambience.js";
+import { reduceClonedVoiceAirNoise } from "./voice-audio-processing.js";
 import { recordModuleSuccess, recordModuleFailureState } from "./module-technician.js";
 import { getConsent, requireConsent } from "./ai-consent.js";
 import { getEffectiveLanguage } from "./effective-language.js";
@@ -86,7 +88,16 @@ async function speechAudio(text: string, lang: string, voice: string, useElevenL
   if (!/^fr(?:[-_]|$)/i.test(lang)) return textToSpeech(text, lang);
   if (useElevenLabs && isElevenLabsConfigured()) {
     try {
-      const audio = await synthesizeElevenLabsFrench(text);
+      const generatedAudio = await synthesizeElevenLabsFrench(text);
+      let audio = generatedAudio;
+      try {
+        audio = await reduceClonedVoiceAirNoise(generatedAudio);
+      } catch (error) {
+        logger.warn(
+          { errorName: error instanceof Error ? error.name : "Error" },
+          "Local cleanup unavailable; keeping original cloned voice audio",
+        );
+      }
       recordModuleSuccess("feature:elevenlabs");
       return audio;
     } catch (error) {
@@ -145,6 +156,13 @@ function pcmToWav(pcm: Buffer, sampleRate = 48000, channels = 2, bitDepth = 16):
 
 // ── Groq Whisper STT ──────────────────────────────────────────────────────────
 
+const VOICE_TRANSCRIPTION_TIMEOUT_MS = 20_000;
+
+function voiceTranscriptionSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(VOICE_TRANSCRIPTION_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 async function transcribeGroq(wav: Buffer, groqKey: string, signal?: AbortSignal): Promise<string | null> {
   const body = new FormData();
   body.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "speech.wav");
@@ -155,7 +173,7 @@ async function transcribeGroq(wav: Buffer, groqKey: string, signal?: AbortSignal
     method: "POST",
     headers: { Authorization: `Bearer ${groqKey}` },
     body,
-    signal,
+    signal: voiceTranscriptionSignal(signal),
   });
 
   if (!res.ok) {
@@ -195,7 +213,7 @@ export async function transcribePublicLiveAudio(
     method: "POST",
     headers: { Authorization: `Bearer ${groqKey}` },
     body,
-    signal,
+    signal: voiceTranscriptionSignal(signal),
   });
   if (!response.ok) {
     logger.warn({ status: response.status }, "Groq public live transcription failed");
@@ -250,6 +268,7 @@ interface GuildVoiceState {
   }>;
   botName: string;
   speechSequence: number;
+  ambientPlaying: boolean;
   /** True while the bot is playing TTS — suppress self-transcription. */
   botSpeaking: boolean;
   /** Timestamp (ms) when the bot last finished speaking — short cooldown. */
@@ -264,6 +283,35 @@ interface GuildVoiceState {
 
 const guildStates = new Map<string, GuildVoiceState>();
 const activationChimeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const voiceAmbienceLoop = createVoiceAmbienceLoop();
+
+function startVoiceAmbience(guildId: string): boolean {
+  const state = guildStates.get(guildId);
+  const connection = getVoiceConnection(guildId);
+  if (!state || !connection || !state.active || state.chatUsers.size === 0
+    || state.listeningUsers.size > 0 || state.activeCaptures.size > 0
+    || state.botSpeaking || state.ambientPlaying || speakingGuilds.has(guildId)
+    || radioStates.has(guildId) || state.player.state.status !== AudioPlayerStatus.Idle) return false;
+
+  connection.subscribe(state.player);
+  const resource = createAudioResource(
+    Readable.from(loopVoiceAmbience(voiceAmbienceLoop), { objectMode: false }),
+    { inputType: StreamType.Raw, inlineVolume: true },
+  );
+  resource.volume?.setVolume(VOICE_AMBIENCE_VOLUME);
+  state.ambientPlaying = true;
+  state.player.play(resource);
+  return true;
+}
+
+function stopVoiceAmbience(guildId: string): boolean {
+  const state = guildStates.get(guildId);
+  if (!state?.ambientPlaying) return false;
+  state.ambientPlaying = false;
+  state.player.stop(true);
+  return true;
+}
+
 export interface VoiceChatTurnContext {
   guildId: string;
   userId: string;
@@ -291,6 +339,7 @@ function createGuildVoiceState(
     chatMessages: new Map(),
     activeCaptures: new Map(),
     botName: message.guild?.members.me?.displayName ?? "Bot",
+    ambientPlaying: false,
     botSpeaking: false,
     botSpeakingUntil: 0,
     speechSequence: 0,
@@ -457,6 +506,7 @@ async function playAudioBufferInVoice(
       state.player.once(AudioPlayerStatus.Idle, onIdle);
       state.player.once(AudioPlayerStatus.Playing, onPlaying);
       state.player.once("error", onError);
+      state.ambientPlaying = false;
       state.player.play(resource);
     });
   } catch (error) {
@@ -517,6 +567,8 @@ async function disableVoiceChatForUser(guildId: string, userId: string): Promise
     guildId,
     state.chatUsers.size === 0 ? "idle" : state.active ? "listening" : "paused",
   );
+  if (state.chatUsers.size === 0) stopVoiceAmbience(guildId);
+  else startVoiceAmbience(guildId);
 }
 
 export async function enableVoiceChat(message: Message): Promise<boolean> {
@@ -584,6 +636,7 @@ export async function enableVoiceChat(message: Message): Promise<boolean> {
     // here would replace the radio's active player and cut the music.
     state = createGuildVoiceState(message, guildId, connection, !radioStates.has(guildId));
     connection.on(VoiceConnectionStatus.Disconnected, () => {
+      stopVoiceAmbience(guildId);
       guildStates.delete(guildId);
       publishActivityAvatarMode(guildId, "idle");
     });
@@ -596,8 +649,11 @@ export async function enableVoiceChat(message: Message): Promise<boolean> {
   const prefix = getPrefix(guildId);
   await message.reply(
     `✅ **Chat vocal activé dans ${channel.name}.** Seule ta voix est écoutée; l’audio n’est pas conservé. ` +
+    `Dis « MaximeGPT » avant ta demande, ou adresse-lui clairement ta phrase. ` +
+    `Un fond sonore discret s’arrête pendant ta voix et reprend au repos. ` +
     `Sous-titres désactivés · \`${prefix}subtitles\` pour les afficher · \`${prefix}voice chat off\` pour arrêter.`,
   );
+  startVoiceAmbience(guildId);
   const previousChime = activationChimeTimers.get(guildId);
   if (previousChime) clearTimeout(previousChime);
   const chimeTimer = setTimeout(() => {
@@ -616,7 +672,7 @@ export async function disableVoiceChat(message: Message): Promise<boolean> {
   const wasEnabled = Boolean(guildStates.get(message.guildId)?.chatUsers.has(message.author.id));
   await disableVoiceChatForUser(message.guildId, message.author.id);
   await message.reply(wasEnabled
-    ? "🔕 Ton chat vocal est désactivé. Ta voix ne sera plus transcrite."
+    ? "🔕 Ton chat vocal et son fond sonore sont désactivés. Ta voix ne sera plus transcrite."
     : "Le chat vocal n’était pas activé pour toi.");
   return wasEnabled;
 }
@@ -636,6 +692,7 @@ export async function playVoiceActivationChime(guildId: string): Promise<boolean
     state.botSpeaking = false;
     state.botSpeakingUntil = Date.now() + 400;
     speakingGuilds.delete(guildId);
+    startVoiceAmbience(guildId);
   }
 }
 
@@ -660,6 +717,7 @@ setVoiceCleanupHook((guildId: string) => {
   const s = guildStates.get(guildId);
   if (s) {
     s.active = false;
+    s.ambientPlaying = false;
     s.player.stop();
     if (s.chatUsers.size > 0) {
       s.active = true;
@@ -699,6 +757,7 @@ function setupReceiverForGuild(
       return;
     }
     state.listeningUsers.add(userId);
+    stopVoiceAmbience(guildId);
     const pendingChime = activationChimeTimers.get(guildId);
     if (pendingChime) {
       clearTimeout(pendingChime);
@@ -706,7 +765,7 @@ function setupReceiverForGuild(
     }
 
     const opusStream = receiver.subscribe(userId, {
-      end: { behavior: EndBehaviorType.AfterSilence, duration: 500 },
+      end: { behavior: EndBehaviorType.AfterSilence, duration: VOICE_END_OF_SPEECH_MS },
     });
     const capture = {
       stream: opusStream,
@@ -813,6 +872,7 @@ function setupReceiverForGuild(
         const current = guildStates.get(guildId);
         current?.listeningUsers.delete(userId);
         if (current?.activeCaptures.get(userId) === capture) current.activeCaptures.delete(userId);
+        startVoiceAmbience(guildId);
       }
     });
 
@@ -822,6 +882,7 @@ function setupReceiverForGuild(
         s.listeningUsers.delete(userId);
         if (s.activeCaptures.get(userId) === capture) s.activeCaptures.delete(userId);
       }
+      startVoiceAmbience(guildId);
     });
     })().catch(err => logger.warn({ err, guildId }, "Unable to start authorized voice capture"));
   });
@@ -884,6 +945,7 @@ export async function joinVoice(message: Message): Promise<void> {
   });
 
   connection.on(VoiceConnectionStatus.Disconnected, () => {
+    stopVoiceAmbience(guildId);
     guildStates.delete(guildId);
     publishActivityAvatarMode(guildId, "idle");
     logger.info({ guildId }, "Voice disconnected");
@@ -892,12 +954,14 @@ export async function joinVoice(message: Message): Promise<void> {
   await message.reply(language === "fr"
     ? `✅ Connecté à **${voiceChannel.name}** ! 🎙️\n` +
       `• \`${prefix}voice say <texte>\` → je parle dans le salon\n` +
+      `• Active \`${prefix}voice chat on\`, puis dis « MaximeGPT » et ta demande\n` +
       `• L’écoute est **désactivée** jusqu’à ce qu’un membre autorise sa voix avec \`${prefix}voice chat on\`\n` +
       `• \`${prefix}subtitles\` → afficher ou masquer les transcriptions\n` +
       `• \`${prefix}voice stop\` / \`${prefix}voice resume\` → couper / reprendre les réponses vocales\n` +
       `• \`${prefix}leave\` → quitter`
     : `✅ Connected to **${voiceChannel.name}**! 🎙️\n` +
       `• \`${prefix}voice say <text>\` → I speak in the channel\n` +
+      `• Enable \`${prefix}voice chat on\`, then say “MaximeGPT” and your request\n` +
       `• Voice listening is **OFF** until a member opts in with \`${prefix}voice chat on\`\n` +
       `• \`${prefix}subtitles\` → show or hide transcripts\n` +
       `• \`${prefix}voice stop\` / \`${prefix}voice resume\` → mute / unmute voice replies\n` +
@@ -912,6 +976,8 @@ export async function leaveVoice(message: Message): Promise<void> {
     await message.reply("🔒 Rejoins le salon vocal du bot pour le déconnecter.");
     return;
   }
+  stopVoiceAmbience(guildId);
+  guildStates.get(guildId)?.player.stop(true);
   connection.destroy();
   guildStates.delete(guildId);
   publishActivityAvatarMode(guildId, "idle");
@@ -928,6 +994,7 @@ export async function voiceStop(message: Message): Promise<void> {
     return;
   }
   state.active = false;
+  state.ambientPlaying = false;
   state.player.stop();
   publishActivityAvatarMode(guildId, "paused", true);
   await message.reply("🔇 Muted. Use `!voice resume` to unmute.");
@@ -944,6 +1011,7 @@ export async function voiceResume(message: Message): Promise<void> {
   }
   state.active = true;
   publishActivityAvatarMode(guildId, state.chatUsers.size ? "listening" : "idle");
+  startVoiceAmbience(guildId);
   await message.reply("🎙️ Voice mode resumed — I'll speak again!");
 }
 
@@ -1028,6 +1096,7 @@ export async function speakText(
         guildId,
         state.chatUsers.size === 0 ? "idle" : state.active ? "listening" : "paused",
       );
+      startVoiceAmbience(guildId);
     }
   }
 }

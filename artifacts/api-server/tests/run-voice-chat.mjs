@@ -38,10 +38,11 @@ const stubs = {
     export const createAudioPlayer = () => {
       const player = new EventEmitter();
       player.state = { status: "idle" };
-      player.stop = () => { player.state.status = "idle"; player.emit("idle"); };
+      player.stop = () => { fixture.playerStopCount += 1; player.state.status = "idle"; player.emit("idle"); };
       player.pause = () => { player.state.status = "paused"; };
       player.unpause = () => { player.state.status = "playing"; };
       player.play = () => {
+        fixture.playerPlayCount += 1;
         player.state.status = "playing";
         setTimeout(() => { player.state.status = "idle"; player.emit("idle"); }, fixture.speechPlaybackMs);
       };

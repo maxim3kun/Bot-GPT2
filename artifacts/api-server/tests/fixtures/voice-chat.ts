@@ -11,6 +11,8 @@ export const fixture = {
   voiceCleanupHook: null as ((guildId: string) => void) | null,
   decoder: null as any,
   subscriptions: 0,
+  playerPlayCount: 0,
+  playerStopCount: 0,
   joinCalls: 0,
   radioStopCalls: 0,
   radioSpeechInterruptCalls: 0,
@@ -34,6 +36,8 @@ export const fixture = {
     this.voiceCleanupHook = null;
     this.decoder = null;
     this.subscriptions = 0;
+    this.playerPlayCount = 0;
+    this.playerStopCount = 0;
     this.joinCalls = 0;
     this.radioStopCalls = 0;
     this.radioSpeechInterruptCalls = 0;
