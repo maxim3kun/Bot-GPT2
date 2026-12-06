@@ -173,6 +173,7 @@ async function transcribeGroq(
   body.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "speech.wav");
   body.append("model", "whisper-large-v3-turbo");
   body.append("language", language);
+  body.append("prompt", "MaximeGPT");
   body.append("temperature", "0");
   body.append("response_format", "verbose_json");
 

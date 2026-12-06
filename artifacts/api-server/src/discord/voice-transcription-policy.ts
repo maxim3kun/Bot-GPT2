@@ -48,6 +48,16 @@ export function parseWhisperVerboseTranscript(value: unknown): string | null {
   );
   if (segments.length === 0) return fullText || null;
 
+  const unreliableSegments = segments.filter(isUnreliableSegment);
+  const hasUnclearSpeech = unreliableSegments.some((segment) => {
+    if (typeof segment.text !== "string") return true;
+    const wakeWord = leadingVoiceWakeWord(segment.text);
+    if (!wakeWord) return true;
+    const remainder = segment.text.slice(segment.text.indexOf(wakeWord) + wakeWord.length);
+    return remainder.replace(/[\s,;:.!?-]/gu, "").length > 0;
+  });
+  if (hasUnclearSpeech) return null;
+
   const usableSegments = segments.filter((segment) =>
     !isUnreliableSegment(segment)
     && typeof segment.text === "string"

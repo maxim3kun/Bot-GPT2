@@ -57,6 +57,12 @@ Voice chat should respond reliably when a member says “MaximeGPT” and contin
 
 **How to apply:** Handle common Whisper punctuation/name variants, preserve a clear leading wake word if only that segment is marked low-confidence, and keep end-of-speech delay short without weakening consent checks.
 
+Do not automatically rewrite uncertain spoken sentences into a guessed alternative; use transcription confidence to ask for a repeat instead.
+
+**Why:** The user worried that a corrective rewrite could itself change what they said and approved a safer transcription-level approach.
+
+**How to apply:** Give Whisper only narrow spelling context for the proper bot name. Preserve an isolated weak leading wake word when the rest is clear, but reject uncertain sentence content and ask the speaker to repeat; acknowledge that confidently misheard words may remain.
+
 MaximeGPT must use masculine Gilles for French speech; ignore legacy server voice choices, and keep SIWIS available only to personas. Other-language TTS must be clearly identified because its voice gender is not guaranteed.
 
 **Why:** The user asked for a male bot voice while allowing persona-specific voices.

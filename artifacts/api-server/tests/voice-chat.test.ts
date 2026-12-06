@@ -181,7 +181,7 @@ test("Whisper confidence metadata removes low-confidence and silence-like segmen
       { text: "MaximeGPT répond.", avg_logprob: -1.4, no_speech_prob: 0.87, compression_ratio: 1.2 },
       { text: "Bonjour.", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 },
     ],
-  }), "MaximeGPT Bonjour.");
+  }), null, "uncertain speech beyond the wake word should ask the user to repeat");
   assert.equal(parseWhisperVerboseTranscript({
     text: "MaximeGPT4, quelle heure est-il ?",
     segments: [
@@ -189,6 +189,13 @@ test("Whisper confidence metadata removes low-confidence and silence-like segmen
       { text: "quelle heure est-il ?", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 },
     ],
   }), "MaximeGPT4 quelle heure est-il?");
+  assert.equal(parseWhisperVerboseTranscript({
+    text: "Maxime GPT, comment tu vois ?",
+    segments: [
+      { text: "Maxime GPT, comment tu vois ?", avg_logprob: -1.3, no_speech_prob: 0.72, compression_ratio: 1.1 },
+      { text: "?", avg_logprob: -0.1, no_speech_prob: 0.01, compression_ratio: 1.0 },
+    ],
+  }), null, "uncertain sentence content should not be silently rewritten");
   assert.equal(parseWhisperVerboseTranscript({ text: "Bonjour.", segments: [] }), "Bonjour.");
 });
 
@@ -300,6 +307,7 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     assert.equal(init?.headers?.Authorization, "Bearer test-only");
     const form = init?.body as FormData;
     assert.equal(form.get("language"), "fr");
+    assert.equal(form.get("prompt"), "MaximeGPT");
     assert.equal(form.get("temperature"), "0");
     assert.equal(form.get("response_format"), "verbose_json");
     return {
