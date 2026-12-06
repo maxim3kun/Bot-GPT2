@@ -33,6 +33,23 @@ const DEFAULT_TIMEZONE = "Europe/Paris";
 const DEFAULT_REMINDER_LEAD_MS = 10 * 60_000;
 const SCHEDULER_INTERVAL_MS = 15_000;
 
+function reminderLeadLabel(leadMs: number, french: boolean): string {
+  if (leadMs === 0) return french ? "au moment prévu" : "at event time";
+  if (leadMs >= 23 * 60 * 60_000 && leadMs <= 25 * 60 * 60_000) {
+    return french ? "la veille" : "the day before";
+  }
+  const minutes = Math.round(leadMs / 60_000);
+  if (minutes % (24 * 60) === 0) {
+    const days = minutes / (24 * 60);
+    return french ? `${days} jour${days > 1 ? "s" : ""} avant` : `${days} day${days > 1 ? "s" : ""} before`;
+  }
+  if (minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return french ? `${hours} h avant` : `${hours} hour${hours > 1 ? "s" : ""} before`;
+  }
+  return french ? `${minutes} min avant` : `${minutes} minute${minutes === 1 ? "" : "s"} before`;
+}
+
 export interface PrivateAgendaDependencies {
   load: (userId: string) => Promise<PrivateAgendaData | null>;
   save: (userId: string, data: PrivateAgendaData) => Promise<void>;
@@ -471,6 +488,7 @@ async function createConversationAgendaEntry(
   french: boolean,
   dependencies: PrivateAgendaDependencies = defaultDependencies,
   appointmentReminders = false,
+  customReminderLeadMs?: number[],
 ): Promise<ConversationReminderResult> {
   const cleanTitle = title.replace(/\s+/g, " ").trim();
   if (!cleanTitle || cleanTitle.length > 120 || /[\r\n]/.test(title)) {
@@ -488,7 +506,28 @@ async function createConversationAgendaEntry(
       }
       const timestamp = new Date(dueAtMs).toISOString();
       let reminderPlan: { at: string; leadMs: number }[] | undefined;
-      if (appointmentReminders) {
+      let skippedRequestedAlerts = false;
+      if (customReminderLeadMs?.length) {
+        if (customReminderLeadMs.length > 4 || customReminderLeadMs.some(leadMs =>
+          !Number.isSafeInteger(leadMs) || leadMs < 0 || leadMs > 365 * 86_400_000,
+        )) {
+          return {
+            changed: false,
+            value: { ok: false as const, message: french ? "Je peux programmer jusqu’à quatre alertes, entre l’heure du rendez-vous et 365 jours avant." : "I can schedule up to four alerts, from event time to 365 days before." },
+          };
+        }
+        const candidates = [...new Set(customReminderLeadMs)]
+          .sort((a, b) => b - a)
+          .map(leadMs => ({ at: new Date(dueAtMs - leadMs).toISOString(), leadMs }));
+        reminderPlan = candidates.filter(item => Date.parse(item.at) > now + 10_000);
+        skippedRequestedAlerts = reminderPlan.length < candidates.length;
+        if (!reminderPlan.length) {
+          return {
+            changed: false,
+            value: { ok: false as const, message: french ? "Toutes les alertes demandées seraient déjà passées. Choisis des alertes plus proches du rendez-vous." : "All requested alerts would already have passed. Choose alerts closer to the event." },
+          };
+        }
+      } else if (appointmentReminders) {
         const localStart = localDateTimeAt(dueAtMs, agenda.timezone);
         const previousDate = localStart ? addLocalCalendarDays(localStart.date, -1) : null;
         const previousDay = localStart && previousDate
@@ -519,12 +558,13 @@ async function createConversationAgendaEntry(
       };
       agenda.events.push(event);
       const when = formatAgendaTime(dueAtMs, agenda.timezone, french);
-      const reminders = reminderPlan?.map((item, index) => {
-        const label = item.leadMs >= 23 * 60 * 60_000
-          ? (french ? "la veille" : "the day before")
-          : (french ? "10 min avant" : "10 minutes before");
+      const reminders = reminderPlan?.map(item => {
+        const label = reminderLeadLabel(item.leadMs, french);
         return `${label} : ${formatAgendaTime(Date.parse(item.at), agenda.timezone, french)}`;
       });
+      const skippedNotice = skippedRequestedAlerts
+        ? french ? "\nCertaines alertes demandées étaient déjà passées; seules les alertes à venir sont programmées." : "\nSome requested alert times had already passed; only future alerts were scheduled."
+        : "";
       return {
         changed: true,
         value: {
@@ -536,11 +576,11 @@ async function createConversationAgendaEntry(
               : `✅ Reminder saved · \`${event.id}\`\n${cleanTitle}\n${when}`
             : french
               ? `✅ Événement ajouté · \`${event.id}\`\n${cleanTitle}\n${when}\n${reminders
-                ? `Rappels : ${reminders.join(" · ")}`
-                : `Rappel : ${formatAgendaTime(Date.parse(firstReminder.at), agenda.timezone, true)}`}`
+                ? `Rappels : ${reminders.join(" · ")}${skippedNotice}`
+                : `Rappel : ${formatAgendaTime(Date.parse(firstReminder.at), agenda.timezone, true)}${skippedNotice}`}`
               : `✅ Event added · \`${event.id}\`\n${cleanTitle}\n${when}\n${reminders
-                ? `Reminders: ${reminders.join(" · ")}`
-                : `Reminder: ${formatAgendaTime(Date.parse(firstReminder.at), agenda.timezone, false)}`}`,
+                ? `Reminders: ${reminders.join(" · ")}${skippedNotice}`
+                : `Reminder: ${formatAgendaTime(Date.parse(firstReminder.at), agenda.timezone, false)}${skippedNotice}`}`,
         },
       };
     });
@@ -572,8 +612,9 @@ export function createConversationAgendaEvent(
   title: string,
   french: boolean,
   dependencies: PrivateAgendaDependencies = defaultDependencies,
+  reminderOffsetsMs?: number[],
 ): Promise<ConversationReminderResult> {
-  return createConversationAgendaEntry(userId, startsAtMs, title, DEFAULT_REMINDER_LEAD_MS, french, dependencies, true);
+  return createConversationAgendaEntry(userId, startsAtMs, title, DEFAULT_REMINDER_LEAD_MS, french, dependencies, true, reminderOffsetsMs);
 }
 
 export async function editPrivateAgendaEvent(
@@ -608,7 +649,7 @@ export async function editPrivateAgendaEvent(
     if (event.reminderStatus !== "cancelled" || parsed.explicitlySet) {
       if (event.reminderPlan?.length && !parsed.explicitlySet) {
         const rebased = event.reminderPlan.map(item => {
-          if (item.leadMs >= 23 * 60 * 60_000) {
+          if (item.leadMs >= 23 * 60 * 60_000 && item.leadMs <= 25 * 60 * 60_000) {
             const local = localDateTimeAt(resolved.epochMs, agenda.timezone);
             const previousDate = local ? addLocalCalendarDays(local.date, -1) : null;
             const previousDay = local && previousDate
@@ -1001,11 +1042,9 @@ export async function handlePrivateTimerCommand(
 
 function reminderMessage(event: PrivateAgendaEvent, timezone: string, french: boolean): string {
   const at = formatAgendaTime(Date.parse(event.startsAt), timezone, french);
-  const lead = event.reminderLeadMs >= 23 * 60 * 60_000
-    ? (french ? " · rappel la veille" : " · day-before reminder")
-    : event.reminderLeadMs === DEFAULT_REMINDER_LEAD_MS
-      ? (french ? " · rappel 10 min avant" : " · 10-minute reminder")
-      : "";
+  const lead = event.kind === "event"
+    ? ` · ${french ? "rappel " : "reminder "}${reminderLeadLabel(event.reminderLeadMs, french)}`
+    : "";
   return event.kind === "timer"
     ? french
       ? `⏱️ **Minuteur terminé : ${event.title}**\nÉchéance prévue : ${at}`

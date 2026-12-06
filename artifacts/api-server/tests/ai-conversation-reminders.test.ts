@@ -125,7 +125,7 @@ test("Agenda clarification asks only for the missing date and keeps the time and
   };
   const original = makeReminderMessage(
     "agenda-owner",
-    "Please, put in my agenda my appointment with my baddies at 15:00",
+    "Please, put in my agenda my appointment with my baddies at 15:00, and remind me 2 hours before and 15 minutes before.",
   );
   assert.equal(await handleExplicitConversationReminder(
     original.message as never, original.message.content, "en", dependencies,
@@ -140,6 +140,7 @@ test("Agenda clarification asks only for the missing date and keeps the time and
   const event = records.get("agenda-owner")?.events[0];
   assert.equal(event?.title, "my appointment with my baddies");
   assert.match(event?.startsAt ?? "", /^2027-06-12T13:00:00\.000Z$/);
+  assert.deepEqual(event?.reminderPlan?.map(item => item.leadMs), [2 * 60 * 60_000, 15 * 60_000]);
 });
 
 test("Explicit natural reminder resolves a local date and time using the agenda timezone", () => {
@@ -589,6 +590,18 @@ test("Natural agenda requests parse explicit dates and French clock notation", (
   );
 });
 
+test("Natural agenda requests can set several custom alerts and keep them out of the title", () => {
+  const parsed = parseConversationAgendaEvent(
+    "Please put in my agenda my appointment with Yomi on 2027-06-12 at 15:00 and remind me 2 hours before and 15 minutes before",
+    Date.parse("2026-12-04T12:00:00.000Z"),
+    "Europe/Paris",
+  );
+  assert.equal(parsed.kind, "ready");
+  if (parsed.kind !== "ready") return;
+  assert.equal(parsed.title, "my appointment with Yomi");
+  assert.deepEqual(parsed.reminderOffsetsMs, [2 * 60 * 60_000, 15 * 60_000]);
+});
+
 test("A saved conversation reminder is private, user-owned and scheduled at the exact instant", async () => {
   const now = Date.parse("2026-12-04T12:00:00.000Z");
   const records = new Map<string, PrivateAgendaData>();
@@ -658,4 +671,26 @@ test("A future conversation agenda event schedules a day-before and ten-minute r
   assert.equal(event?.reminderPlan?.length, 2);
   assert.equal(event?.reminderLeadMs, 24 * 60 * 60_000);
   assert.equal(event?.reminderPlan?.[1]?.leadMs, 10 * 60_000);
+});
+
+test("Natural agenda events save requested custom reminder lead times", async () => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  const records = new Map<string, PrivateAgendaData>();
+  const dependencies: PrivateAgendaDependencies = {
+    load: async userId => records.get(userId) ?? null,
+    save: async (userId, data) => { records.set(userId, structuredClone(data)); },
+    list: async () => [...records.values()],
+    suggestedTimezone: async () => "Europe/Paris",
+    now: () => now,
+    sendReminder: async () => undefined,
+  };
+  const startsAt = Date.parse("2027-06-12T13:00:00.000Z");
+  const result = await createConversationAgendaEvent(
+    "user-1", startsAt, "Rendez-vous", true, dependencies, [2 * 60 * 60_000, 15 * 60_000],
+  );
+  assert.equal(result.ok, true);
+  assert.match(result.ok ? result.confirmation : "", /2 h avant/);
+  assert.match(result.ok ? result.confirmation : "", /15 min avant/);
+  const event = records.get("user-1")?.events[0];
+  assert.deepEqual(event?.reminderPlan?.map(item => item.leadMs), [2 * 60 * 60_000, 15 * 60_000]);
 });

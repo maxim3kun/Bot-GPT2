@@ -3,7 +3,7 @@ import "./ai-command-tools.test.js";
 import assert from "node:assert/strict";
 import {
   classifyAiMessage, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer,
-  buildResearchQuery, isCurrentGameOverviewRequest,
+  buildResearchQuery, isCurrentGameOverviewRequest, isGtaRatingRequest,
   isExplicitlyUncertainAnswer, needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
@@ -277,6 +277,18 @@ test("GTA VI overview and release questions use web research, but creative promp
     assert.equal(classifyAiMessage(prompt).needsResearch, true, prompt);
   }
   assert.equal(classifyAiMessage("Écris une blague sur GTA 6").needsResearch, false);
+});
+
+test("GTA VI rating and review questions use web research", () => {
+  for (const prompt of [
+    "Donne-moi la note de GTA 6",
+    "Quels sont les avis sur GTA VI ?",
+    "What is GTA 6's Metacritic rating?",
+  ]) {
+    assert.equal(isGtaRatingRequest(prompt), true, prompt);
+    assert.equal(classifyAiMessage(prompt).needsResearch, true, prompt);
+  }
+  assert.equal(isGtaRatingRequest("Donne-moi une note pour mon devoir"), false);
 });
 
 test("Flight, visa and country travel requests use sourced research without catching generic flight discussions", () => {

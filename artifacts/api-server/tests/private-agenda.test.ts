@@ -270,14 +270,14 @@ async function assertConversationAppointmentGetsTwoReminders(): Promise<void> {
   assert.equal(afterFirst?.reminderStatus, "pending");
   assert.equal(afterFirst?.reminderLeadMs, 10 * 60_000);
   assert.equal(afterFirst?.reminderPlan?.length, 1);
-  assert.match(delivered[0]?.content ?? "", /day-before reminder/);
+  assert.match(delivered[0]?.content ?? "", /reminder the day before/);
 
   await runPrivateAgendaReminderCycle(fakeClient, new Date(Date.parse(afterFirst!.reminderAt!)), dependencies);
   const afterSecond = records.get("appointment-owner")?.events[0];
   assert.equal(delivered.length, 2);
   assert.equal(afterSecond?.reminderStatus, "sent");
   assert.equal(afterSecond?.reminderPlan, undefined);
-  assert.match(delivered[1]?.content ?? "", /10-minute reminder/);
+  assert.match(delivered[1]?.content ?? "", /reminder 10 minutes before/);
 }
 
 async function assertRecentEventUndo(): Promise<void> {

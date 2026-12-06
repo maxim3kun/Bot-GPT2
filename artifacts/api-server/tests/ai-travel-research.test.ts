@@ -36,6 +36,49 @@ test("GTA 6 reports clearly when Internet search returns no usable sources", asy
   assert.match(result.immediateReply!, /aucune source exploitable/);
 });
 
+test("GTA VI rating requests search critic-score sources instead of guessing a release status", async () => {
+  let usedQuery = "";
+  const result = await researchForTurn(
+    message,
+    "Donne-moi la note de GTA 6",
+    [],
+    true,
+    "Donne-moi la note de GTA 6",
+    "fr",
+    async query => {
+      usedQuery = query;
+      return [{
+        title: "Grand Theft Auto VI Reviews - Metacritic",
+        url: "https://www.metacritic.com/game/grand-theft-auto-vi/",
+        snippet: "GTA VI Metascore critic reviews and user ratings.",
+        content: "GTA VI Metascore critic review score. ".repeat(10),
+      }];
+    },
+  );
+  assert.match(usedQuery, /Metacritic.*OpenCritic/);
+  assert.equal(result.results.length, 1);
+  assert.match(result.guidance, /distinguish critic averages from user scores/i);
+});
+
+test("GTA VI rating requests say when no current score is verifiable", async () => {
+  const result = await researchForTurn(
+    message,
+    "Donne-moi la note de GTA 6",
+    [],
+    true,
+    "Donne-moi la note de GTA 6",
+    "fr",
+    async () => [{
+      title: "Grand Theft Auto VI release date",
+      url: "https://example.test/gta-release",
+      snippet: "A release date page.",
+      content: "This page is about GTA VI release information, not critic ratings. ".repeat(4),
+    }],
+  );
+  assert.equal(result.results.length, 0);
+  assert.match(result.immediateReply ?? "", /note critique actuelle et vérifiable/i);
+});
+
 test("GTA VI research treats passed dates as historical and excludes secondary sources", async () => {
   const result = await researchForTurn(
     message,

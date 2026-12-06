@@ -36,6 +36,7 @@ type PendingAgendaClarification = {
   title: string;
   date: string | null;
   time?: string;
+  reminderOffsetsMs?: number[];
   suggestedDate?: string;
   dateNeedsConfirmation: boolean;
   expiresAt: number;
@@ -107,8 +108,8 @@ export type ConversationReminderParse =
 
 export type ConversationAgendaEventParse =
   | { kind: "none" }
-  | { kind: "clarify"; reason: "missing-date" | "missing-time" | "invalid-date" | "invalid-time" | "past-date" | "title"; title: string; date: string | null; time?: string; suggestedDate?: string }
-  | { kind: "ready"; dueAtMs: number; title: string };
+  | { kind: "clarify"; reason: "missing-date" | "missing-time" | "invalid-date" | "invalid-time" | "past-date" | "title"; title: string; date: string | null; time?: string; reminderOffsetsMs?: number[]; suggestedDate?: string }
+  | { kind: "ready"; dueAtMs: number; title: string; reminderOffsetsMs?: number[] };
 
 export type ConversationReminderManagementParse =
   | { kind: "none" }
@@ -227,15 +228,51 @@ function requestedTime(text: string): { time: string; match: string } | null {
   return { time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`, match: match[0] };
 }
 
-function cleanAgendaEventTitle(text: string, dateMatch?: string, timeMatch?: string): string {
+function requestedAgendaReminderOffsets(text: string): { offsets: number[]; matches: string[] } | null {
+  if (!/\b(?:rappels?|alertes?|reminders?|alerts?|recordatorios?|alarmas?|remind\s+me|notify\s+me)\b/i.test(text)) {
+    return null;
+  }
+  const offsets: number[] = [];
+  const matches: string[] = [];
+  const add = (offset: number, match: string) => {
+    if (!offsets.includes(offset)) offsets.push(offset);
+    matches.push(match);
+  };
+
+  const durationPattern = /\b(\d{1,3})\s*(minutes?|mins?|min|m|hours?|hrs?|h|days?|d[ií]as?|d)\s*(avant|before|antes)\b/gi;
+  for (const match of text.matchAll(durationPattern)) {
+    const amount = Number(match[1]);
+    const unitText = match[2]!.toLowerCase();
+    const unit = /^(?:m|min)/.test(unitText) ? "m" : /^(?:h|hour|hr)/.test(unitText) ? "h" : "d";
+    const duration = parseDurationMs(`${amount}${unit}`, true);
+    if (duration !== null && match[0]) add(duration, match[0]);
+  }
+
+  for (const match of text.matchAll(/\b(?:la veille|the day before|el d[ií]a anterior)\b/gi)) {
+    if (match[0]) add(24 * 60 * 60_000, match[0]);
+  }
+  for (const match of text.matchAll(/\b(?:au moment(?: du rendez[- ]vous)?|a l['’]heure(?: du rendez[- ]vous)?|at the time(?: of the appointment)?|at event time|al momento de la cita)\b/gi)) {
+    if (match[0]) add(0, match[0]);
+  }
+  if (!offsets.length) return null;
+  return {
+    offsets: offsets.sort((a, b) => b - a).slice(0, 4),
+    matches: matches.slice(0, 4),
+  };
+}
+
+function cleanAgendaEventTitle(text: string, dateMatch?: string, timeMatch?: string, reminderMatches: string[] = []): string {
   let title = text.replace(explicitAgendaEventPattern, " ");
-  for (const match of [dateMatch, timeMatch]) {
+  title = title.replace(explicitReminderPattern, " ");
+  for (const match of [dateMatch, timeMatch, ...reminderMatches]) {
     if (match) title = title.replace(match, " ");
   }
   return title
     .replace(/^\s*(?:please|s['’]il te plaît|stp)\s*[,;:]?\s*/i, "")
+    .replace(/\b(?:rappels?|alertes?|reminders?|alerts?|recordatorios?|alarmas?)\b/gi, " ")
     .replace(/\b(?:demain|tomorrow|aujourd['’]hui|today)\b/gi, " ")
     .replace(/^\s*(?:pour\s+le|pour|le|for|on)\s+/i, "")
+    .replace(/(?:\s+\b(?:and|et|y|also|avec|with)\b\s*)+$/i, " ")
     .replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, "")
     .replace(/\s+/g, " ")
     .trim()
@@ -265,11 +302,14 @@ export function parseConversationAgendaEvent(
   if (!today) return { kind: "clarify", reason: "invalid-date", title: "", date: null };
   const parsedDate = requestedDate(text, today);
   const parsedTime = requestedTime(text);
-  const title = cleanAgendaEventTitle(text, parsedDate?.match, parsedTime?.match);
-  if (title.length < 2) return { kind: "clarify", reason: "title", title, date: parsedDate?.date ?? null, ...(parsedTime ? { time: parsedTime.time } : {}) };
-  if (!parsedDate) return { kind: "clarify", reason: "missing-date", title, date: null, ...(parsedTime ? { time: parsedTime.time } : {}) };
+  const requestedReminders = requestedAgendaReminderOffsets(text);
+  const title = cleanAgendaEventTitle(text, parsedDate?.match, parsedTime?.match, requestedReminders?.matches);
+  const reminderOffsetsMs = requestedReminders?.offsets;
+  const reminderData = reminderOffsetsMs?.length ? { reminderOffsetsMs } : {};
+  if (title.length < 2) return { kind: "clarify", reason: "title", title, date: parsedDate?.date ?? null, ...(parsedTime ? { time: parsedTime.time } : {}), ...reminderData };
+  if (!parsedDate) return { kind: "clarify", reason: "missing-date", title, date: null, ...(parsedTime ? { time: parsedTime.time } : {}), ...reminderData };
   if (!resolveLocalDateTime(parsedDate.date, "12:00", timezone).ok) {
-    return { kind: "clarify", reason: "invalid-date", title, date: parsedDate.date, ...(parsedTime ? { time: parsedTime.time } : {}) };
+    return { kind: "clarify", reason: "invalid-date", title, date: parsedDate.date, ...(parsedTime ? { time: parsedTime.time } : {}), ...reminderData };
   }
   if (parsedDate.date < today) {
     const suggestedDate = nextFutureOccurrence(parsedDate.date, nowMs, timezone);
@@ -280,14 +320,15 @@ export function parseConversationAgendaEvent(
       date: parsedDate.date,
       ...(parsedTime ? { time: parsedTime.time } : {}),
       ...(suggestedDate ? { suggestedDate } : {}),
+      ...reminderData,
     };
   }
-  if (!parsedTime) return { kind: "clarify", reason: "missing-time", title, date: parsedDate.date };
+  if (!parsedTime) return { kind: "clarify", reason: "missing-time", title, date: parsedDate.date, ...reminderData };
   const resolved = resolveLocalDateTime(parsedDate.date, parsedTime.time, timezone);
   if (!resolved.ok || resolved.epochMs <= nowMs + 10_000) {
-    return { kind: "clarify", reason: "invalid-time", title, date: parsedDate.date };
+    return { kind: "clarify", reason: "invalid-time", title, date: parsedDate.date, ...reminderData };
   }
-  return { kind: "ready", dueAtMs: resolved.epochMs, title };
+  return { kind: "ready", dueAtMs: resolved.epochMs, title, ...reminderData };
 }
 
 function reminderTitle(text: string, source: "explicit" | "suggestion", dateMatch: string | undefined, timeMatch: string | undefined, durationMatch: string | undefined): string {
@@ -943,6 +984,7 @@ async function saveConversationAgendaEvent(
   title: string,
   language: UserLang,
   dependencies?: PrivateAgendaDependencies,
+  reminderOffsetsMs?: number[],
 ): Promise<void> {
   const isFrench = french(language);
   let privateStatus: Message;
@@ -964,7 +1006,7 @@ async function saveConversationAgendaEvent(
     privateStatus = message;
   }
 
-  const result = await createConversationAgendaEvent(message.author.id, dueAtMs, title, isFrench, dependencies);
+  const result = await createConversationAgendaEvent(message.author.id, dueAtMs, title, isFrench, dependencies, reminderOffsetsMs);
   if (result.ok) rememberRecentReminder(message, result.eventId);
   if (message.guildId) {
     await privateStatus.edit({
@@ -1081,7 +1123,7 @@ export async function handlePendingConversationAgendaClarification(
     await askAgendaClarification(message, pending, "invalid-time", undefined, language);
     return true;
   }
-  await saveConversationAgendaEvent(message, resolved.epochMs, pending.title, language, dependencies);
+  await saveConversationAgendaEvent(message, resolved.epochMs, pending.title, language, dependencies, pending.reminderOffsetsMs);
   return true;
 }
 
@@ -1330,7 +1372,7 @@ export async function handleExplicitConversationReminder(
   }
   const agendaEvent = parseConversationAgendaEvent(text, Date.now(), timezone);
   if (agendaEvent.kind === "ready") {
-    await saveConversationAgendaEvent(message, agendaEvent.dueAtMs, agendaEvent.title, language, dependencies);
+    await saveConversationAgendaEvent(message, agendaEvent.dueAtMs, agendaEvent.title, language, dependencies, agendaEvent.reminderOffsetsMs);
     return true;
   }
   if (agendaEvent.kind === "clarify") {
@@ -1340,6 +1382,7 @@ export async function handleExplicitConversationReminder(
       title: agendaEvent.title,
       date: agendaEvent.date,
       ...(agendaEvent.time ? { time: agendaEvent.time } : {}),
+      ...(agendaEvent.reminderOffsetsMs ? { reminderOffsetsMs: agendaEvent.reminderOffsetsMs } : {}),
       ...(agendaEvent.suggestedDate ? { suggestedDate: agendaEvent.suggestedDate } : {}),
       dateNeedsConfirmation: agendaEvent.reason === "past-date",
       expiresAt: Date.now() + AGENDA_CLARIFICATION_TTL_MS,

@@ -159,6 +159,13 @@ export function isCurrentGameOverviewRequest(text: string): boolean {
   return isGtaSix && asksForInformation;
 }
 
+export function isGtaRatingRequest(text: string): boolean {
+  const normalized = normalize(text);
+  const isGtaSix = /\b(?:gta\s*(?:6|vi)|grand theft auto\s*(?:6|vi))\b/.test(normalized);
+  const asksForRating = /\b(?:note|notes|avis|critique|critiques|evaluation|evaluations|score|rating|ratings|review|reviews|metacritic|opencritic)\b/.test(normalized);
+  return isGtaSix && asksForRating;
+}
+
 function isHypotheticalChoice(text: string): boolean {
   const normalized = normalize(text);
   return /\b(?:si (?:tu|vous|je|on) devais choisir|if (?:you|i) had to choose|would you rather)\b/.test(normalized);
@@ -175,6 +182,7 @@ export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isConspiracyEvidenceQuestion(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
+  if (isGtaRatingRequest(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
 
   const multiIntent = classifyMultiIntentQuestion(text);
   if (multiIntent) {
