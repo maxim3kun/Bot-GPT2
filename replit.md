@@ -13,6 +13,7 @@ Bot Discord complet avec commandes fun, mini-jeux, IA, génération musicale Sun
 - `DISCORD_TOKEN` — token du bot principal (obligatoire)
 - `GROQ_API_KEY` — active le chat IA (@mention, DM, vocal, trivia, conspiracy)
 - `GEMINI_API_KEY` — secours de routage pour séparer les demandes mélangées difficiles; Gemini ne reçoit que le texte de la demande, sans mémoire privée ni historique
+- `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID` — voix clonée ElevenLabs pour les réponses vocales en français; Gilles local prend le relais en cas d’échec. L’ID vocal est non secret. Pour Railway, configurer ces deux variables séparément.
 - `DISCORD_TOKEN_2` — second bot pour `!ai battle`
 - `ACCOUNT_ID` + `TOKEN_API` — génération d’images Cloudflare Workers AI (FLUX.1 schnell), pour `!image`, `/image` et les avatars/photos fictives des personas
 - `HUGGINGFACE_TOKEN` — fournisseur d’images de secours facultatif
@@ -29,7 +30,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - pnpm workspaces, Node.js 24, TypeScript 5.9
 - API: Express 5
 - Bot: discord.js v14
-- Voice: @discordjs/voice + Groq Whisper STT + Google TTS
+- Voice: @discordjs/voice + Groq Whisper STT + ElevenLabs French TTS with local fallback + Google TTS for other languages
 - Music: Suno AI via sunoapi.org
 - Build: esbuild (ESM bundle)
 
@@ -103,12 +104,13 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - `!music prompt` — exemples de prompts
 - `!credits` — crédits Suno restants
 
-### Vocal (Groq Whisper + Google TTS)
+### Vocal (Groq Whisper + ElevenLabs / Google TTS)
 - `!join` — rejoint le salon vocal, écoute et répond en voix
 - `!leave` — quitte le salon vocal
 - `!voice stop` — mode sous-titres uniquement
 - `!voice resume` — mode vocal complet
 - `!subtitles` — active/désactive la transcription
+- La voix clonée ElevenLabs est utilisée pour les réponses vocales en français si `ELEVENLABS_API_KEY` et `ELEVENLABS_VOICE_ID` sont configurés; la voix locale Gilles prend automatiquement le relais en cas d’erreur. Les autres langues conservent Google TTS. Les personas avec une voix explicite gardent leur réglage.
 - Après `!voice chat on`, dire « MaximeGPT » appelle directement le bot, même pendant une réponse. Une intervention vocale coupe la lecture en cours; pendant cette interruption, le bot ne répond que si la phrase lui est directement adressée.
 
 ### IA & Bataille

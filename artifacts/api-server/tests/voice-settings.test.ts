@@ -6,6 +6,19 @@ import { f } from "./fixtures/voice-settings.js";
 import type { Message } from "discord.js";
 import { resolve } from "node:path";
 
+const originalElevenLabsKey = process.env.ELEVENLABS_API_KEY;
+const originalElevenLabsVoiceId = process.env.ELEVENLABS_VOICE_ID;
+test.before(() => {
+  delete process.env.ELEVENLABS_API_KEY;
+  delete process.env.ELEVENLABS_VOICE_ID;
+});
+test.after(() => {
+  if (originalElevenLabsKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+  else process.env.ELEVENLABS_API_KEY = originalElevenLabsKey;
+  if (originalElevenLabsVoiceId === undefined) delete process.env.ELEVENLABS_VOICE_ID;
+  else process.env.ELEVENLABS_VOICE_ID = originalElevenLabsVoiceId;
+});
+
 function fixture(userId = "owner") {
   const replies: any[] = [], updates: any[] = [], handlers = new Map<string, any>();
   const sent = {
@@ -53,7 +66,7 @@ test("Voice status explains the actual French voice and the multilingual limitat
   await handleBotVoiceSelection(x.message, "status");
   const payload = x.replies.at(-1);
   assert.match(payload.embeds[0].toJSON().description, /Gilles, voix masculine locale/);
-  assert.match(payload.embeds[0].toJSON().description, /voix masculine non garantie/);
+  assert.match(payload.embeds[0].toJSON().description, /Google TTS/);
   assert.match(payload.embeds[0].toJSON().description, /Personas/);
   assert.equal(payload.allowedMentions.parse.length, 0);
 });
@@ -82,6 +95,25 @@ test("Legacy voice list is now a read-only status without a voice-selection menu
   assert.match(payload.embeds[0].toJSON().title, /MaximeGPT/);
   assert.match(payload.embeds[0].toJSON().description, /Gilles, voix masculine locale/);
   assert.equal(payload.components, undefined);
+});
+
+test("Voice status names ElevenLabs as primary and Gilles as the automatic fallback", async () => {
+  const key = process.env.ELEVENLABS_API_KEY;
+  const voiceId = process.env.ELEVENLABS_VOICE_ID;
+  process.env.ELEVENLABS_API_KEY = "test-secret";
+  process.env.ELEVENLABS_VOICE_ID = "test-voice";
+  try {
+    const x = fixture();
+    await handleBotVoiceSelection(x.message, "status");
+    const description = x.replies.at(-1).embeds[0].toJSON().description;
+    assert.match(description, /voix clonée ElevenLabs/);
+    assert.match(description, /Gilles prend le relais/);
+  } finally {
+    if (key === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = key;
+    if (voiceId === undefined) delete process.env.ELEVENLABS_VOICE_ID;
+    else process.env.ELEVENLABS_VOICE_ID = voiceId;
+  }
 });
 
 test("Piper validates voices, bounds the queue and produces real WAV through its worker", async () => {

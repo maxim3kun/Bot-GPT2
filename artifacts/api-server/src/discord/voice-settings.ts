@@ -3,12 +3,13 @@ import { setGuildTtsVoice, getAiPersona, saveAiPersona, type AiPersonaRecord } f
 import { getEffectiveLanguage } from "./effective-language.js";
 import { getPrefix } from "./prefix-store.js";
 import { DEFAULT_VOICE, VOICE_CATALOG, isVoiceId, voiceName } from "./piper-tts.js";
+import { isElevenLabsConfigured } from "./elevenlabs-tts.js";
 import { logger } from "../lib/logger.js";
 
 const copy = (message: Message, fr: string, en: string) => getEffectiveLanguage(message.guildId, message.author.id) === "fr" ? fr : en;
 export async function getBotVoice(guildId: string): Promise<string> {
-  // MaximeGPT's French voice is deliberately fixed to Gilles. Older guild
-  // settings may still contain "siwis", but that voice is reserved for personas.
+  // Gilles remains the local fallback; the configured ElevenLabs clone is
+  // selected separately by speechAudio for MaximeGPT's French replies.
   void guildId;
   return DEFAULT_VOICE;
 }
@@ -54,8 +55,8 @@ export async function selectVoice(message: Message, selection: VoiceSelection, r
   }
   const prefix = await getPrefix(message.guildId);
   const description = (id?: string) => copy(message,
-    `Voix actuelle : **${id ? voiceName(id) : "Gilles (voix masculine)"}**.\nVoix françaises locales, sans API payante. Les personas sans réglage héritent de la voix du bot; chacun peut garder sa propre voix.\nPour les autres langues, la voix Google existante est conservée.`,
-    `Current voice: **${id ? voiceName(id) : "Gilles (male voice)"}**.\nLocal French voices, no paid API. Personas without an override inherit the bot; each persona can keep its own voice.\nOther languages keep the existing Google voice.`);
+    `Voix principale en français : **${id ? voiceName(id) : isElevenLabsConfigured() ? "ta voix clonée ElevenLabs (Gilles en secours)" : "Gilles (voix masculine)"}**.\nLes voix choisies pour un persona restent indépendantes; un persona sans réglage hérite de la voix principale. Les autres langues conservent Google TTS.`,
+    `Primary French voice: **${id ? voiceName(id) : isElevenLabsConfigured() ? "your ElevenLabs clone (Gilles as fallback)" : "Gilles (male voice)"}**.\nA persona with its own setting keeps it; an unset persona inherits the primary voice. Other languages keep Google TTS.`);
   const embed = new EmbedBuilder().setColor(0x8b5cf6)
     .setTitle(copy(message, `Voix · ${selection.label}`, `Voice · ${selection.label}`))
     .setDescription(description(selection.current))
@@ -105,8 +106,8 @@ export async function handleBotVoiceSelection(message: Message, requested?: stri
 
   if (!action || ["status", "statut", "list", "liste"].includes(action)) {
     const description = language === "fr"
-      ? `**Français :** Gilles, voix masculine locale.\n**Autres langues :** Google TTS, voix masculine non garantie.\n**Personas :** leur réglage de voix reste indépendant.\n\n${prefix}voice gilles · ${prefix}voice status`
-      : `**French:** Gilles, local male voice.\n**Other languages:** Google TTS; a male voice is not guaranteed.\n**Personas:** keep their own independent voice setting.\n\n${prefix}voice gilles · ${prefix}voice status`;
+      ? `**Français :** ${isElevenLabsConfigured() ? "ta voix clonée ElevenLabs; Gilles prend le relais en cas d’échec." : "Gilles, voix masculine locale."}\n**Autres langues :** Google TTS.\n**Personas :** un réglage propre reste indépendant; sinon ils héritent de la voix principale.\n\n${prefix}voice gilles · ${prefix}voice status`
+      : `**French:** ${isElevenLabsConfigured() ? "your ElevenLabs clone; Gilles takes over if it fails." : "Gilles, local male voice."}\n**Other languages:** Google TTS.\n**Personas:** their own voice setting stays independent; otherwise they inherit the primary voice.\n\n${prefix}voice gilles · ${prefix}voice status`;
     const embed = new EmbedBuilder()
       .setColor(0x8b5cf6)
       .setTitle(language === "fr" ? "Voix · MaximeGPT" : "Voice · MaximeGPT")
@@ -129,6 +130,14 @@ export async function handleBotVoiceSelection(message: Message, requested?: stri
     ));
     return;
   }
+  if (action === "gilles" && isElevenLabsConfigured()) {
+    await message.reply(copy(
+      message,
+      "Ta voix clonée ElevenLabs reste la voix principale en français; Gilles ne sert qu’en cas d’échec d’ElevenLabs.",
+      "Your ElevenLabs clone remains the primary French voice; Gilles is used only if ElevenLabs fails.",
+    ));
+    return;
+  }
   if (!["gilles", "default"].includes(action)) {
     await message.reply(copy(
       message,
@@ -142,7 +151,9 @@ export async function handleBotVoiceSelection(message: Message, requested?: stri
     // Clear any old feminine guild setting so it cannot be mistaken for the
     // active voice by other parts of the app; runtime selection is fixed above.
     await setGuildTtsVoice(guildId, action === "gilles" ? "gilles" : null);
-    await message.reply(copy(message, "Voix de MaximeGPT confirmée : **Gilles**, voix masculine.", "MaximeGPT voice confirmed: **Gilles**, male voice."));
+    await message.reply(isElevenLabsConfigured()
+      ? copy(message, "Voix principale de MaximeGPT confirmée : **ta voix clonée ElevenLabs**; Gilles reste le secours.", "MaximeGPT primary voice confirmed: **your ElevenLabs clone**; Gilles remains the fallback.")
+      : copy(message, "Voix de MaximeGPT confirmée : **Gilles**, voix masculine.", "MaximeGPT voice confirmed: **Gilles**, male voice."));
   } catch (error) {
     logger.warn({ errorName: error instanceof Error ? error.name : "Error" }, "Could not save the fixed bot voice");
     await message.reply(copy(

@@ -26,6 +26,7 @@ import { Readable } from "stream";
 import prism from "prism-media";
 import { logger } from "../lib/logger";
 import { piper, DEFAULT_VOICE, isVoiceId } from "./piper-tts.js";
+import { isElevenLabsConfigured, synthesizeElevenLabsFrench } from "./elevenlabs-tts.js";
 import { getBotVoice } from "./voice-settings.js";
 import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText } from "./voice-audio-policy.js";
 import { recordModuleSuccess, recordModuleFailureState } from "./module-technician.js";
@@ -80,9 +81,22 @@ export async function textToSpeech(text: string, lang = "en"): Promise<Buffer> {
 const speakingGuilds = new Set<string>();
 const INTERRUPTION_PCM_THRESHOLD_BYTES = 16_000;
 const activeVoiceReplies = new Map<string, AbortController>();
-async function speechAudio(text: string, lang: string, voice: string): Promise<Buffer> {
+async function speechAudio(text: string, lang: string, voice: string, usePrimaryVoice = true): Promise<Buffer> {
   // The curated local models are French. Preserve existing multilingual speech.
   if (!/^fr(?:[-_]|$)/i.test(lang)) return textToSpeech(text, lang);
+  if (usePrimaryVoice && isElevenLabsConfigured()) {
+    try {
+      const audio = await synthesizeElevenLabsFrench(text);
+      recordModuleSuccess("feature:elevenlabs");
+      return audio;
+    } catch (error) {
+      recordModuleFailureState("feature:elevenlabs", new Error("ElevenLabs French synthesis failed"));
+      logger.warn(
+        { errorName: error instanceof Error ? error.name : "Error" },
+        "ElevenLabs voice unavailable; falling back to local French voice",
+      );
+    }
+  }
   try {
     const audio = await piper.synthesize(text, voice);
     recordModuleSuccess("feature:piper");
@@ -990,7 +1004,7 @@ export async function speakText(
     }
 
     const selected = isVoiceId(voiceId) ? voiceId : await getBotVoice(guildId).catch(() => DEFAULT_VOICE);
-    const audio = await speechAudio(spokenText, lang, selected);
+    const audio = await speechAudio(spokenText, lang, selected, voiceId === undefined);
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     const mouthLevels = await decodeSpeechMouthLevels(guildId, audio);
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;

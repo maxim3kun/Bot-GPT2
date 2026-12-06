@@ -63,7 +63,7 @@
     "test:images": "node tests/run-images.mjs",
     "test:improvements": "node tests/run-bot-improvements.mjs",
     "test:quests": "node tests/run-quests-language.mjs",
-    "test:voices": "node tests/run-voice-settings.mjs",
+    "test:voices": "node tests/run-voice-settings.mjs && esbuild tests/elevenlabs-tts.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/elevenlabs-tts.test.mjs && node node_modules/.cache/elevenlabs-tts.test.mjs",
     "test:media": "node tests/run-music-generation.mjs && node tests/run-shazam.mjs && node tests/run-voice-chat.mjs",
     "test:persona-pokemon": "esbuild tests/persona-pokemon.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/persona-pokemon.test.mjs && node node_modules/.cache/persona-pokemon.test.mjs",
     "test:web-search-game": "esbuild tests/web-search-game.test.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/web-search-game.test.mjs && node node_modules/.cache/web-search-game.test.mjs",
