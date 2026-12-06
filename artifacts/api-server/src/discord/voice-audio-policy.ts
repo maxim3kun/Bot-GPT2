@@ -1,5 +1,5 @@
 export const RADIO_DUCK_VOLUME = 0.22;
-export const VOICE_END_OF_SPEECH_MS = 1_000;
+export const VOICE_END_OF_SPEECH_MS = 1_500;
 
 export function isVoiceOperationalError(text: string): boolean {
   return /^\s*(?:⚠️|❌|⛔)/u.test(text)

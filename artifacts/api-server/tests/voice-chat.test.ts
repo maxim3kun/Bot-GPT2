@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
 import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS } from "../src/discord/voice-audio-policy.js";
+import { parseWhisperVerboseTranscript } from "../src/discord/voice-transcription-policy.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
 function makeMessage(guildId = "guild") {
@@ -123,7 +124,7 @@ test("Voice controls recognize stop and explicitly requested radio stations", ()
 });
 
 test("Voice input needs a wake phrase or clear direct request", () => {
-  assert.equal(VOICE_END_OF_SPEECH_MS, 1_000);
+  assert.equal(VOICE_END_OF_SPEECH_MS, 1_500);
   assert.deepEqual(prepareVoiceInput("MaximeGPT, tu peux m'aider ?"), {
     transcript: "tu peux m'aider ?",
     wakeWordDetected: true,
@@ -147,6 +148,26 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     directlyAddressed: true,
     shouldProcess: true,
   });
+});
+
+test("Whisper confidence metadata removes low-confidence and silence-like segments", () => {
+  assert.equal(parseWhisperVerboseTranscript({
+    text: "MaximeGPT répond.",
+    segments: [{
+      text: "MaximeGPT répond.",
+      avg_logprob: -1.4,
+      no_speech_prob: 0.87,
+      compression_ratio: 1.2,
+    }],
+  }), null);
+  assert.equal(parseWhisperVerboseTranscript({
+    text: "MaximeGPT répond. Bonjour.",
+    segments: [
+      { text: "MaximeGPT répond.", avg_logprob: -1.4, no_speech_prob: 0.87, compression_ratio: 1.2 },
+      { text: "Bonjour.", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 },
+    ],
+  }), "Bonjour.");
+  assert.equal(parseWhisperVerboseTranscript({ text: "Bonjour.", segments: [] }), "Bonjour.");
 });
 
 test("Voice chat does not speak warning or AI failure notices over the radio", () => {
@@ -255,7 +276,23 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
   globalThis.fetch = (async (input: any, init?: any) => {
     assert.equal(String(input), "https://api.groq.com/openai/v1/audio/transcriptions");
     assert.equal(init?.headers?.Authorization, "Bearer test-only");
-    return { ok: true, text: async () => "Est-ce qu'il pleut ?" } as Response;
+    const form = init?.body as FormData;
+    assert.equal(form.get("language"), "fr");
+    assert.equal(form.get("temperature"), "0");
+    assert.equal(form.get("response_format"), "verbose_json");
+    return {
+      ok: true,
+      json: async () => ({
+        text: "Est-ce qu'il pleut ?",
+        language: "french",
+        segments: [{
+          text: "Est-ce qu'il pleut ?",
+          avg_logprob: -0.2,
+          no_speech_prob: 0.01,
+          compression_ratio: 1.1,
+        }],
+      }),
+    } as Response;
   }) as typeof fetch;
   try {
     setVoiceChatTurnHandler(async context => { turns.push(context); return true; });
@@ -270,7 +307,7 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(turns.length, 1);
     assert.equal(fixture.playerPlayCount, 2, "the ambient bed resumes after the voice turn");
-    assert.equal(turns[0].transcript, "Est-ce qu'il pleut ?");
+    assert.equal(turns[0].transcript, "Est-ce qu'il pleut?");
     assert.equal(turns[0].userId, "member");
     assert.deepEqual(Object.keys(turns[0]).sort(), ["guildId", "message", "transcript", "userId"]);
   } finally {

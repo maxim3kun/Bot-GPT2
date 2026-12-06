@@ -31,6 +31,7 @@ import { getBotTtsProvider, getBotVoice } from "./voice-settings.js";
 import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText, VOICE_END_OF_SPEECH_MS } from "./voice-audio-policy.js";
 import { createVoiceAmbienceLoop, loopVoiceAmbience, VOICE_AMBIENCE_VOLUME } from "./voice-ambience.js";
 import { reduceClonedVoiceAirNoise } from "./voice-audio-processing.js";
+import { parseWhisperVerboseTranscript } from "./voice-transcription-policy.js";
 import { recordModuleSuccess, recordModuleFailureState } from "./module-technician.js";
 import { getConsent, requireConsent } from "./ai-consent.js";
 import { getEffectiveLanguage } from "./effective-language.js";
@@ -163,11 +164,18 @@ function voiceTranscriptionSignal(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-async function transcribeGroq(wav: Buffer, groqKey: string, signal?: AbortSignal): Promise<string | null> {
+async function transcribeGroq(
+  wav: Buffer,
+  groqKey: string,
+  language: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
   const body = new FormData();
   body.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "speech.wav");
   body.append("model", "whisper-large-v3-turbo");
-  body.append("response_format", "text");
+  body.append("language", language);
+  body.append("temperature", "0");
+  body.append("response_format", "verbose_json");
 
   const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
     method: "POST",
@@ -181,8 +189,12 @@ async function transcribeGroq(wav: Buffer, groqKey: string, signal?: AbortSignal
     return null;
   }
 
-  const text = (await res.text()).trim();
-  return text || null;
+  try {
+    return parseWhisperVerboseTranscript(await res.json());
+  } catch {
+    logger.warn({ status: res.status }, "Groq STT returned an invalid response");
+    return null;
+  }
 }
 
 const PUBLIC_LIVE_AUDIO_EXTENSIONS: Record<string, string> = {
@@ -814,7 +826,12 @@ function setupReceiverForGuild(
         const wav = pcmToWav(pcm);
         const controller = new AbortController();
         capture.abortController = controller;
-        const transcript = await transcribeGroq(wav, groqKey, controller.signal);
+        const transcript = await transcribeGroq(
+          wav,
+          groqKey,
+          getEffectiveLanguage(guildId, userId),
+          controller.signal,
+        );
         if (!transcript) {
           if (s.subtitles) await s.textChannel.send("🎙️ Je n’ai pas compris cet extrait. Réessaie en parlant un peu plus longtemps.").catch(() => null);
           return;
@@ -827,7 +844,7 @@ function setupReceiverForGuild(
 
         // Drop known Whisper hallucinations
         if (isHallucination(transcript)) {
-          logger.debug({ transcript }, "Voice: dropping hallucinated transcript");
+          logger.debug({ guildId }, "Voice: dropping known Whisper hallucination");
           return;
         }
 

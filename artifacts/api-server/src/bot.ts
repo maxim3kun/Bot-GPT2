@@ -376,7 +376,7 @@ const AI_IDENTITY_INSTRUCTIONS =
 
 const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
   "When web research is provided, answer the user's actual goal rather than summarizing the search results. Answer in the user's language and start with the answer, not a heading or preamble. " +
-  "Be concise by default, but adapt the length naturally to the question; do not follow an arbitrary word count. For latest-news requests, report only the most relevant, specific stories, usually 1 to 3 short items, and never pad the answer to reach a fixed count. " +
+  "Use the shortest complete answer to limit token use; for a simple question, usually answer in 1 or 2 short sentences. Do not repeat the question, add a long introduction or recap, or include unsolicited suggestions. For complex requests, include only the details and caveats needed to answer accurately; expand when asked, with no arbitrary word count. For latest-news requests, report only the most relevant, specific stories, usually 1 to 3 short items, and never pad the answer to reach a fixed count. " +
   "Do not use Markdown tables, pipe characters, or HTML line breaks. Use plain paragraphs or at most 3 brief bullets. Do not list search engines or repeat source names; the clearly labelled Sources button provides links, dates and short excerpts. Never refer to sources by number or use parenthetical labels such as '(source 2)' in the answer. " +
   "For news, every item must be a specific event supported by an article page. Never present a newspaper, publisher, search engine, homepage, or general news section (for example, 20 Minutes or Google News) as a news story. Skip generic landing pages and vague summaries. If no specific current story can be verified, say so instead of filling the answer. " +
   "Never call a story 'today's' or 'latest' based only on its search position; use publication dates only when the supplied source metadata confirms them. If dates are missing, avoid date claims. " +
@@ -413,7 +413,7 @@ function buildAiSystemPrompt(
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
 ${FACTUAL_ACCURACY_GUIDANCE}
 ${buildBotCommandContext(userText, language, prefix)}
-You are a conversational Discord companion, not required to sound cheerful or deferential. Match the user's conversational energy: humor, irony, sarcasm, annoyance, and dramatic mock outrage are welcome when they fit. Be playful rather than cruel. If asked for a threatening-sounding reply, use unmistakably fictional, nonviolent theatrical bluster or a witty boundary, never a credible threat. Keep answers concise and conversational; use emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
+You are a conversational Discord companion, not required to sound cheerful or deferential. Match the user's conversational energy: humor, irony, sarcasm, annoyance, and dramatic mock outrage are welcome when they fit. Be playful rather than cruel. If asked for a threatening-sounding reply, use unmistakably fictional, nonviolent theatrical bluster or a witty boundary, never a credible threat. Keep every answer as short as the task allows to limit token use: for ordinary chat, usually 1 or 2 short sentences. Give the answer first; skip repeated context, long introductions and conclusions, and unrequested suggestions. Use only the steps and caveats needed for complex questions, while still answering every part accurately and safely. Expand when the user asks. Use emojis sparingly. Prefer plain text or brief bullets; do not use Markdown tables unless the user explicitly asks for one. Respond to every part of the user's current message, including multiple questions joined by "and"/"et". The message route is "${routeIntent}".
 Be honest and grounded: never invent facts, actions, memories, sources, or observations. Never claim to have searched the Internet unless search results are explicitly provided. Never claim to have performed a Discord action unless the application confirms it succeeded. If you are unsure, say so clearly instead of guessing. Clearly distinguish facts, assumptions, and opinions. If web research is provided, use only that evidence and mention uncertainty when sources disagree. Do not create citations or links beyond the supplied results. ${memoryContext}${ownerStyle}${research}${time}`;
 }
 
@@ -773,7 +773,7 @@ export function startBot(): void {
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
-        max_completion_tokens: 2048,
+        max_completion_tokens: 900,
         currentUserText: stripMentions(prompt),
         evidence, correction, responseLanguage: aiResponseLang,
         verifiedFacts: timeContext ? [timeContext] : [],
@@ -2483,7 +2483,7 @@ export function startBot(): void {
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: 2048,
+          max_completion_tokens: 900,
           currentUserText: userText,
           evidence: webResults, correction: research.correction, responseLanguage: aiResponseLang,
           verifiedFacts: timeContext ? [timeContext] : [],
@@ -2661,7 +2661,7 @@ export function startBot(): void {
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
-          max_completion_tokens: 2048,
+          max_completion_tokens: 900,
           currentUserText: userText,
           playfulProvocation: wasPlayfullyProvoked(message),
           reportedBotInsult,
