@@ -1,5 +1,6 @@
 export const RADIO_DUCK_VOLUME = 0.22;
 export const VOICE_END_OF_SPEECH_MS = 1_000;
+export const VOICE_FOLLOW_UP_WINDOW_MS = 2 * 60_000;
 
 const VOICE_WAKE_WORD_PATTERN =
   /(?<![\p{Letter}\p{Number}])maxime?[\s,;:.!?-]*g[\s,;:.!?-]*p[\s,;:.!?-]*[td](?:[\s,;:.!?-]*4)?(?![\p{Letter}\p{Number}])/iu;
@@ -87,6 +88,15 @@ export function prepareVoiceInput(text: string): PreparedVoiceInput {
     directlyAddressed,
     shouldProcess: directlyAddressed,
   };
+}
+
+export function isVoiceConversationFollowUp(
+  lastTurnAt: number | undefined,
+  now = Date.now(),
+): boolean {
+  return lastTurnAt !== undefined
+    && now >= lastTurnAt
+    && now - lastTurnAt <= VOICE_FOLLOW_UP_WINDOW_MS;
 }
 
 export function isSpokenStopCommand(text: string): boolean {

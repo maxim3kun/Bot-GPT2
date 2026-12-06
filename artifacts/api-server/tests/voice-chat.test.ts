@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
-import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS } from "../src/discord/voice-audio-policy.js";
+import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
 import { parseWhisperVerboseTranscript } from "../src/discord/voice-transcription-policy.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
@@ -176,6 +176,15 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     directlyAddressed: true,
     shouldProcess: true,
   });
+});
+
+test("Voice follow-ups stay in context briefly and then require a fresh call", () => {
+  const startedAt = 10_000;
+  assert.equal(VOICE_FOLLOW_UP_WINDOW_MS, 120_000);
+  assert.equal(isVoiceConversationFollowUp(startedAt, startedAt + 119_999), true);
+  assert.equal(isVoiceConversationFollowUp(startedAt, startedAt + 120_001), false);
+  assert.equal(isVoiceConversationFollowUp(undefined, startedAt), false);
+  assert.equal(isVoiceConversationFollowUp(startedAt, startedAt - 1), false);
 });
 
 test("Whisper confidence metadata removes low-confidence and silence-like segments", () => {
@@ -403,6 +412,39 @@ test("Speaking over a voice reply stops its playback before transcription ends",
   assert.equal(fixture.radioSpeechInterruptCalls, 1);
   assert.equal(turns, 0);
   await disableVoiceChat(x.message);
+});
+
+test("An interruption is delivered as the next conversational voice turn", async () => {
+  const previousFetch = globalThis.fetch;
+  const x = makeMessage("voice-interruption-turn");
+  const turns: any[] = [];
+  fixture.speechPlaybackMs = 5_000;
+  globalThis.fetch = (async () => ({
+    ok: true,
+    json: async () => ({
+      text: "Et ensuite ?",
+      segments: [{ text: "Et ensuite ?", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 }],
+    }),
+  }) as Response) as typeof fetch;
+  try {
+    setVoiceChatTurnHandler(async context => { turns.push(context); return true; });
+    await joinVoice(x.message);
+    assert.equal(await enableVoiceChat(x.message), true);
+    const speech = speakText(x.message.guildId, "Une réponse qui peut être interrompue.", "fr");
+    await nextTick();
+    fixture.connection.receiver.speaking.emit("start", "member");
+    await nextTick();
+    fixture.decoder.emit("data", Buffer.alloc(16_000));
+    assert.equal(await speech, false, "the bot stops speaking as soon as the interruption is detected");
+    fixture.decoder.emit("end");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(turns.length, 1);
+    assert.equal(turns[0].transcript, "Et ensuite?");
+    assert.equal(turns[0].interruptOnly, true);
+  } finally {
+    fixture.speechPlaybackMs = 2;
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("An interruption during radio-mix preparation cancels the pending voice handoff", async () => {

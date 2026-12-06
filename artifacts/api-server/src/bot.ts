@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { logger } from "./lib/logger";
 import { playMinesweeper, playGeoguessr, playTrivia, playGuessNumber, playConnect4, playGuessLogo, stopGuessLogo, isLogoActive, startLogoGameFromButton } from "./games";
 import { joinVoice, leaveVoice, speakText, isInVoice, toggleSubtitles, setVoiceChatTurnHandler, sendVoiceChatResponse, voiceSubtitlesEnabled, interruptVoiceReply } from "./discord/voice";
-import { isSpokenStopCommand, isVoiceOperationalError, prepareVoiceInput, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
+import { isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, prepareVoiceInput, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
 import { playRadio, stopRadio, buildRadioListEmbed, langToPage, playYoutube, nowPlaying, RADIO_STATIONS, searchAndQueue, skipYoutube, getQueueEmbed, startVoteSkip, consumePendingVoiceCmd, pauseToggle, skipCurrentTrack, stopForGuild, buildNpButtonRows, buildRadioNpButtonRows, radioStates, consumePendingSearch, navigateSearch, setActivityCallback, setChannelNameCallback, playLive, nextRadioStation, execSwitchRadioStation, addCustomRadio, removeCustomRadio, customStations } from "./discord/radio";
 import { addLike, getLikes, removeLike, isLiked } from "./discord/likes-store";
 import { startKaraoke, stopKaraoke, setGuildKaraokeSource, getGuildKaraokeSource, setKaraokeOffset } from "./discord/karaoke";
@@ -184,6 +184,7 @@ type ChatMessage = {
 
 const conversationHistory = new Map<string, ChatMessage[]>();
 const lastResearchQueries = new Map<string, { query: string; timestamp: number }>();
+const voiceConversationLastTurn = new Map<string, number>();
 const MAX_HISTORY = 40;
 const MAX_AI_HISTORY_CHARS = 16_000;
 const RESEARCH_FOLLOW_UP_TTL_MS = 5 * 60 * 1000;
@@ -265,6 +266,20 @@ function getHistory(channelId: string): ChatMessage[] {
 
 function conversationKey(message: Message): string {
   return `${message.channelId}:${message.author.id}`;
+}
+
+function rememberVoiceConversationTurn(key: string): void {
+  const now = Date.now();
+  voiceConversationLastTurn.set(key, now);
+  if (voiceConversationLastTurn.size <= 1_000) return;
+  for (const [conversation, lastTurnAt] of voiceConversationLastTurn) {
+    if (!isVoiceConversationFollowUp(lastTurnAt, now)) voiceConversationLastTurn.delete(conversation);
+  }
+  while (voiceConversationLastTurn.size > 1_000) {
+    const oldestKey = voiceConversationLastTurn.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    voiceConversationLastTurn.delete(oldestKey);
+  }
 }
 
 function getAiResponseLanguage(
@@ -865,16 +880,19 @@ export function startBot(): void {
   };
 
   let voiceTurnSequence = 0;
-  setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage }) => {
+  setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage, interruptOnly = false }) => {
     const language = getEffectiveLanguage(guildId, userId);
     const voiceInput = prepareVoiceInput(transcript);
     const voicePrompt = voiceInput.transcript;
+    const voiceConversationKey = conversationKey(contextMessage);
+    const recentFollowUp = isVoiceConversationFollowUp(voiceConversationLastTurn.get(voiceConversationKey));
     const availableVoiceStations = [
       ...Object.entries(RADIO_STATIONS).map(([key, station]) => ({ key, name: station.name })),
       ...Array.from(customStations.entries()).map(([key, station]) => ({ key, name: station.name })),
     ];
     const requestedStation = spokenRadioStationCommand(voicePrompt, availableVoiceStations);
-    if (!voiceInput.shouldProcess && !isSpokenStopCommand(voicePrompt) && !requestedStation) return true;
+    if (!voiceInput.shouldProcess && !interruptOnly && !recentFollowUp
+      && !isSpokenStopCommand(voicePrompt) && !requestedStation) return true;
 
     if (!await requireConsent(contextMessage, language) || await getConsent(userId) !== "accepted") return false;
 
@@ -903,6 +921,7 @@ export function startBot(): void {
     }
     if (isSpokenStopCommand(voicePrompt)) {
       interruptVoiceReply(guildId);
+      rememberVoiceConversationTurn(voiceConversationKey);
       return true;
     }
     if (requestedStation) {
@@ -942,13 +961,15 @@ export function startBot(): void {
             const text = typeof payload === "string"
               ? payload
               : typeof payload.content === "string" ? payload.content : "";
-            return sendVoiceChatResponse(
+            const result = await sendVoiceChatResponse(
               () => textChannel.send(outgoing as Parameters<typeof textChannel.send>[0]),
               text && voiceRepliesEnabled && !isVoiceOperationalError(text)
                 ? () => speakText(guildId, text, language, client.user?.username, false)
                 : null,
               voiceSubtitlesEnabled(guildId),
             );
+            rememberVoiceConversationTurn(voiceConversationKey);
+            return result;
           };
         }
         return Reflect.get(target, property, receiver);
