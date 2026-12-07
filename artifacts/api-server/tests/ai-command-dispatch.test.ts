@@ -533,6 +533,36 @@ test("A failed AI request is released for a later deliberate retry, without auto
   assert.equal(await deliberateRetry.promise, "confirmed result");
 });
 
+test("A full request registry rejects new work without evicting pending requests", async () => {
+  const registry = new AiInFlightRequestRegistry(1);
+  let finish!: () => void;
+  let calls = 0;
+  const identity = {
+    guildId: "guild",
+    channelId: "channel",
+    userId: "user",
+    personaId: null,
+    surface: "mention",
+    text: "Une demande lente",
+  };
+  const pending = registry.start(identity, () => {
+    calls += 1;
+    return new Promise<void>((resolve) => { finish = resolve; });
+  });
+  const rejected = registry.start({ ...identity, text: "Une autre demande" }, async () => {
+    calls += 1;
+  });
+  assert.equal(pending.status, "started");
+  assert.equal(rejected.status, "full");
+  assert.match(aiInFlightNotice("fr", "full"), /Aucune nouvelle demande/);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  finish();
+  if (pending.status !== "started") throw new Error("Expected the first request to remain pending");
+  await pending.promise;
+  assert.equal(registry.size, 0);
+});
+
 test("Concurrent action locks stay isolated by member, channel, and persona", async () => {
   fixture.reset();
   const sameChannelOtherMember = { ...fakeMessage(), author: { id: "other-user" } } as unknown as Message;

@@ -726,7 +726,7 @@ export function startBot(): void {
     responseLanguage = getEffectiveLanguage(message.guildId, message.author.id),
   ): Promise<void> => {
     const pending = inFlightAiRequests.start(identity, work);
-    const language = responseLanguage === "fr" ? "fr" : "en";
+    const language = responseLanguage;
     if (pending.status === "full") {
       await message.reply({
         content: aiInFlightNotice(language, "full"),
@@ -5056,7 +5056,8 @@ export function startBot(): void {
       text: request.text,
       replyToMessageId: message.reference?.messageId ?? null,
       attachmentIds: [...message.attachments.keys()],
-    }, () => withAiRequestTrace(request.traceMode, () => handleMessageCreateInner(message)));
+    }, () => withAiRequestTrace(request.traceMode, () => handleMessageCreateInner(message)),
+    getAiResponseLanguage(message.author.id, request.text, getEffectiveLanguage(message.guildId, message.author.id)));
   };
 
   setFavoriteCommandRunner(async (source, command) => {

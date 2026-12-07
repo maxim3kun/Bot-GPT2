@@ -154,6 +154,7 @@ Le site officiel du bot est https://www.maximegpt.com/ ; `!website` doit utilise
 - Pour réduire le délai et les tokens, les échanges ordinaires ne déclenchent pas l’appel séparé au classificateur de modération. Les messages avec des indices d’insulte, de menace, de harcèlement ou de réparation restent analysés; garder ces indices multilingues et tester les mots d’arrêt et les excuses.
 - Pour réduire la latence des réponses IA, les lectures de mémoire, contexte du locuteur, fuseau horaire et recherche sont préparées en parallèle. Le style de réponse demande la concision sans imposer un plafond de génération à Groq pour les conversations principales.
 - Les demandes IA adressées (mentions, MP, commandes IA et tours vocaux) reçoivent un identifiant aléatoire et des durées par étape dans le digest privé du propriétaire. Les traces ne contiennent ni texte, transcription, prompt, identifiant de membre ni donnée de conversation; elles expirent après 30 jours. Une panne de télémétrie ne bloque pas une réponse.
+- Si un membre renvoie exactement la même demande pendant son traitement, dans le même salon et le même contexte de persona, MaximeGPT confirme qu’il l’a déjà reçue sans lancer une seconde génération ou action; le statut est ensuite actualisé. Un nouvel envoi après la fin relance le traitement. Les membres, serveurs, salons, personas et types de demande restent isolés.
 
 ### Dictionnaire
 - `/define <word>` / `!define <word>` / `!dict <word>` — définition d'un mot anglais (Free Dictionary API)
