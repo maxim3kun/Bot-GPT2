@@ -1,5 +1,5 @@
 import type { Message } from "discord.js";
-import { searchWeb, type WebSearchResult } from "../lib/web-search.js";
+import { searchWeb, type WebSearchFailureDiagnostic, type WebSearchResult } from "../lib/web-search.js";
 import { correctionContext, correctionGuidance, correctionSearchQuery, isFactualCorrection, type CorrectionContext, type HistoryTurn } from "./ai-correction-policy.js";
 import {
   isGtaPublisherSource, isOfficialTravelSource, prepareEvidence, RELEASE_CHRONOLOGY_GUIDANCE,
@@ -12,6 +12,7 @@ import { isExplicitResearchChartRequest } from "../lib/research-chart-intent.js"
 import { fetchFrenchChartEvidence } from "./ai-chart-research.js";
 import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
 import type { MultiIntentPlan } from "./ai-multi-intent.js";
+import type { ResearchRetryPlanner } from "./ai-research-retry.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchGuidance, travelResearchKind } from "./ai-travel-research.js";
 import { WeatherConversation } from "./weather-conversation.js";
 import { weatherTurn } from "./weather-intent.js";
@@ -139,6 +140,7 @@ export async function researchForTurn(
   search: typeof searchWeb = searchWeb, fetcher: typeof fetch = fetch, clock: () => Date = () => new Date(),
   weatherLookup: CompositeWeatherLookup = lookupCompositeWeather,
   multiIntentOverride?: MultiIntentPlan | null,
+  retryPlanner?: ResearchRetryPlanner,
 ): Promise<TurnResearch> {
   let correction: CorrectionContext | undefined;
   if (isFactualCorrection(text)) {
@@ -185,7 +187,7 @@ export async function researchForTurn(
       return {
         results: prepareEvidence(officialChartEvidence, now.getTime(), correction?.question ?? text),
         correction,
-        guidance: "Use only the exact annual values in the official World Bank table for this chart request. The GDP series is current local currency (EUR for France); population is persons. Do not replace, extrapolate, or invent values. Keep the spoken explanation concise and identify the source and years.",
+        guidance: "Use only the exact annual values in the official source table attached to this chart request. Do not replace, extrapolate, or invent values. Keep the spoken explanation concise and identify the source and years.",
       };
     }
   }
@@ -417,16 +419,20 @@ export async function researchForTurn(
         : "GTA 6 critic review score Metacritic OpenCritic user ratings"
       : searchQuery;
   let fetched;
+  let searchFailure: WebSearchFailureDiagnostic | undefined;
   try {
-    fetched = await search(effectiveSearchQuery.replace(/<@!?\d+>/g, "[Discord member]"), { verify: !!correction });
+    fetched = await search(effectiveSearchQuery.replace(/<@!?\d+>/g, "[Discord member]"), {
+      verify: !!correction,
+      onProviderError: (diagnostic) => { searchFailure = diagnostic; },
+    });
   } catch (error) {
     if (liveKind === "tv") return {
       results: [], correction, guidance: "", immediateReply: formatLiveLookupFailure("tv", language),
     };
     if (explicitChartRequest) {
       const chartFallbackGuidance = language === "fr"
-        ? "La recherche n’a pas fourni de tableau source vérifiable pour le graphique. N’invente pas de tableau ni de source et ne donne pas d’instructions pour créer le graphique soi-même. Réponds brièvement en texte à partir de tes connaissances générales si tu peux; marque explicitement chaque chiffre comme une estimation IA non vérifiée. Si tu ne peux pas répondre utilement, dis-le en une phrase."
-        : "Search did not provide a verifiable source table for the chart. Do not invent a table or source, and do not tell the user to make the chart themselves. Give a brief text answer from general knowledge if useful; clearly label every figure as an unverified AI estimate. If you cannot answer usefully, say so in one sentence.";
+        ? "La recherche n’a pas fourni de tableau source vérifiable pour le graphique. N’invente aucun chiffre, même sous forme d’estimation, ni aucune source. Dis brièvement qu’aucun tableau fiable n’a été trouvé."
+        : "Search did not provide a verifiable source table for the chart. Do not invent figures, including estimates, or sources. Briefly say that no reliable table was found.";
       return { results: [], correction, guidance: `${guidance}\n${chartFallbackGuidance}` };
     }
     throw error;
@@ -451,11 +457,48 @@ export async function researchForTurn(
     results = official.filter(result => travelEvidenceFreshness(result.publishedAt) !== "stale");
     staleOfficialTravelSource = official.length > 0 && results.length === 0;
   }
+  const canRetrySearch = retryPlanner && !searchFailure && !correction &&
+    !liveKind && !travelKind && !isGameRating &&
+    !isLatestNewsRequest(text) && !isCurrentGameOverviewRequest(text);
+  const hasRetryEvidence = explicitChartRequest
+    ? results.some((result) => result.content?.trim() && result.tables?.length)
+    : results.some((result) => result.content?.trim());
+  if (canRetrySearch && !hasRetryEvidence) {
+    const retryQuery = await retryPlanner({
+      query: effectiveSearchQuery,
+      diagnosis: explicitChartRequest
+        ? "no_source_table"
+        : fetched.length > 0 ? "no_readable_evidence" : "no_results",
+      language,
+      samples: fetched.slice(0, 2).map(({ title, snippet }) => ({ title, snippet })),
+    });
+    if (retryQuery) {
+      const retrySearchQuery = explicitChartRequest
+        ? `${retryQuery} ${language === "fr" ? "graphique tableau données annuelles" : "chart source table annual data"}`
+        : retryQuery;
+      let retrySearchFailure: WebSearchFailureDiagnostic | undefined;
+      try {
+        const retryFetched = await search(retrySearchQuery.replace(/<@!?\d+>/g, "[Discord member]"), {
+          verify: explicitChartRequest,
+          onProviderError: (diagnostic) => { retrySearchFailure = diagnostic; },
+        });
+        if (!retrySearchFailure) {
+          const retryResults = prepareEvidence(retryFetched, now.getTime(), retrySearchQuery);
+          const hasUsableRetryEvidence = explicitChartRequest
+            ? retryResults.some((result) => result.content?.trim() && result.tables?.length)
+            : retryResults.some((result) => result.content?.trim());
+          if (hasUsableRetryEvidence) results = retryResults;
+        }
+      } catch {
+        // A single retry is the full budget; keep the original no-evidence result.
+      }
+    }
+  }
   if (!results.some((result) => result.content?.trim())) {
     if (explicitChartRequest) {
       const chartFallbackGuidance = language === "fr"
-        ? "Aucun tableau source exploitable n’a été trouvé pour le graphique. N’invente pas un tableau ni une source et ne donne pas d’instructions pour créer le graphique soi-même. Réponds plutôt brièvement en texte à la demande à partir de tes connaissances générales si tu peux; marque explicitement chaque chiffre comme une estimation IA non vérifiée. Si tu ne peux pas répondre utilement, dis-le en une phrase."
-        : "No usable source table was found for the requested chart. Do not invent a table or source, and do not tell the user to make the chart themselves. Give a brief text answer from general knowledge if useful; clearly mark any figures as unverified AI estimates. If you cannot answer usefully, say so in one sentence.";
+        ? "Aucun tableau source exploitable n’a été trouvé pour le graphique. N’invente aucun chiffre, même sous forme d’estimation, ni aucune source. Dis brièvement qu’aucun tableau fiable n’a été trouvé."
+        : "No usable source table was found for the requested chart. Do not invent figures, including estimates, or sources. Briefly say that no reliable table was found.";
       return { results: [], correction, guidance: `${guidance}\n${chartFallbackGuidance}` };
     }
     return {

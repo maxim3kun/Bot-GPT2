@@ -36,7 +36,150 @@ test("GTA 6 reports clearly when Internet search returns no usable sources", asy
   assert.match(result.immediateReply!, /aucune source exploitable/);
 });
 
-test("chart requests with no source table still reach a concise text-only AI answer", async () => {
+test("general research uses one compact AI-planned retry after an empty successful search", async () => {
+  const question = "Quelle est la population de la France ?";
+  const searchQueries: string[] = [];
+  const retryInputs: Array<{ diagnosis: string; query: string }> = [];
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    "population France",
+    "fr",
+    async (query) => {
+      searchQueries.push(query);
+      return searchQueries.length === 1 ? [] : [{
+        title: "Population par année - Insee",
+        url: "https://www.insee.fr/fr/statistiques/1234567",
+        snippet: "Population de la France selon l'année.",
+        content: "La population française évolue chaque année selon les données de l’Insee. ".repeat(12),
+      }];
+    },
+    undefined,
+    undefined,
+    undefined,
+    null,
+    async (input) => {
+      retryInputs.push({ diagnosis: input.diagnosis, query: input.query });
+      return "INSEE population France par année";
+    },
+  );
+
+  assert.deepEqual(searchQueries, ["population France", "INSEE population France par année"]);
+  assert.deepEqual(retryInputs, [{ diagnosis: "no_results", query: "population France" }]);
+  assert.equal(result.immediateReply, undefined);
+  assert.match(result.results[0]?.url ?? "", /insee\.fr/);
+});
+
+test("chart research retries once when search has text but no source table", async () => {
+  const question = "Fais-moi un graphique sur la population française";
+  const searchQueries: string[] = [];
+  let diagnosis = "";
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    question,
+    "fr",
+    async (query) => {
+      searchQueries.push(query);
+      if (searchQueries.length === 1) return [{
+        title: "Population française",
+        url: "https://example.org/population",
+        snippet: "Présentation de la population française.",
+        content: "La population de la France évolue selon les années. ".repeat(12),
+      }];
+      return [{
+        title: "Population par année - Insee",
+        url: "https://www.insee.fr/fr/statistiques/1234567",
+        snippet: "Valeurs de population par année.",
+        content: "La population française évolue chaque année selon les données de l’Insee. ".repeat(12),
+        tables: [{
+          caption: "Population par année",
+          headers: ["Année", "Population"],
+          rows: [["2020", "67 000 000"], ["2021", "67 200 000"], ["2022", "67 400 000"]],
+        }],
+      }];
+    },
+    async () => ({ ok: false } as Response),
+    undefined,
+    undefined,
+    null,
+    async (input) => {
+      diagnosis = input.diagnosis;
+      return "Insee population France";
+    },
+  );
+
+  assert.equal(diagnosis, "no_source_table");
+  assert.equal(searchQueries.length, 2);
+  assert.match(searchQueries[1]!, /graphique tableau données annuelles/);
+  assert.ok(result.results[0]?.tables?.length);
+  assert.equal(result.immediateReply, undefined);
+});
+
+test("research does not spend a Groq retry on a search provider error", async () => {
+  let plannerCalls = 0;
+  let searchCalls = 0;
+  const result = await researchForTurn(
+    message,
+    "Quelle est la population de la France ?",
+    [],
+    true,
+    "population France",
+    "fr",
+    async (_query, options) => {
+      searchCalls += 1;
+      options.onProviderError?.({ status: 429, code: "rate_limit" });
+      return [];
+    },
+    undefined,
+    undefined,
+    undefined,
+    null,
+    async () => {
+      plannerCalls += 1;
+      return "INSEE population France";
+    },
+  );
+
+  assert.equal(searchCalls, 1);
+  assert.equal(plannerCalls, 0);
+  assert.ok(result.immediateReply);
+});
+
+test("failed second research search stops without another AI retry decision", async () => {
+  let searchCalls = 0;
+  let plannerCalls = 0;
+  const result = await researchForTurn(
+    message,
+    "Quelle est la population de la France ?",
+    [],
+    true,
+    "population France",
+    "fr",
+    async () => {
+      searchCalls += 1;
+      return [];
+    },
+    undefined,
+    undefined,
+    undefined,
+    null,
+    async () => {
+      plannerCalls += 1;
+      return "INSEE population France";
+    },
+  );
+
+  assert.equal(searchCalls, 2);
+  assert.equal(plannerCalls, 1);
+  assert.ok(result.immediateReply);
+});
+
+test("chart requests with no source table do not invite unverified estimates", async () => {
   const question = "Fais-moi un graphique sur la population française";
   let searches = 0;
   const result = await researchForTurn(
@@ -53,9 +196,8 @@ test("chart requests with no source table still reach a concise text-only AI ans
   assert.equal(searches, 1);
   assert.equal(result.immediateReply, undefined);
   assert.deepEqual(result.results, []);
-  assert.match(result.guidance, /Réponds plutôt brièvement en texte/);
-  assert.match(result.guidance, /estimation IA non vérifiée/);
-  assert.doesNotMatch(result.guidance, /refuse de répondre/);
+  assert.match(result.guidance, /N’invente aucun chiffre, même sous forme d’estimation/);
+  assert.doesNotMatch(result.guidance, /estimation IA non vérifiée/);
 });
 
 test("GTA VI rating requests search critic-score sources instead of guessing a release status", async () => {

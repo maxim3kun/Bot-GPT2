@@ -72,6 +72,7 @@ import { rememberConversationTurn } from "./ai-conversation-memory.js";
 import { safeSummaryInput } from "./ai-conversation-memory-policy.js";
 import { AI_INTERACTION_BOUNDARIES } from "./ai-interaction-boundaries.js";
 import { researchForTurn } from "./ai-research-service.js";
+import type { ResearchRetryPlanner } from "./ai-research-retry.js";
 import { reviewResearchedAnswer } from "./ai-research-review.js";
 import { buildLanguageGuardPrompt, detectUserLanguage } from "./ai-language-guard.js";
 import { requireConsent } from "./ai-consent.js";
@@ -1452,6 +1453,7 @@ async function respondWithPersona(
   openai: OpenAI | null,
   language: UserLang,
   activeSession: boolean,
+  retryPlanner?: ResearchRetryPlanner,
 ): Promise<void> {
   if (shouldSkipConversation(prompt)) return;
   persona = await getAiPersona(persona.id) ?? persona;
@@ -1536,7 +1538,7 @@ async function respondWithPersona(
     Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
   // Only the current request is sent to search, never private learned memories.
   const research = await researchForTurn(message, prompt, recentConversation, needsResearch, prompt, responseLanguage,
-    undefined, undefined, undefined, undefined, multiIntent);
+    undefined, undefined, undefined, undefined, multiIntent, retryPlanner);
   if (multiIntent?.weatherQuery && !await authorizeTransport(message, responseLanguage)) return;
   if (research.immediateReply) {
     await safeReply(message, research.immediateReply);
@@ -2829,6 +2831,7 @@ export async function handleAiPersonaNaturalMessage(
   openai: OpenAI | null,
   language: UserLang,
   addressedToBot: boolean,
+  retryPlanner?: ResearchRetryPlanner,
 ): Promise<boolean> {
   if (!shouldHandlePersonaNaturalMessage(message.channel.isDMBased(), addressedToBot)) return false;
   const cleaned = text.trim().slice(0, 1_500);
@@ -2968,7 +2971,7 @@ export async function handleAiPersonaNaturalMessage(
         guildId: message.guildId,
         activePersonaId: repliedPersona.id,
       });
-      await respondWithPersona(message, repliedPersona, cleaned, openai, language, true);
+      await respondWithPersona(message, repliedPersona, cleaned, openai, language, true, retryPlanner);
       return true;
     }
     if (
@@ -2990,7 +2993,7 @@ export async function handleAiPersonaNaturalMessage(
       });
       return false;
     }
-    await respondWithPersona(message, persona, cleaned, openai, language, true);
+    await respondWithPersona(message, persona, cleaned, openai, language, true, retryPlanner);
     return true;
   } catch (error) {
     logger.error({ err: error, userId: message.author.id }, "AI persona natural message failed");

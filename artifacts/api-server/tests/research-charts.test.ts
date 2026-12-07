@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import test from "node:test";
+import { strToU8, zipSync } from "fflate";
 import sharp from "sharp";
 import { classifyAiMessage } from "../src/discord/ai-router.js";
 import {
@@ -133,7 +134,7 @@ test("raw source tables still produce a chart when the separate prose audit cann
   }
 });
 
-test("chart requests preserve useful text when a source table is unavailable", () => {
+test("chart requests keep source-backed text but suppress unverified estimates without a table", () => {
   const generic = "Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable. Je préfère ne pas présenter une affirmation non étayée comme un fait.";
   const usefulAnswer = "La population française a augmenté au fil des dernières décennies.";
   const estimateAnswer = "La population se situe autour de 68 millions d’habitants.";
@@ -148,9 +149,8 @@ test("chart requests preserve useful text when a source table is unavailable", (
   assert.doesNotMatch(sourcedText, /graphique en courbe|copier ces valeurs/i);
 
   const labeledEstimate = researchChartAnswer(answerWithDiy, "no-verified-table", "fr", false, false);
-  assert.match(labeledEstimate, /^Pas de tableau source fiable.*Estimation IA non vérifiée/);
-  assert.match(labeledEstimate, /68 millions/);
-  assert.doesNotMatch(labeledEstimate, /Tu peux placer|diagramme pour visualiser/);
+  assert.equal(labeledEstimate, researchChartNotice("fr", "no-verified-table"));
+  assert.doesNotMatch(labeledEstimate, /68 millions|Estimation IA non vérifiée|Tu peux placer|diagramme pour visualiser/);
 
   const noData = researchChartAnswer(generic, "no-verified-table", "fr", true, false);
   assert.equal(noData, researchChartNotice("fr", "no-verified-table"));
@@ -249,6 +249,62 @@ test("French GDP and population chart requests fetch the official annual World B
     "requester",
   );
   assert.equal(populationOnly.status, "needs-measure");
+});
+
+test("French marriage and PACS chart requests use definitive annual INSEE data", async () => {
+  const csv = [
+    "GEO;GEO_OBJECT;FREQ;EC_MEASURE;SEASONAL_ADJUST;UNIT_MEASURE;MARSTA;OBS_STATUS_FR;OBS_STATUS;UNIT_MULT;DECIMALS;TIME_PERIOD;OBS_VALUE",
+    "F;FRANCE;A;MAR_REG;N;NR;MAR;D;A;0;0;2022;241710",
+    "F;FRANCE;A;PACS;N;NR;REP;D;A;0;0;2022;202566",
+    "F;FRANCE;A;MAR_REG;N;NR;MAR;D;A;0;0;2023;241080",
+    "F;FRANCE;A;PACS;N;NR;REP;D;A;0;0;2023;196132",
+    "F;FRANCE;A;MAR_REG;N;NR;MAR;D;A;0;0;2024;248174",
+    "F;FRANCE;A;PACS;N;NR;REP;D;A;0;0;2024;197176",
+    "F;FRANCE;A;MAR_REG;N;NR;MAR;PROV;P;0;0;2025;251000",
+    "FM;FRANCE;A;MAR_REG;N;NR;MAR;D;A;0;0;2024;242103",
+    "F;FRANCE;M;PACS;N;NR;REP;D;A;0;0;2024-01;1",
+  ].join("\n");
+  const archive = zipSync({
+    "DS_MAR_PACS_DIV_SERIES_data.csv": strToU8(csv),
+  });
+  const requestedUrls: string[] = [];
+  const evidence = await fetchFrenchChartEvidence(
+    "Fais-moi un graphique sur l’évolution en France de la courbe des mariages et des PACS",
+    new Date("2026-12-07T12:00:00Z"),
+    async (input) => {
+      requestedUrls.push(String(input));
+      return new Response(Buffer.from(archive));
+    },
+  );
+
+  assert.equal(requestedUrls.length, 1);
+  assert.match(requestedUrls[0]!, /api\.insee\.fr\/melodi\/file\/DS_MAR_PACS_DIV_SERIES/);
+  assert.ok(evidence);
+  assert.equal(evidence.length, 1);
+  assert.match(evidence[0]!.url, /^https:\/\/www\.insee\.fr\//);
+  assert.deepEqual(evidence[0]!.tables?.[0]?.headers, [
+    "Année", "Mariages enregistrés (nombre)", "PACS (nombre)",
+  ]);
+  assert.deepEqual(evidence[0]!.tables?.[0]?.rows, [
+    ["2022", "241710", "202566"],
+    ["2023", "241080", "196132"],
+    ["2024", "248174", "197176"],
+  ]);
+
+  const chart = await buildVerifiedResearchChart(
+    "Fais-moi un graphique sur l’évolution en France de la courbe des mariages et des PACS",
+    evidence!,
+    "fr",
+    new Date("2026-12-07T12:00:00Z"),
+    "requester",
+  );
+  assert.equal(chart.status, "ready");
+  if (chart.status === "ready") {
+    assert.match(chart.altText, /Mariages enregistrés \(nombre\)/);
+    assert.match(chart.altText, /PACS \(nombre\)/);
+    assert.match(chart.altText, /2024: 248174/);
+    assert.match(chart.altText, /2024: 197176/);
+  }
 });
 
 test("official population data becomes a line chart, while unrelated/stock requests skip that source", async () => {

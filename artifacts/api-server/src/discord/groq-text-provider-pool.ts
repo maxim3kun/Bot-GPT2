@@ -11,6 +11,7 @@ type ProviderSlot = GroqCredential & {
   client: OpenAI;
   cooldownUntil: number;
   disabled: boolean;
+  inFlight: number;
 };
 
 type ProviderFailure = {
@@ -149,6 +150,7 @@ export class GroqTextProviderPool {
       client: clientFactory(credential.apiKey),
       cooldownUntil: 0,
       disabled: false,
+      inFlight: 0,
     }));
     if (!this.slots.length) throw new Error("At least one Groq credential is required");
     this.clientFacade = this.createClientFacade(this.slots[0]!.client);
@@ -164,12 +166,10 @@ export class GroqTextProviderPool {
 
   async execute<T>(operation: (client: OpenAI) => Promise<T>): Promise<T> {
     const currentTime = this.now();
-    const ordered = this.slots.map((slot, index) => ({
-      slot,
-      distance: (index - this.activeIndex + this.slots.length) % this.slots.length,
-    })).sort((left, right) => left.distance - right.distance);
-    const available = ordered.filter(({ slot }) => !slot.disabled && slot.cooldownUntil <= currentTime);
-    if (!available.length) {
+    const preferredStartIndex = this.activeIndex;
+    this.activeIndex = (this.activeIndex + 1) % this.slots.length;
+    const firstSlot = this.selectAvailableSlot(currentTime, new Set(), preferredStartIndex);
+    if (!firstSlot) {
       const notDisabled = this.slots.filter((slot) => !slot.disabled);
       if (!notDisabled.length) throw new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS, 503);
       const nextReadyAt = Math.min(...notDisabled.map((slot) => slot.cooldownUntil));
@@ -177,22 +177,43 @@ export class GroqTextProviderPool {
     }
 
     let lastError: unknown;
-    const attempts = available.slice(0, Math.min(MAX_ATTEMPTS_PER_REQUEST, available.length));
-    for (const { slot } of attempts) {
+    const attempted = new Set<ProviderSlot>();
+    for (let attempt = 0; attempt < MAX_ATTEMPTS_PER_REQUEST; attempt++) {
+      const slot = attempt === 0
+        ? firstSlot
+        : this.selectAvailableSlot(this.now(), attempted, (this.slots.indexOf(firstSlot) + 1) % this.slots.length);
+      if (!slot) break;
+      attempted.add(slot);
+      slot.inFlight++;
       try {
-        const result = await operation(slot.client);
-        this.activeIndex = (this.slots.indexOf(slot) + 1) % this.slots.length;
-        return result;
+        return await operation(slot.client);
       } catch (error) {
         lastError = error;
         const status = providerStatus(error);
         if (status === 429) slot.cooldownUntil = this.now() + groqCooldownMs(error, this.now());
         if (status === 401 || status === 403) slot.disabled = true;
         if (!canFailOver(error)) throw error;
-        this.activeIndex = (this.slots.indexOf(slot) + 1) % this.slots.length;
+      } finally {
+        slot.inFlight--;
       }
     }
     throw lastError ?? new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS);
+  }
+
+  private selectAvailableSlot(
+    currentTime: number,
+    excluded: ReadonlySet<ProviderSlot>,
+    preferredStartIndex: number,
+  ): ProviderSlot | null {
+    const candidates = this.slots.map((slot, index) => ({
+      slot,
+      distance: (index - preferredStartIndex + this.slots.length) % this.slots.length,
+    })).filter(({ slot }) =>
+      !excluded.has(slot) && !slot.disabled && slot.cooldownUntil <= currentTime
+    ).sort((left, right) =>
+      left.slot.inFlight - right.slot.inFlight || left.distance - right.distance
+    );
+    return candidates[0]?.slot ?? null;
   }
 
   private createClientFacade(primary: OpenAI): OpenAI {

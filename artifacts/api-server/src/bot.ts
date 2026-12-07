@@ -138,6 +138,7 @@ import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from 
 import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { hasPlayfulGrudge } from "./discord/ai-banter-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
+import { createResearchRetryPlanner } from "./discord/ai-research-retry.js";
 import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
 import { multiplicationTableReply, simpleArithmeticReply } from "./discord/ai-calculator.js";
@@ -724,6 +725,17 @@ async function replyWithAiAnswer(
   });
 }
 
+async function replyWithDeterministicResearchChart(
+  message: Message,
+  prompt: string,
+  webResults: WebSearchResult[],
+  language: UserLang,
+): Promise<void> {
+  // The chart is built from the verified table itself. A second model answer
+  // adds latency and quota use without changing the chart or its notice.
+  await replyWithAiAnswer(message, "", webResults, prompt, language);
+}
+
 async function replyWithCompactWritingHelp(
   message: Message,
   prompt: string,
@@ -883,6 +895,7 @@ export function startBot(): void {
   }
 
   const openai = groqPool?.client ?? null;
+  const researchRetryPlanner = openai ? createResearchRetryPlanner(openai) : undefined;
 
   if (!groqPool) logger.warn("GROQ_API_KEY not set — AI features disabled");
   else logger.info({ configuredKeys: groqPool.configuredKeyCount }, "Groq text provider pool ready");
@@ -1055,6 +1068,35 @@ export function startBot(): void {
     return true;
   };
 
+  const handleOfficialResearchChart = async (
+    message: Message,
+    prompt: string,
+    language: UserLang,
+  ): Promise<void> => {
+    if (isSendable(message.channel)) await message.channel.sendTyping();
+    let evidence: WebSearchResult[] = [];
+    try {
+      const research = await measureAiRequestStage("research", () => researchForTurn(
+        message,
+        prompt,
+        [],
+        true,
+        prompt,
+        language,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        null,
+        researchRetryPlanner,
+      ));
+      evidence = research.results;
+    } catch (error) {
+      logger.warn({ err: error }, "Chart source research failed; returning without AI estimates");
+    }
+    await replyWithDeterministicResearchChart(message, prompt, evidence, language);
+  };
+
   const answerAiQuestionInner = async (
     message: Message,
     userText: string,
@@ -1122,6 +1164,10 @@ export function startBot(): void {
 
     if (!compactWritingRequest && await handleCustomResearchChart(message, prompt, aiResponseLang)) return;
     if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
+    if (!chartContext && isExplicitResearchChartRequest(prompt)) {
+      await handleOfficialResearchChart(message, prompt, aiResponseLang);
+      return;
+    }
     let multiIntent = chartContext || compactWritingRequest || suppressWebResearch || isExplicitResearchChartRequest(prompt)
       ? null : classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
@@ -1227,7 +1273,7 @@ export function startBot(): void {
           return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
         })(),
         measureAiRequestStage("research", () => researchForTurn(message, prompt, history, shouldSearch, searchQuery, aiResponseLang,
-          undefined, undefined, undefined, undefined, multiIntent)),
+          undefined, undefined, undefined, undefined, multiIntent, researchRetryPlanner)),
         buildSpeakerContext(message, prompt),
       ]);
       let research = initialResearch;
@@ -1278,6 +1324,7 @@ export function startBot(): void {
             true,
             buildMessageResearchQuery(message, prompt),
             aiResponseLang,
+            undefined, undefined, undefined, undefined, undefined, researchRetryPlanner,
           ));
         } catch (error) {
           logger.warn({ err: error }, "Uncertain answer web fallback failed");
@@ -2987,6 +3034,7 @@ export function startBot(): void {
         openai,
         responseLang,
         addressedToBot,
+        researchRetryPlanner,
       )) return;
       const mixedCandidate = isPotentialMixedRequest(cleanedContent);
       // In servers, weather and transport follow-ups are still explicit bot
@@ -3060,6 +3108,10 @@ export function startBot(): void {
         await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
       if (!compactWritingRequest && await handleCustomResearchChart(message, userText, aiResponseLang)) return;
+      if (!chartContext && isExplicitResearchChartRequest(userText)) {
+        await handleOfficialResearchChart(message, userText, aiResponseLang);
+        return;
+      }
       let multiIntent = chartContext || compactWritingRequest || suppressWebResearch || isExplicitResearchChartRequest(userText)
         ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
@@ -3161,7 +3213,7 @@ export function startBot(): void {
             return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
           })(),
           measureAiRequestStage("research", () => researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
-            undefined, undefined, undefined, undefined, multiIntent)),
+            undefined, undefined, undefined, undefined, multiIntent, researchRetryPlanner)),
           buildSpeakerContext(message, userText),
         ]);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
@@ -3269,6 +3321,10 @@ export function startBot(): void {
         await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
       if (!compactWritingRequest && await handleCustomResearchChart(message, userText, aiResponseLang)) return;
+      if (!chartContext && isExplicitResearchChartRequest(userText)) {
+        await handleOfficialResearchChart(message, userText, aiResponseLang);
+        return;
+      }
       let multiIntent = chartContext || compactWritingRequest || suppressWebResearch || isExplicitResearchChartRequest(userText)
         ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
@@ -3375,7 +3431,7 @@ export function startBot(): void {
             return timeQuery ? currentTimeAnswer(timeQuery, savedTime?.place, aiResponseLang) : "";
           })(),
           measureAiRequestStage("research", () => researchForTurn(message, userText, history, shouldSearch, searchQuery, aiResponseLang,
-            undefined, undefined, undefined, undefined, multiIntent)),
+            undefined, undefined, undefined, undefined, multiIntent, researchRetryPlanner)),
           buildSpeakerContext(message, userText),
         ]);
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;

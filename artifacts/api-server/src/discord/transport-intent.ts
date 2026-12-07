@@ -28,7 +28,11 @@ const place = (s: string | undefined) => s?.split(/[?!;]/)[0]?.replace(temporalT
 
 export function travelTurn(input: string): TravelTurn {
   const clean = input.replace(/<@!?\d+>/g, " ").replace(/\s+/g, " ").trim(), n = placeKey(clean);
-  const travelObject = /\b(?:trajets?|itineraires?|routes?|transports?|bus|metros?|rer|trams?|trains?|voiture|auto|a pied|velo|aller|rendre|rejoindre|travel|journey|commute|transit|car|driving|walking|cycling)\b/.test(n);
+  // In French, "car" is also a common conjunction meaning "because".
+  // Only treat it as a vehicle when the phrase explicitly says "by car";
+  // otherwise a sentence like "je compare X car..." can become a route.
+  const travelObject = /\b(?:trajets?|itineraires?|routes?|transports?|bus|metros?|rer|trams?|trains?|voiture|auto|a pied|velo|aller|rendre|rejoindre|travel|journey|commute|transit|driving|walking|cycling)\b/.test(n) ||
+    /\bby car\b/.test(n);
   const travelComparison = /\b(?:compare|comparer|comparaison|comparison)\b/.test(n) && travelObject;
   const request = /\b(?:itineraire|trajet|quel(?:le)?(?: est)?(?: le)? chemin|meilleur moyen|meilleur mode|plus rapide|comment.*(?:aller|rendre|rejoindre)|je\s+(?:dois|veux|souhaite)\s+(?:aller|me rendre)|chemin.*(?:prendre|suivre)|quelles? correspondances?|combien de temps|route from|directions to|best way|fastest|how.*(?:get|go|travel).*(?:to|from)|(?:which|what).*(?:route|way))\b/.test(n) ||
     travelComparison ||

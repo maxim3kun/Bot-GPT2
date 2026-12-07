@@ -8,6 +8,16 @@ export interface WebSearchTable {
   rows: string[][];
 }
 
+export interface WebSearchFailureDiagnostic {
+  status?: number;
+  code?: string;
+}
+
+export interface WebSearchOptions {
+  verify?: boolean;
+  onProviderError?: (diagnostic: WebSearchFailureDiagnostic) => void;
+}
+
 export interface WebSearchResult {
   title: string;
   url: string;
@@ -512,6 +522,19 @@ async function fetchSearchResults(query: string, timeLimit?: "d" | "w" | "m"): P
   return parseResults(html);
 }
 
+function reportProviderError(error: unknown, options: WebSearchOptions): void {
+  const failure = error as { status?: unknown; code?: unknown; message?: unknown; name?: unknown };
+  const message = typeof failure?.message === "string" ? failure.message : "";
+  const statusMatch = message.match(/\bHTTP\s+(\d{3})\b/i);
+  const status = typeof failure?.status === "number"
+    ? failure.status
+    : statusMatch ? Number(statusMatch[1]) : undefined;
+  const code = typeof failure?.code === "string"
+    ? failure.code.slice(0, 60)
+    : typeof failure?.name === "string" ? failure.name.slice(0, 60) : undefined;
+  options.onProviderError?.({ status, code });
+}
+
 function extractXmlElement(xml: string, tag: string): string {
   const match = xml.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
   if (!match) return "";
@@ -622,7 +645,7 @@ function rankResults(results: WebSearchResult[], plan: ResearchPlan): WebSearchR
   return [...results].sort((a, b) => (b.qualityScore ?? 0) - (a.qualityScore ?? 0));
 }
 
-export async function searchWeb(query: string, options: { verify?: boolean } = {}): Promise<WebSearchResult[]> {
+export async function searchWeb(query: string, options: WebSearchOptions = {}): Promise<WebSearchResult[]> {
   const trimmed = query
     .trim()
     .replace(/^(?:recherche|cherche)\s+(?:sur\s+internet|sur\s+le\s+net|en\s+ligne)\s*/i, "")
@@ -646,7 +669,10 @@ export async function searchWeb(query: string, options: { verify?: boolean } = {
     // If the first search does not surface a trustworthy source, make one
     // focused follow-up search before spending the page-reading budget.
     if (targetedQuery && (ranked[0]?.qualityScore ?? 0) < 10) {
-      let targetedResults = await fetchSearchResults(targetedQuery).catch(() => []);
+      let targetedResults = await fetchSearchResults(targetedQuery).catch((error) => {
+        reportProviderError(error, options);
+        return [];
+      });
       if (plan.topic === "current") {
         targetedResults = targetedResults.filter((result) => !isGenericNewsLandingPage(result));
       }
@@ -706,6 +732,7 @@ export async function searchWeb(query: string, options: { verify?: boolean } = {
     }
     return visibleResults;
   } catch (err) {
+    reportProviderError(err, options);
     logger.warn({ err, queryLength: trimmed.length }, "Web search failed");
     if (getResearchPlan(trimmed).topic === "current") {
       return fetchLatestNewsFromFeeds(trimmed);

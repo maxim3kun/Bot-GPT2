@@ -92,6 +92,29 @@ async function testSuccessfulRequestsLoadBalanceAcrossConfiguredKeys() {
   assert.deepEqual(calls, ["private-one", "private-two", "private-one"]);
 }
 
+async function testConcurrentRequestsSpreadAcrossLeastBusyKeys() {
+  const calls: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const pool = new GroqTextProviderPool(credentials("one", "two", "three", "four"), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      calls.push(apiKey);
+      await gate;
+      return apiKey;
+    }),
+  });
+
+  const requests = Array.from({ length: 8 }, () =>
+    pool.client.chat.completions.create({ model: "test", messages: [] })
+  );
+  assert.deepEqual(calls, [
+    "private-one", "private-two", "private-three", "private-four",
+    "private-one", "private-two", "private-three", "private-four",
+  ]);
+  release();
+  await Promise.all(requests);
+}
+
 async function testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled() {
   const invalidCalls: string[] = [];
   const invalidPool = new GroqTextProviderPool(credentials("one", "two"), {
@@ -148,6 +171,7 @@ await testCredentialDiscoveryIsBoundedAndDeduplicated();
 await test429CoolsAKeyAndUsesOneAlternate();
 await testAttemptsStayBoundedForProviderOutages();
 await testSuccessfulRequestsLoadBalanceAcrossConfiguredKeys();
+await testConcurrentRequestsSpreadAcrossLeastBusyKeys();
 await testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled();
 await testCooldownsAndIntentParsing();
 console.log("Groq text pool and intent classifier tests passed.");

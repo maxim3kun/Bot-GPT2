@@ -72,81 +72,70 @@ const STOP_WORDS = new Set([
   "wykres", "график", "グラフ", "チャート",
 ]);
 
-const NOTICES: Record<string, { ready: string; noData: string; estimate: string; unlicensed: string; renderFailed: string }> = {
+const NOTICES: Record<string, { ready: string; noData: string; unlicensed: string; renderFailed: string }> = {
   fr: {
     ready: "Voilà le graphique, tracé à partir des valeurs du tableau de la source.",
     noData: "Je n’ai pas trouvé de tableau fiable à tracer. Je préfère ne pas inventer les chiffres.",
-    estimate: "Pas de tableau source fiable pour le graphique. Estimation IA non vérifiée :",
     unlicensed: "Je ne peux pas fournir ni afficher de cours boursiers ou crypto dans Discord sans licence de redistribution. Je peux tracer des chiffres de recherche provenant d’un tableau de source.",
     renderFailed: "Les chiffres ont été vérifiés, mais je n’ai pas réussi à produire l’image du graphique. Consulte les sources avec le bouton 🔎.",
   },
   en: {
     ready: "Here’s the chart, drawn from the values in the source table.",
     noData: "I couldn’t find a reliable table to chart, so I won’t make up the figures.",
-    estimate: "No reliable source table was available for a chart. Unverified AI estimate:",
     unlicensed: "I can’t provide or display stock or crypto prices in Discord without a redistribution licence. I can chart research figures from a source table.",
     renderFailed: "The figures were verified, but I couldn’t render the chart image. Open the sources with the 🔎 button.",
   },
   es: {
     ready: "Aquí tienes el gráfico, trazado con los valores de la tabla de la fuente.",
     noData: "No encontré una tabla fiable para crear el gráfico, así que no voy a inventar las cifras.",
-    estimate: "No encontré una tabla fiable para el gráfico. Estimación de IA no verificada:",
     unlicensed: "No puedo proporcionar ni mostrar precios de acciones o criptomonedas en Discord sin licencia de redistribución. Sí puedo representar cifras de investigación.",
     renderFailed: "Las cifras se verificaron, pero no pude crear la imagen del gráfico. Consulta las fuentes con el botón 🔎.",
   },
   de: {
     ready: "Hier ist das Diagramm, erstellt aus den Werten der Quellentabelle.",
     noData: "Ich habe keine verlässliche Tabelle für das Diagramm gefunden und werde keine Zahlen erfinden.",
-    estimate: "Keine verlässliche Quellentabelle für das Diagramm gefunden. Ungeprüfte KI-Schätzung:",
     unlicensed: "Ohne Weiterverbreitungslizenz kann ich in Discord keine Aktien- oder Kryptokurse bereitstellen oder anzeigen. Forschungsdaten aus einer Quellentabelle kann ich darstellen.",
     renderFailed: "Die Zahlen wurden geprüft, aber das Diagramm konnte nicht erstellt werden. Öffne die Quellen über die Schaltfläche 🔎.",
   },
   pt: {
     ready: "Aqui está o gráfico, criado com os valores da tabela da fonte.",
     noData: "Não encontrei uma tabela fiável para o gráfico, por isso não vou inventar os números.",
-    estimate: "Não encontrei uma tabela de fonte fiável para o gráfico. Estimativa de IA não verificada:",
     unlicensed: "Não posso fornecer nem mostrar cotações de ações ou criptomoedas no Discord sem licença de redistribuição. Posso representar dados de pesquisa.",
     renderFailed: "Os números foram verificados, mas não consegui criar a imagem do gráfico. Consulta as fontes pelo botão 🔎.",
   },
   it: {
     ready: "Ecco il grafico, tracciato usando i valori della tabella della fonte.",
     noData: "Non ho trovato una tabella attendibile per il grafico, quindi non inventerò i numeri.",
-    estimate: "Non ho trovato una tabella attendibile per il grafico. Stima IA non verificata:",
     unlicensed: "Non posso fornire o mostrare quotazioni azionarie o criptovalute su Discord senza una licenza di ridistribuzione. Posso rappresentare dati di ricerca.",
     renderFailed: "I dati sono stati verificati, ma non sono riuscito a creare l’immagine del grafico. Apri le fonti con il pulsante 🔎.",
   },
   ja: {
     ready: "出典の表にある数値からグラフを作成しました。",
     noData: "グラフに使える信頼できる表が見つからなかったため、数値を作り出すことはしません。",
-    estimate: "グラフに使える信頼できる出典の表が見つかりませんでした。未検証のAI推定値：",
     unlicensed: "再配布ライセンスがないため、Discordで株価や暗号資産の価格を提供・表示できません。出典の数値表にある調査データなら表示できます。",
     renderFailed: "数値は確認できましたが、グラフ画像を作成できませんでした。🔎ボタンから出典を確認してください。",
   },
   nl: {
     ready: "Hier is de grafiek, gemaakt met de waarden uit de brontabel.",
     noData: "Ik vond geen betrouwbare tabel voor deze grafiek en ga daarom geen cijfers verzinnen.",
-    estimate: "Geen betrouwbare brontabel voor de grafiek gevonden. Niet-geverifieerde AI-schatting:",
     unlicensed: "Zonder herverdelingslicentie kan ik geen aandelen- of cryptoprijzen in Discord geven of tonen. Onderzoeksgegevens uit een brontabel kan ik wel weergeven.",
     renderFailed: "De cijfers zijn gecontroleerd, maar de grafiekafbeelding kon niet worden gemaakt. Bekijk de bronnen via de 🔎-knop.",
   },
   ru: {
     ready: "Вот график, построенный по значениям из таблицы источника.",
     noData: "Не удалось найти надёжную таблицу для графика, поэтому я не буду придумывать числа.",
-    estimate: "Не удалось найти надёжную таблицу источника для графика. Непроверенная оценка ИИ:",
     unlicensed: "Без лицензии на распространение я не могу показывать биржевые котировки или цены криптовалют в Discord. Данные исследований из таблицы источника показать можно.",
     renderFailed: "Данные проверены, но создать изображение графика не удалось. Откройте источники кнопкой 🔎.",
   },
   pl: {
     ready: "Oto wykres utworzony na podstawie wartości z tabeli źródłowej.",
     noData: "Nie znalazłem wiarygodnej tabeli do tego wykresu, więc nie będę wymyślać liczb.",
-    estimate: "Nie znaleziono wiarygodnej tabeli źródłowej do wykresu. Niezweryfikowane oszacowanie AI:",
     unlicensed: "Bez licencji na redystrybucję nie mogę podawać ani wyświetlać cen akcji lub kryptowalut na Discordzie. Mogę przedstawić dane badawcze z tabeli źródłowej.",
     renderFailed: "Dane zostały sprawdzone, ale nie udało się utworzyć obrazu wykresu. Otwórz źródła przyciskiem 🔎.",
   },
   tr: {
     ready: "İşte kaynak tablodaki değerlerle oluşturulan grafik.",
     noData: "Grafik için güvenilir bir tablo bulamadım; bu yüzden sayı uydurmayacağım.",
-    estimate: "Grafik için güvenilir bir kaynak tablosu bulamadım. Doğrulanmamış yapay zekâ tahmini:",
     unlicensed: "Yeniden dağıtım lisansı olmadan Discord'da hisse veya kripto fiyatı veremem ya da gösteremem. Kaynak tablodaki araştırma verilerini görselleştirebilirim.",
     renderFailed: "Veriler doğrulandı ancak grafik görseli oluşturulamadı. Kaynakları 🔎 düğmesiyle aç.",
   },
@@ -321,11 +310,9 @@ export function researchChartAnswer(
       .filter((paragraph) => !/\b(?:tu peux|tu pourrais|placer ces points|copier ces valeurs|tableur|excel|google sheets|you can|copy these values|plot these points|spreadsheet|puedes|puoi|kannst du|グラフを作成|создать график)\b/i.test(paragraph))
       .join("\n\n")
       .trim();
-    if (!answerWithoutDiy || answerIsUncertain) return researchChartNotice(language, status);
+    if (!answerWithoutDiy || answerIsUncertain || !hasVerifiedTextEvidence) return researchChartNotice(language, status);
     const copy = NOTICES[language] ?? NOTICES.en!;
-    return hasVerifiedTextEvidence
-      ? `${answerWithoutDiy}\n\n${copy.noData}`
-      : `${copy.estimate}\n${answerWithoutDiy}`;
+    return `${answerWithoutDiy}\n\n${copy.noData}`;
   }
   if (status === "render-failed") {
     return answer.trim() ? `${answer.trim()}\n\n${researchChartNotice(language, status)}` : researchChartNotice(language, status);

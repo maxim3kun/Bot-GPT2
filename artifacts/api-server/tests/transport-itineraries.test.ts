@@ -75,6 +75,22 @@ test("a political comparison is not treated as a journey or as a pending place a
   assert.equal(await handle(d.m, politicalQuestion, "fr"), false);
   assert.equal(d.replies.length, 0);
 });
+test("a French business comparison is not mistaken for a car journey", async () => {
+  const comment = "J’ai payé 20€ et le problème c’est que je peux pas mettre sur Github car faut que je mette plus, et du coup il a fait des trucs mais je peux pas les push comparé à Replit qui lui pour le même coup est excellent";
+  const turn = travelTurn(comment);
+  assert.equal(turn.request, false);
+  assert.equal(turn.origin, undefined);
+  assert.equal(turn.destination, undefined);
+  assert.equal(turn.mode, undefined);
+
+  const c = new TransportConversation(provider().api, () => NOW);
+  assert.match(content(await c.reply("s", "Quel trajet ?", "fr")), /départ et ton arrivée/i);
+  assert.equal(await c.reply("s", comment, "fr"), null);
+
+  const englishCarJourney = travelTurn("How do I get from Lyon to Paris by car?");
+  assert.equal(englishCarJourney.request, true);
+  assert.equal(englishCarJourney.mode, "car");
+});
 test("missing both endpoints asks for both", async () => {
   const c = new TransportConversation(provider().api, () => NOW);
   assert.match(content(await c.reply("s", "Quel trajet prendre ?", "fr")), /départ et ton arrivée/);
