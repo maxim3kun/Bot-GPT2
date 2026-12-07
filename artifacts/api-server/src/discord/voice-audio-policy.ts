@@ -49,14 +49,15 @@ export function isVoiceQuestion(text: string): boolean {
 
 function removeMatchedName(text: string, match: string): string {
   const index = text.toLocaleLowerCase("fr").indexOf(match.toLocaleLowerCase("fr"));
-  return index < 0
-    ? text
-    : `${text.slice(0, index)} ${text.slice(index + match.length)}`
-      .replace(/\s+([,;:.!?])/gu, "$1")
-      .replace(/([,;:])\s*([,;:])/gu, "$2")
-      .replace(/^[\s,;:!?-]+|[\s,;:!?-]+$/gu, "")
-      .replace(/\s+/gu, " ")
-      .trim();
+  if (index < 0) return text;
+  const endingQuestion = text.match(/[?؟]\s*$/u)?.[0]?.trim() ?? "";
+  const withoutName = `${text.slice(0, index)} ${text.slice(index + match.length)}`
+    .replace(/\s+([,;:.!?])/gu, "$1")
+    .replace(/([,;:])\s*([,;:])/gu, "$2")
+    .replace(/^[\s,;:!?-]+|[\s,;:!?-]+$/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return endingQuestion && withoutName ? `${withoutName}${endingQuestion}` : withoutName;
 }
 
 export function leadingVoiceWakeWord(text: string): string | null {
@@ -66,10 +67,22 @@ export function leadingVoiceWakeWord(text: string): string | null {
   return prefix === "" || /^(?:hey|hi|eh|salut|yo|dis|dit)[,;:.!?-]*$/iu.test(prefix) ? wakeWord : null;
 }
 
+function isVocativeQuestionName(text: string, match: string): boolean {
+  const index = text.toLocaleLowerCase("fr").indexOf(match.toLocaleLowerCase("fr"));
+  if (index < 0) return false;
+  const prefix = text.slice(0, index).trim();
+  const suffix = text.slice(index + match.length).trim();
+  const greetingBeforeName = Boolean(prefix) && /^(?:hey|hi|eh|salut|yo|dis|dit)[,;:.!?-]*$/iu.test(prefix);
+  const nameAtEnd = !suffix || /^[,;:.!?؟-]*$/u.test(suffix);
+  const directRequestAfterName = /^[,;:.!?-]?\s*(?:tu\s+peux|peux[\s-]tu|tu\s+pourrais|pourrais[\s-]tu|dis[\s-]moi|explique[\s-]moi|aide[\s-]moi|donne[\s-]moi|cherche[\s-]moi|comment|combien|où|quand|pourquoi|what|when|where|why|who|how|can\s+you|could\s+you)\b/iu.test(suffix);
+  return greetingBeforeName || nameAtEnd || (!prefix && directRequestAfterName);
+}
+
 export function prepareVoiceInput(text: string): PreparedVoiceInput {
   const leadingWakeWord = leadingVoiceWakeWord(text);
   const possibleQuestionName = !leadingWakeWord ? text.match(VOICE_NAME_PATTERN)?.[0] ?? null : null;
   const questionName = possibleQuestionName
+    && isVocativeQuestionName(text, possibleQuestionName)
     && isQuestionLike(removeMatchedName(text, possibleQuestionName))
     ? possibleQuestionName
     : null;

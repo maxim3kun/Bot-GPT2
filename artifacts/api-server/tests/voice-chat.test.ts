@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, voiceSubtitlesEnabled } from "../src/discord/voice.js";
+import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, toggleSubtitles, voiceSubtitlesEnabled } from "../src/discord/voice.js";
 import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
 import { parseWhisperVerboseTranscript } from "../src/discord/voice-transcription-policy.js";
-import { frenchMultiplicationSpeech } from "../src/discord/ai-calculator.js";
+import { frenchMultiplicationSpeech, multiplicationTableReply, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
 function makeMessage(guildId = "guild") {
@@ -121,6 +121,24 @@ test("French multiplication equations are spoken as natural number words", () =>
   );
 });
 
+test("Short French questions, calculations, numbers and abbreviations stay intact", () => {
+  assert.equal(isVoiceQuestion("Combien font 5 x 5"), true);
+  assert.equal(simpleArithmeticReply("Combien font 5 x 5 ?", "fr"), "5 × 5 = 25.");
+  assert.match(multiplicationTableReply("Table de 10", "fr") ?? "", /10 × 10 = 100/);
+
+  const transcript = parseWhisperVerboseTranscript({
+    text: "Maxime GPT, dans 5 min je pars.",
+    segments: [{
+      text: "Maxime GPT, dans 5 min je pars.",
+      avg_logprob: -0.2,
+      no_speech_prob: 0.01,
+      compression_ratio: 1.1,
+    }],
+  });
+  assert.equal(transcript, "Maxime GPT, dans 5 min je pars.");
+  assert.equal(prepareVoiceInput(transcript ?? "").transcript, "dans 5 min je pars.");
+});
+
 test("Voice controls recognize stop and explicitly requested radio stations", () => {
   assert.equal(isSpokenStopCommand("Stop !"), true);
   assert.equal(isSpokenStopCommand("Arrête de parler"), true);
@@ -145,6 +163,10 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     directlyAddressed: true,
     shouldProcess: true,
   });
+  const shortQuestion = prepareVoiceInput("Ça va, Maxime ?");
+  assert.equal(shortQuestion.wakeWordDetected, true);
+  assert.equal(shortQuestion.transcript, "Ça va?");
+  assert.equal(isVoiceQuestion(shortQuestion.transcript), true);
   for (const text of [
     "MaximeGPT4, tu peux m'aider ?",
     "Maxime GPD, tu peux m'aider ?",
@@ -174,7 +196,12 @@ test("Voice input needs a wake phrase or clear direct request", () => {
     assert.doesNotMatch(prepared.transcript, /maxime|massime|duquette/i, text);
   }
   assert.equal(prepareVoiceInput("Massime Duquette est arrivé hier.").shouldProcess, false);
-  assert.equal(prepareVoiceInput("Pourquoi Maxime est parti").wakeWordDetected, true);
+  assert.equal(prepareVoiceInput("Pourquoi Maxime est parti ?").wakeWordDetected, false);
+  assert.equal(prepareVoiceInput("Pourquoi Maxime est parti ?").transcript, "Pourquoi Maxime est parti ?");
+  assert.equal(isVoiceQuestion(prepareVoiceInput("Pourquoi Maxime est parti ?").transcript), true);
+  assert.equal(prepareVoiceInput("Maxime est-il parti ?").wakeWordDetected, false);
+  assert.equal(prepareVoiceInput("Maxime est-il parti ?").transcript, "Maxime est-il parti ?");
+  assert.equal(prepareVoiceInput("Comment va Maxime aujourd’hui ?").transcript, "Comment va Maxime aujourd’hui ?");
   assert.equal(prepareVoiceInput("Salut Maxime, GPT4, réponds-moi.").transcript, "réponds-moi.");
   assert.equal(prepareVoiceInput("Hey bot, réponds-moi").shouldProcess, true);
   assert.equal(prepareVoiceInput("Tu peux me dire l'heure ?").shouldProcess, true);
@@ -395,6 +422,41 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     assert.equal(turns[0].userId, "member");
     assert.deepEqual(Object.keys(turns[0]).sort(), ["guildId", "message", "transcript", "userId"]);
   } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("Uncertain Whisper speech asks for a repeat instead of reaching the AI", async () => {
+  const previousFetch = globalThis.fetch;
+  const x = makeMessage("uncertain-transcription-repeat");
+  let turns = 0;
+  globalThis.fetch = (async () => ({
+    ok: true,
+    json: async () => ({
+      text: "MaximeGPT, combien font cinq fois cinq ?",
+      segments: [{
+        text: "MaximeGPT, combien font cinq fois cinq ?",
+        avg_logprob: -1.4,
+        no_speech_prob: 0.87,
+        compression_ratio: 1.2,
+      }],
+    }),
+  }) as Response) as typeof fetch;
+  try {
+    setVoiceChatTurnHandler(async () => { turns += 1; return true; });
+    await joinVoice(x.message);
+    assert.equal(await enableVoiceChat(x.message), true);
+    await toggleSubtitles(x.message);
+    fixture.connection.receiver.speaking.emit("start", "member");
+    await nextTick();
+    fixture.decoder.emit("data", Buffer.alloc(288_000));
+    fixture.decoder.emit("end");
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    assert.equal(turns, 0);
+    assert.ok(x.sent.some(payload => String(payload).includes("Je n’ai pas compris cet extrait")));
+  } finally {
+    await disableVoiceChat(x.message);
     globalThis.fetch = previousFetch;
   }
 });
