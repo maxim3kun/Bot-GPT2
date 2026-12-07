@@ -11,6 +11,7 @@ import { createResearchChartMeasureRows } from "../src/discord/ai-research-sourc
 import { prepareEvidence } from "../src/discord/ai-research-policy.js";
 import { extractHtmlDataTables, type WebSearchResult } from "../src/lib/web-search.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../src/lib/research-chart-intent.js";
+import { fetchFrenchChartEvidence } from "../src/discord/ai-chart-research.js";
 
 const energyTableHtml = `
   <main>
@@ -124,6 +125,7 @@ test("chart requests preserve useful text when a source table is unavailable", (
   const generic = "Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable. Je préfère ne pas présenter une affirmation non étayée comme un fait.";
   const usefulAnswer = "La population française a augmenté au fil des dernières décennies.";
   const estimateAnswer = "La population se situe autour de 68 millions d’habitants.";
+  const answerWithDiy = `${estimateAnswer}\n\nTu peux placer ces points sur un diagramme pour visualiser l’évolution.`;
   const success = researchChartAnswer(generic, "ready", "fr");
   assert.equal(success, researchChartNotice("fr", "ready"));
   assert.doesNotMatch(success, /éléments disponibles ne suffisent pas/);
@@ -133,9 +135,10 @@ test("chart requests preserve useful text when a source table is unavailable", (
   assert.match(sourcedText, /pas trouvé de tableau fiable/);
   assert.doesNotMatch(sourcedText, /graphique en courbe|copier ces valeurs/i);
 
-  const labeledEstimate = researchChartAnswer(estimateAnswer, "no-verified-table", "fr", false, false);
+  const labeledEstimate = researchChartAnswer(answerWithDiy, "no-verified-table", "fr", false, false);
   assert.match(labeledEstimate, /^Pas de tableau source fiable.*Estimation IA non vérifiée/);
   assert.match(labeledEstimate, /68 millions/);
+  assert.doesNotMatch(labeledEstimate, /Tu peux placer|diagramme pour visualiser/);
 
   const noData = researchChartAnswer(generic, "no-verified-table", "fr", true, false);
   assert.equal(noData, researchChartNotice("fr", "no-verified-table"));
@@ -144,6 +147,104 @@ test("chart requests preserve useful text when a source table is unavailable", (
   const renderFailure = researchChartAnswer(usefulAnswer, "render-failed", "fr", false, true);
   assert.match(renderFailure, /La population française a augmenté/);
   assert.match(renderFailure, /n’ai pas réussi à produire l’image/);
+});
+
+test("French GDP and population chart requests fetch the official annual World Bank tables", async () => {
+  const requestedUrls: string[] = [];
+  const makeResponse = (indicator: string, values: Array<{ date: string; value: number }>) => new Response(JSON.stringify([
+    { page: 1, pages: 1, total: values.length, lastupdated: "2026-11-11" },
+    values.map(({ date, value }) => ({
+      indicator: { id: indicator, value: indicator === "SP.POP.TOTL" ? "Population, total" : "GDP (current LCU)" },
+      country: { id: "FR", value: "France" },
+      countryiso3code: "FRA",
+      date,
+      value,
+      unit: "",
+      obs_status: "",
+      decimal: 0,
+    })),
+  ]), { headers: { "content-type": "application/json" } });
+
+  const evidence = await fetchFrenchChartEvidence(
+    "Fais-moi un graphique sur le PIB de la population française",
+    new Date("2026-12-07T12:00:00Z"),
+    async (input) => {
+      const url = new URL(String(input));
+      requestedUrls.push(url.toString());
+      if (url.pathname.endsWith("NY.GDP.MKTP.CN")) {
+        return makeResponse("NY.GDP.MKTP.CN", [
+          { date: "2020", value: 2300000000000 },
+          { date: "2021", value: 2500000000000 },
+          { date: "2022", value: 2650000000000 },
+        ]);
+      }
+      return makeResponse("SP.POP.TOTL", [
+        { date: "2020", value: 67390000 },
+        { date: "2021", value: 67750000 },
+        { date: "2022", value: 68100000 },
+      ]);
+    },
+  );
+
+  assert.equal(requestedUrls.length, 2);
+  assert.ok(requestedUrls.some((url) => url.includes("NY.GDP.MKTP.CN")));
+  assert.ok(requestedUrls.some((url) => url.includes("SP.POP.TOTL")));
+  assert.ok(evidence);
+  assert.equal(evidence.length, 2);
+  assert.match(evidence[0]!.url, /^https:\/\/api\.worldbank\.org\//);
+  assert.deepEqual(evidence[0]!.tables?.[0]?.headers, [
+    "Année", "PIB (EUR courants)", "Population (habitants)",
+  ]);
+  assert.deepEqual(evidence[0]!.tables?.[0]?.rows[2], ["2022", "2650000000000", "68100000"]);
+
+  const chart = await buildVerifiedResearchChart(
+    "Fais-moi un graphique sur le PIB de la population française",
+    evidence,
+    "fr",
+    new Date("2026-12-07T12:00:00Z"),
+    "requester",
+  );
+  assert.equal(chart.status, "needs-measure");
+  if (chart.status === "needs-measure") {
+    assert.deepEqual(chart.measures, ["PIB (EUR courants)", "Population (habitants)"]);
+  }
+});
+
+test("official population data becomes a line chart, while unrelated/stock requests skip that source", async () => {
+  const fetcher = async () => new Response(JSON.stringify([
+    { page: 1, pages: 1, total: 3, lastupdated: "2026-11-11" },
+    [
+      { date: "2020", value: 67390000 },
+      { date: "2021", value: 67750000 },
+      { date: "2022", value: 68100000 },
+    ].map(({ date, value }) => ({
+      indicator: { id: "SP.POP.TOTL", value: "Population, total" },
+      country: { id: "FR", value: "France" }, countryiso3code: "FRA", date, value, unit: "", obs_status: "", decimal: 0,
+    })),
+  ]), { headers: { "content-type": "application/json" } });
+  const population = await fetchFrenchChartEvidence(
+    "Fais-moi un graphique sur la population française",
+    new Date("2026-12-07T12:00:00Z"),
+    fetcher,
+  );
+  assert.ok(population);
+  const chart = await buildVerifiedResearchChart(
+    "Fais-moi un graphique sur la population française", population!, "fr",
+  );
+  assert.equal(chart.status, "ready");
+  if (chart.status === "ready") assert.equal(chart.chartType, "line");
+
+  let stockFetches = 0;
+  const stock = await fetchFrenchChartEvidence(
+    "Graphique du cours de l’action française",
+    new Date(),
+    async () => { stockFetches++; throw new Error("must not fetch stock quote data"); },
+  );
+  assert.equal(stock, null);
+  assert.equal(stockFetches, 0);
+
+  const unrelated = await fetchFrenchChartEvidence("Fais un graphique sur les touristes au Japon");
+  assert.equal(unrelated, null);
 });
 
 test("date-labelled source tables render as time-series charts", async () => {

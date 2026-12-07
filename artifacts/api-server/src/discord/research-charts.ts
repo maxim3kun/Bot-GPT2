@@ -193,11 +193,15 @@ export function researchChartAnswer(
   if (status === "market-data-unlicensed") return researchChartNotice(language, status);
   if (status === "ready") return researchChartNotice(language, status);
   if (status === "no-verified-table") {
-    if (!answer.trim() || answerIsUncertain) return researchChartNotice(language, status);
+    const answerWithoutDiy = answer.split(/\n\s*\n/)
+      .filter((paragraph) => !/\b(?:tu peux|tu pourrais|placer ces points|copier ces valeurs|tableur|excel|google sheets|you can|copy these values|plot these points|spreadsheet|puedes|puoi|kannst du|グラフを作成|создать график)\b/i.test(paragraph))
+      .join("\n\n")
+      .trim();
+    if (!answerWithoutDiy || answerIsUncertain) return researchChartNotice(language, status);
     const copy = NOTICES[language] ?? NOTICES.en!;
     return hasVerifiedTextEvidence
-      ? `${answer.trim()}\n\n${copy.noData}`
-      : `${copy.estimate}\n${answer.trim()}`;
+      ? `${answerWithoutDiy}\n\n${copy.noData}`
+      : `${copy.estimate}\n${answerWithoutDiy}`;
   }
   if (status === "render-failed") {
     return answer.trim() ? `${answer.trim()}\n\n${researchChartNotice(language, status)}` : researchChartNotice(language, status);

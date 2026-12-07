@@ -288,7 +288,7 @@ function sourceQualityScore(result: WebSearchResult, plan: ResearchPlan): number
     hostname === "gc.ca" || hostname.endsWith(".gc.ca");
   const academic = hostname.endsWith(".edu") || hostname.endsWith(".ac.uk") || hostname.endsWith(".edu.au");
   const official = ["who.int", "europa.eu", "un.org", "cdc.gov", "nih.gov", "developer.mozilla.org",
-    "nodejs.org", "docs.python.org", "discord.com", "learn.microsoft.com", "insee.fr"].some(matchesDomain);
+    "nodejs.org", "docs.python.org", "discord.com", "learn.microsoft.com", "insee.fr", "worldbank.org"].some(matchesDomain);
   const specialist = hostname.endsWith(".org") || /\b(?:health|medical|science|journal|kitchen|recipe|tech)\b/.test(hostname);
   const lowTrust = /\b(?:forum|pinterest|facebook|instagram|tiktok|quora)\b/.test(hostname);
 

@@ -9,6 +9,7 @@ import { isGtaRatingRequest, isLatestNewsRequest } from "./ai-router.js";
 import { researchNotice } from "./ai-research-i18n.js";
 import { isCurrentGameOverviewRequest } from "./ai-router.js";
 import { isExplicitResearchChartRequest } from "../lib/research-chart-intent.js";
+import { fetchFrenchChartEvidence } from "./ai-chart-research.js";
 import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
 import type { MultiIntentPlan } from "./ai-multi-intent.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchGuidance, travelResearchKind } from "./ai-travel-research.js";
@@ -177,6 +178,17 @@ export async function researchForTurn(
     : requested && !explicitChartRequest
       ? classifyMultiIntentQuestion(correction?.question ?? text)
       : null;
+  if (explicitChartRequest) {
+    const officialChartEvidence = await fetchFrenchChartEvidence(correction?.question ?? text, now, fetcher)
+      .catch(() => null);
+    if (officialChartEvidence?.length) {
+      return {
+        results: prepareEvidence(officialChartEvidence, now.getTime(), correction?.question ?? text),
+        correction,
+        guidance: "Use only the exact annual values in the official World Bank table for this chart request. The GDP series is current local currency (EUR for France); population is persons. Do not replace, extrapolate, or invent values. Keep the spoken explanation concise and identify the source and years.",
+      };
+    }
+  }
   if (multiIntent && !multiIntent.footballQuery) {
     const weatherPromise: Promise<CompositeWeatherLookupResult> = multiIntent.weatherQuery
       ? weatherLookup(multiIntent.weatherQuery, language).catch(() => ({
