@@ -559,6 +559,7 @@ async function replyWithAiAnswer(
     evidence: WebSearchResult[];
     verifiedCalculations: unknown[];
     verifiedFacts: string[];
+    verifiedTextEvidence?: boolean;
   },
   explicitMentionUserId?: string,
 ): Promise<void> {
@@ -584,7 +585,13 @@ async function replyWithAiAnswer(
       logger.warn({ err: error, messageId: message.id }, "Verified research chart could not be rendered");
     }
   }
-  const answerForDisplay = researchChartAnswer(answer, chartStatus, language);
+  const answerForDisplay = researchChartAnswer(
+    answer,
+    chartStatus,
+    language,
+    isExplicitlyUncertainAnswer(answer),
+    detailsContext?.verifiedTextEvidence ?? false,
+  );
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
   const checkedOn = kind && webResults.length
     ? new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
@@ -947,7 +954,7 @@ export function startBot(): void {
       const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
       const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-      const shouldSearch = isTopListQuery(prompt) || route.needsResearch ||
+      const shouldSearch = isExplicitResearchChartRequest(prompt) || isTopListQuery(prompt) || route.needsResearch ||
         Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       const searchQuery = shouldSearch
@@ -975,7 +982,8 @@ export function startBot(): void {
         await message.reply({ content: research.immediateReply, allowedMentions: { parse: [] } });
         return;
       }
-      if (!research.correction && await replyWithLatestNews(message, prompt, webResults, aiResponseLang)) {
+      if (!isExplicitResearchChartRequest(prompt) && !research.correction &&
+        await replyWithLatestNews(message, prompt, webResults, aiResponseLang)) {
         rememberConversationTurn(message, prompt, openai);
         return;
       }
@@ -998,7 +1006,7 @@ export function startBot(): void {
       let rawReply = response.choices[0]?.message?.content
         ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
       let retriedWithResearch = false;
-      if (webResults.length === 0 && needsFallbackWebResearch(rawReply, route.intent)) {
+      if (!isExplicitResearchChartRequest(prompt) && webResults.length === 0 && needsFallbackWebResearch(rawReply, route.intent)) {
         retriedWithResearch = true;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         let fallbackResearch: Awaited<ReturnType<typeof researchForTurn>>;
@@ -1064,6 +1072,7 @@ export function startBot(): void {
         openai, messages, prompt, evidence: currentGameAnswer?.sources ?? webResults,
         verifiedCalculations: response.verifiedCalculations ?? [],
         verifiedFacts: timeContext ? [timeContext] : [],
+        verifiedTextEvidence: Boolean(response.reviewedSources?.length),
       });
       rememberConversationTurn(message, prompt, openai, false, reply);
     } catch (err) {

@@ -120,16 +120,30 @@ test("raw source tables still produce a chart when the separate prose audit cann
   }
 });
 
-test("chart requests replace generic refusals and unverified DIY chart instructions", () => {
+test("chart requests preserve useful text when a source table is unavailable", () => {
   const generic = "Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable. Je préfère ne pas présenter une affirmation non étayée comme un fait.";
-  const oldTableReply = "Voici un petit tableau récapitulatif de données approximatives. Tu peux copier ces valeurs dans un tableur et créer un graphique.";
+  const usefulAnswer = "La population française a augmenté au fil des dernières décennies.";
+  const estimateAnswer = "La population se situe autour de 68 millions d’habitants.";
   const success = researchChartAnswer(generic, "ready", "fr");
   assert.equal(success, researchChartNotice("fr", "ready"));
   assert.doesNotMatch(success, /éléments disponibles ne suffisent pas/);
 
-  const noData = researchChartAnswer(oldTableReply, "no-verified-table", "fr");
+  const sourcedText = researchChartAnswer(usefulAnswer, "no-verified-table", "fr", false, true);
+  assert.match(sourcedText, /La population française a augmenté/);
+  assert.match(sourcedText, /pas trouvé de tableau fiable/);
+  assert.doesNotMatch(sourcedText, /graphique en courbe|copier ces valeurs/i);
+
+  const labeledEstimate = researchChartAnswer(estimateAnswer, "no-verified-table", "fr", false, false);
+  assert.match(labeledEstimate, /^Pas de tableau source fiable.*Estimation IA non vérifiée/);
+  assert.match(labeledEstimate, /68 millions/);
+
+  const noData = researchChartAnswer(generic, "no-verified-table", "fr", true, false);
   assert.equal(noData, researchChartNotice("fr", "no-verified-table"));
-  assert.doesNotMatch(noData, /données approximatives|copier ces valeurs/);
+  assert.doesNotMatch(noData, /éléments disponibles ne suffisent pas/);
+
+  const renderFailure = researchChartAnswer(usefulAnswer, "render-failed", "fr", false, true);
+  assert.match(renderFailure, /La population française a augmenté/);
+  assert.match(renderFailure, /n’ai pas réussi à produire l’image/);
 });
 
 test("date-labelled source tables render as time-series charts", async () => {

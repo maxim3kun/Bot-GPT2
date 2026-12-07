@@ -165,13 +165,18 @@ export async function researchForTurn(
   // Specialized live lookups (jobs, football, TV, currency) must only run
   // after the router has explicitly requested research. Otherwise ordinary
   // hypotheticals mentioning "work" can trigger a job-search clarification.
-  const liveKind = requested ? liveServiceKind(correction?.question ?? text) : null;
+  const explicitChartRequest = isExplicitResearchChartRequest(correction?.question ?? text);
+  const liveKind = requested && !explicitChartRequest ? liveServiceKind(correction?.question ?? text) : null;
   const liveQuery = correction?.question ?? text;
   const now = clock();
   const checkedOn = new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
     timeZone: "Europe/Paris", dateStyle: "long",
   }).format(now);
-  const multiIntent = multiIntentOverride ?? (requested ? classifyMultiIntentQuestion(correction?.question ?? text) : null);
+  const multiIntent = multiIntentOverride !== undefined
+    ? multiIntentOverride
+    : requested && !explicitChartRequest
+      ? classifyMultiIntentQuestion(correction?.question ?? text)
+      : null;
   if (multiIntent && !multiIntent.footballQuery) {
     const weatherPromise: Promise<CompositeWeatherLookupResult> = multiIntent.weatherQuery
       ? weatherLookup(multiIntent.weatherQuery, language).catch(() => ({
@@ -406,6 +411,12 @@ export async function researchForTurn(
     if (liveKind === "tv") return {
       results: [], correction, guidance: "", immediateReply: formatLiveLookupFailure("tv", language),
     };
+    if (explicitChartRequest) {
+      const chartFallbackGuidance = language === "fr"
+        ? "La recherche n’a pas fourni de tableau source vérifiable pour le graphique. N’invente pas de tableau ni de source et ne donne pas d’instructions pour créer le graphique soi-même. Réponds brièvement en texte à partir de tes connaissances générales si tu peux; marque explicitement chaque chiffre comme une estimation IA non vérifiée. Si tu ne peux pas répondre utilement, dis-le en une phrase."
+        : "Search did not provide a verifiable source table for the chart. Do not invent a table or source, and do not tell the user to make the chart themselves. Give a brief text answer from general knowledge if useful; clearly label every figure as an unverified AI estimate. If you cannot answer usefully, say so in one sentence.";
+      return { results: [], correction, guidance: `${guidance}\n${chartFallbackGuidance}` };
+    }
     throw error;
   }
   let results = !correction && isLatestNewsRequest(text) ? fetched : prepareEvidence(fetched, Date.now(), query);
@@ -429,7 +440,7 @@ export async function researchForTurn(
     staleOfficialTravelSource = official.length > 0 && results.length === 0;
   }
   if (!results.some((result) => result.content?.trim())) {
-    if (isExplicitResearchChartRequest(correction?.question ?? text)) {
+    if (explicitChartRequest) {
       const chartFallbackGuidance = language === "fr"
         ? "Aucun tableau source exploitable n’a été trouvé pour le graphique. N’invente pas un tableau ni une source et ne donne pas d’instructions pour créer le graphique soi-même. Réponds plutôt brièvement en texte à la demande à partir de tes connaissances générales si tu peux; marque explicitement chaque chiffre comme une estimation IA non vérifiée. Si tu ne peux pas répondre utilement, dis-le en une phrase."
         : "No usable source table was found for the requested chart. Do not invent a table or source, and do not tell the user to make the chart themselves. Give a brief text answer from general knowledge if useful; clearly mark any figures as unverified AI estimates. If you cannot answer usefully, say so in one sentence.";

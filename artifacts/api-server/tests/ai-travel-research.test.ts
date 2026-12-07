@@ -36,6 +36,27 @@ test("GTA 6 reports clearly when Internet search returns no usable sources", asy
   assert.match(result.immediateReply!, /aucune source exploitable/);
 });
 
+test("chart requests with no source table still reach a concise text-only AI answer", async () => {
+  const question = "Fais-moi un graphique sur la population française";
+  let searches = 0;
+  const result = await researchForTurn(
+    message,
+    question,
+    [],
+    true,
+    question,
+    "fr",
+    async () => { searches++; return []; },
+  );
+
+  assert.equal(searches, 1);
+  assert.equal(result.immediateReply, undefined);
+  assert.deepEqual(result.results, []);
+  assert.match(result.guidance, /Réponds plutôt brièvement en texte/);
+  assert.match(result.guidance, /estimation IA non vérifiée/);
+  assert.doesNotMatch(result.guidance, /refuse de répondre/);
+});
+
 test("GTA VI rating requests search critic-score sources instead of guessing a release status", async () => {
   let usedQuery = "";
   const result = await researchForTurn(
