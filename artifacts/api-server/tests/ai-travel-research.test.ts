@@ -47,6 +47,7 @@ test("chart requests with no source table still reach a concise text-only AI ans
     question,
     "fr",
     async () => { searches++; return []; },
+    async () => ({ ok: false } as Response),
   );
 
   assert.equal(searches, 1);

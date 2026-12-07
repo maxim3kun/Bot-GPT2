@@ -432,7 +432,9 @@ function localeFor(language: string): string {
 }
 
 function numberLabel(value: number, language: string): string {
-  return new Intl.NumberFormat(localeFor(language), { maximumFractionDigits: 2 }).format(value);
+  return new Intl.NumberFormat(localeFor(language), {
+    ...(Math.abs(value) >= 1_000_000 ? { notation: "compact" as const, maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 }),
+  }).format(value);
 }
 
 function clip(value: string, limit: number): string {
@@ -521,7 +523,7 @@ function renderLine(data: ChartData, width: number, height: number, top: number)
     }
   });
   const last = data.points.at(-1)!;
-  output.push(`<text x="${width - right}" y="${yAt(last.value) - 16}" fill="#f4f8fc" font-size="16" text-anchor="end" font-weight="700">${escapeXml(last.rawValue.slice(0, 30))}</text>`);
+  output.push(`<text x="${width - right}" y="${yAt(last.value) - 16}" fill="#f4f8fc" font-size="16" text-anchor="end" font-weight="700">${escapeXml(numberLabel(last.value, data.language))}</text>`);
   return output.join("\n");
 }
 

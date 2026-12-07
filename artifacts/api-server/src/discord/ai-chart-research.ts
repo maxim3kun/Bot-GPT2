@@ -10,11 +10,6 @@ interface WorldBankObservation {
   indicator?: { value?: unknown };
 }
 
-interface WorldBankPayload {
-  metadata: { lastupdated?: string };
-  observations: WorldBankObservation[];
-}
-
 interface ChartIndicator {
   code: string;
   header: string;
