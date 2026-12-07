@@ -4,7 +4,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { classifyAiMessage } from "../src/discord/ai-router.js";
 import {
-  buildVerifiedResearchChart, cancelResearchChartMeasureSelection,
+  buildVerifiedResearchChart, cancelResearchChartMeasureSelection, researchChartAnswer, researchChartNotice,
   completeResearchChartMeasureSelection, researchChartMeasureCopy,
 } from "../src/discord/research-charts.js";
 import { createResearchChartMeasureRows } from "../src/discord/ai-research-sources.js";
@@ -93,6 +93,43 @@ test("chart images are generated only from a reviewed source table", async () =>
   assert.equal(noReview.status, "no-verified-table");
   const ordinaryQuestion = await buildVerifiedResearchChart("How much energy does France use?", reviewed, "en");
   assert.equal(ordinaryQuestion.status, "not-requested");
+});
+
+test("raw source tables still produce a chart when the separate prose audit cannot support its draft", async () => {
+  const populationHtml = `
+    <main>
+      <p>Population en France par année selon les statistiques publiées.</p>
+      <table>
+        <caption>Population française par année</caption>
+        <thead><tr><th>Année</th><th>Population (millions)</th></tr></thead>
+        <tbody>
+          <tr><td>1960</td><td>46,7</td></tr>
+          <tr><td>1980</td><td>53,7</td></tr>
+          <tr><td>2000</td><td>60,5</td></tr>
+        </tbody>
+      </table>
+    </main>`;
+  const source = sourceFromTable(populationHtml);
+  source.title = "Population française par année";
+  source.url = "https://www.insee.fr/fr/statistiques/population";
+  const chart = await buildVerifiedResearchChart("Fais-moi un graphique sur la population française", [source], "fr");
+  assert.equal(chart.status, "ready");
+  if (chart.status === "ready") {
+    assert.equal(chart.chartType, "line");
+    assert.match(chart.altText, /1960: 46,7/);
+  }
+});
+
+test("chart requests replace generic refusals and unverified DIY chart instructions", () => {
+  const generic = "Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable. Je préfère ne pas présenter une affirmation non étayée comme un fait.";
+  const oldTableReply = "Voici un petit tableau récapitulatif de données approximatives. Tu peux copier ces valeurs dans un tableur et créer un graphique.";
+  const success = researchChartAnswer(generic, "ready", "fr");
+  assert.equal(success, researchChartNotice("fr", "ready"));
+  assert.doesNotMatch(success, /éléments disponibles ne suffisent pas/);
+
+  const noData = researchChartAnswer(oldTableReply, "no-verified-table", "fr");
+  assert.equal(noData, researchChartNotice("fr", "no-verified-table"));
+  assert.doesNotMatch(noData, /données approximatives|copier ces valeurs/);
 });
 
 test("date-labelled source tables render as time-series charts", async () => {

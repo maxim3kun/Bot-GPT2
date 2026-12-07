@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
+import { prepareEvidence } from "./ai-research-policy.js";
 import type { WebSearchResult, WebSearchTable } from "../lib/web-search.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../lib/research-chart-intent.js";
 
@@ -44,59 +45,70 @@ const STOP_WORDS = new Set([
   "wykres", "график", "グラフ", "チャート",
 ]);
 
-const NOTICES: Record<string, { noData: string; unlicensed: string; renderFailed: string }> = {
+const NOTICES: Record<string, { ready: string; noData: string; unlicensed: string; renderFailed: string }> = {
   fr: {
-    noData: "Je n’ai pas trouvé de tableau numérique vérifiable dans les sources retenues, donc je n’ai pas généré de graphique.",
+    ready: "Voilà le graphique, tracé à partir des valeurs du tableau de la source.",
+    noData: "Je n’ai pas trouvé de tableau fiable à tracer. Je préfère ne pas inventer les chiffres.",
     unlicensed: "Je ne peux pas fournir ni afficher de cours boursiers dans Discord sans licence de redistribution. Je peux tracer des chiffres de recherche vérifiés provenant d’un tableau de source.",
     renderFailed: "Les chiffres ont été vérifiés, mais je n’ai pas réussi à produire l’image du graphique. Consulte les sources avec le bouton 🔎.",
   },
   en: {
-    noData: "The verified sources did not contain a usable numeric table, so I did not generate a chart.",
+    ready: "Here’s the chart, drawn from the values in the source table.",
+    noData: "I couldn’t find a reliable table to chart, so I won’t make up the figures.",
     unlicensed: "I can’t provide or display stock quotes in Discord without a redistribution licence. I can chart verified research figures from a source table.",
     renderFailed: "The figures were verified, but I couldn’t render the chart image. Open the sources with the 🔎 button.",
   },
   es: {
-    noData: "Las fuentes verificadas no contenían una tabla numérica utilizable, así que no generé un gráfico.",
+    ready: "Aquí tienes el gráfico, trazado con los valores de la tabla de la fuente.",
+    noData: "No encontré una tabla fiable para crear el gráfico, así que no voy a inventar las cifras.",
     unlicensed: "No puedo proporcionar ni mostrar cotizaciones bursátiles en Discord sin una licencia de redistribución. Sí puedo representar cifras de investigación verificadas.",
     renderFailed: "Las cifras se verificaron, pero no pude crear la imagen del gráfico. Consulta las fuentes con el botón 🔎.",
   },
   de: {
-    noData: "Die geprüften Quellen enthielten keine verwendbare Zahlentabelle. Daher wurde kein Diagramm erstellt.",
+    ready: "Hier ist das Diagramm, erstellt aus den Werten der Quellentabelle.",
+    noData: "Ich habe keine verlässliche Tabelle für das Diagramm gefunden und werde keine Zahlen erfinden.",
     unlicensed: "Ohne Weiterverbreitungslizenz kann ich in Discord keine Aktienkurse bereitstellen oder anzeigen. Verifizierte Forschungsdaten aus einer Quellentabelle kann ich darstellen.",
     renderFailed: "Die Zahlen wurden geprüft, aber das Diagramm konnte nicht erstellt werden. Öffne die Quellen über die Schaltfläche 🔎.",
   },
   pt: {
-    noData: "As fontes verificadas não continham uma tabela numérica utilizável, por isso não criei um gráfico.",
+    ready: "Aqui está o gráfico, criado com os valores da tabela da fonte.",
+    noData: "Não encontrei uma tabela fiável para o gráfico, por isso não vou inventar os números.",
     unlicensed: "Não posso fornecer nem mostrar cotações no Discord sem uma licença de redistribuição. Posso representar dados de pesquisa verificados.",
     renderFailed: "Os números foram verificados, mas não consegui criar a imagem do gráfico. Consulta as fontes pelo botão 🔎.",
   },
   it: {
-    noData: "Le fonti verificate non contenevano una tabella numerica utilizzabile, quindi non ho creato un grafico.",
+    ready: "Ecco il grafico, tracciato usando i valori della tabella della fonte.",
+    noData: "Non ho trovato una tabella attendibile per il grafico, quindi non inventerò i numeri.",
     unlicensed: "Non posso fornire o mostrare quotazioni azionarie su Discord senza una licenza di ridistribuzione. Posso rappresentare dati di ricerca verificati.",
     renderFailed: "I dati sono stati verificati, ma non sono riuscito a creare l’immagine del grafico. Apri le fonti con il pulsante 🔎.",
   },
   ja: {
-    noData: "確認済みの情報源に利用できる数値表がなかったため、グラフは作成しませんでした。",
+    ready: "出典の表にある数値からグラフを作成しました。",
+    noData: "グラフに使える信頼できる表が見つからなかったため、数値を作り出すことはしません。",
     unlicensed: "再配布ライセンスがないため、Discordで株価を提供・表示できません。出典の数値表にある検証済みの調査データなら表示できます。",
     renderFailed: "数値は確認できましたが、グラフ画像を作成できませんでした。🔎ボタンから出典を確認してください。",
   },
   nl: {
-    noData: "De gecontroleerde bronnen bevatten geen bruikbare gegevenstabel, dus ik heb geen grafiek gemaakt.",
+    ready: "Hier is de grafiek, gemaakt met de waarden uit de brontabel.",
+    noData: "Ik vond geen betrouwbare tabel voor deze grafiek en ga daarom geen cijfers verzinnen.",
     unlicensed: "Zonder herverdelingslicentie kan ik geen aandelenkoersen in Discord geven of tonen. Geverifieerde onderzoeksgegevens uit een brontabel kan ik wel weergeven.",
     renderFailed: "De cijfers zijn gecontroleerd, maar de grafiekafbeelding kon niet worden gemaakt. Bekijk de bronnen via de 🔎-knop.",
   },
   ru: {
-    noData: "В проверенных источниках не нашлось подходящей таблицы с числами, поэтому график не создан.",
+    ready: "Вот график, построенный по значениям из таблицы источника.",
+    noData: "Не удалось найти надёжную таблицу для графика, поэтому я не буду придумывать числа.",
     unlicensed: "Без лицензии на распространение я не могу предоставлять или показывать биржевые котировки в Discord. Проверенные исследовательские данные из таблицы источника показать можно.",
     renderFailed: "Данные проверены, но создать изображение графика не удалось. Откройте источники кнопкой 🔎.",
   },
   pl: {
-    noData: "Sprawdzone źródła nie zawierały użytecznej tabeli liczbowej, więc wykres nie został utworzony.",
+    ready: "Oto wykres utworzony na podstawie wartości z tabeli źródłowej.",
+    noData: "Nie znalazłem wiarygodnej tabeli do tego wykresu, więc nie będę wymyślać liczb.",
     unlicensed: "Bez licencji na redystrybucję nie mogę podawać ani wyświetlać notowań akcji na Discordzie. Mogę przedstawić zweryfikowane dane z tabeli źródłowej.",
     renderFailed: "Dane zostały sprawdzone, ale nie udało się utworzyć obrazu wykresu. Otwórz źródła przyciskiem 🔎.",
   },
   tr: {
-    noData: "Doğrulanmış kaynaklarda kullanılabilir bir sayısal tablo bulunmadığı için grafik oluşturmadım.",
+    ready: "İşte kaynak tablodaki değerlerle oluşturulan grafik.",
+    noData: "Grafik için güvenilir bir tablo bulamadım; bu yüzden sayı uydurmayacağım.",
     unlicensed: "Yeniden dağıtım lisansı olmadan Discord'da hisse fiyatı veremem veya gösteremem. Kaynak tablodaki doğrulanmış araştırma verilerini görselleştirebilirim.",
     renderFailed: "Veriler doğrulandı ancak grafik görseli oluşturulamadı. Kaynakları 🔎 düğmesiyle aç.",
   },
@@ -152,11 +164,25 @@ export function removeResearchChartMeasureQuestion(text: string): string {
 
 export function researchChartNotice(
   language: string,
-  status: "no-verified-table" | "market-data-unlicensed" | "render-failed",
+  status: "ready" | "no-verified-table" | "market-data-unlicensed" | "render-failed",
 ): string {
   const copy = NOTICES[language] ?? NOTICES.en!;
+  if (status === "ready") return copy.ready;
   if (status === "market-data-unlicensed") return copy.unlicensed;
   return status === "render-failed" ? copy.renderFailed : copy.noData;
+}
+
+export function researchChartAnswer(
+  answer: string,
+  status: "ready" | "no-verified-table" | "market-data-unlicensed" | "render-failed" | "needs-measure" | "not-requested",
+  language: string,
+): string {
+  if (status === "market-data-unlicensed") return researchChartNotice(language, status);
+  if (status === "ready" || status === "no-verified-table" || status === "render-failed") {
+    return researchChartNotice(language, status);
+  }
+  if (status === "needs-measure") return researchChartMeasureCopy(language, "question");
+  return answer;
 }
 
 function normalize(value: string): string {
@@ -312,7 +338,14 @@ function parseTableStructure(prompt: string, source: WebSearchResult, table: Web
   return { relevance, columns };
 }
 
-function parseTableMeasure(prompt: string, source: WebSearchResult, table: WebSearchTable, column: number, relevance: number): { data: ChartData; relevance: number } | null {
+function parseTableMeasure(
+  prompt: string,
+  source: WebSearchResult,
+  table: WebSearchTable,
+  column: number,
+  relevance: number,
+  language: string,
+): { data: ChartData; relevance: number } | null {
   const measure = table.headers[column]!.trim();
   const headerUnits = unitTokens(measure);
   const parsed: { value: number; units: string[] }[] = [];
@@ -356,7 +389,7 @@ function parseTableMeasure(prompt: string, source: WebSearchResult, table: WebSe
       sourceHost,
       qualityScore: source.qualityScore ?? 0,
       publishedAt: source.publishedAt,
-      language: "en",
+      language,
       checkedAt: new Date(),
     },
   };
@@ -510,13 +543,16 @@ export async function buildVerifiedResearchChart(
   if (isUnlicensedMarketDataRequest(prompt)) return { status: "market-data-unlicensed" };
   if (!isExplicitResearchChartRequest(prompt)) return { status: "not-requested" };
 
-  const tableCandidates = reviewedSources.flatMap((source) =>
+  // A table parsed directly from a fetched page remains useful even when the
+  // separate prose-answer audit rejects every sentence in the draft.
+  const evidenceSources = prepareEvidence(reviewedSources, now.getTime(), prompt);
+  const tableCandidates = evidenceSources.flatMap((source) =>
     (source.tables ?? []).map((table) => {
       const structure = parseTableStructure(prompt, source, table);
       if (!structure) return null;
       const preferred = selectMeasureColumn(prompt, table.headers, structure.columns);
       const columns = preferred === null ? structure.columns : [preferred];
-      const measures = columns.map((column) => parseTableMeasure(prompt, source, table, column, structure.relevance))
+      const measures = columns.map((column) => parseTableMeasure(prompt, source, table, column, structure.relevance, language))
         .filter((candidate): candidate is { data: ChartData; relevance: number } => candidate !== null);
       return measures.length ? { relevance: structure.relevance, qualityScore: source.qualityScore ?? 0, measures } : null;
     }),

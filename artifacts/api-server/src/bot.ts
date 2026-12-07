@@ -83,7 +83,7 @@ import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-mod
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
 import {
   buildVerifiedResearchChart, cancelResearchChartMeasureSelection, completeResearchChartMeasureSelection,
-  removeResearchChartMeasureQuestion, researchChartMeasureCopy, researchChartNotice,
+  removeResearchChartMeasureQuestion, researchChartAnswer, researchChartMeasureCopy, researchChartNotice,
 } from "./discord/research-charts.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "./lib/research-chart-intent.js";
 import {
@@ -568,7 +568,8 @@ async function replyWithAiAnswer(
   let chartMeasureRows: ReturnType<typeof createResearchChartMeasureRows> = [];
   if (chartPrompt) {
     try {
-      const chart = await buildVerifiedResearchChart(chartPrompt, webResults, language, new Date(), message.author.id);
+      const chartSources = detailsContext?.evidence ?? webResults;
+      const chart = await buildVerifiedResearchChart(chartPrompt, chartSources, language, new Date(), message.author.id);
       chartStatus = chart.status;
       if (chart.status === "ready") {
         chartAttachment = new AttachmentBuilder(chart.buffer, {
@@ -583,16 +584,7 @@ async function replyWithAiAnswer(
       logger.warn({ err: error, messageId: message.id }, "Verified research chart could not be rendered");
     }
   }
-  const answerForDisplay = chartStatus === "market-data-unlicensed"
-    ? researchChartNotice(language, "market-data-unlicensed")
-    : chartStatus === "no-verified-table"
-      ? `${answer.trim()}\n\n${researchChartNotice(language, "no-verified-table")}`.trim()
-      : chartStatus === "render-failed"
-        ? `${answer.trim()}\n\n${researchChartNotice(language, "render-failed")}`.trim()
-      : chartStatus === "needs-measure"
-        ? answer.trim()
-      : answer;
-  const chartQuestion = chartStatus === "needs-measure" ? researchChartMeasureCopy(language, "question") : "";
+  const answerForDisplay = researchChartAnswer(answer, chartStatus, language);
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
   const checkedOn = kind && webResults.length
     ? new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
@@ -606,14 +598,7 @@ async function replyWithAiAnswer(
   const sourcedAnswer = kind && webResults.length
     ? `${displayAnswer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
     : displayAnswer;
-  const chartQuestionSuffix = chartQuestion ? `${chartQuestion}` : "";
-  const firstChunkLimit = chartQuestionSuffix ? Math.max(1, 1_998 - chartQuestionSuffix.length) : 2_000;
-  const firstChunk = sourcedAnswer.slice(0, firstChunkLimit);
-  const remainingAnswer = sourcedAnswer.slice(firstChunk.length);
-  const chunks = [
-    firstChunk,
-    ...(remainingAnswer.match(/[\s\S]{1,2000}/g) ?? []),
-  ].filter((chunk) => chunk.length > 0);
+  const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
   const sourceResults = chartStatus === "market-data-unlicensed"
     ? []
     : sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
@@ -630,8 +615,8 @@ async function replyWithAiAnswer(
     ...(detailsRow ? [detailsRow] : sourcesButton ? [sourcesButton] : []),
   ].slice(0, 5);
   const firstReply = replyRows.length
-    ? { content: [chunks[0]!, chartQuestion].filter(Boolean).join("\n\n"), components: replyRows, ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
-    : [chunks[0]!, chartQuestion].filter(Boolean).join("\n\n");
+    ? { content: chunks[0]!, components: replyRows, ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
+    : chunks[0]!;
 
   const payloads: Parameters<typeof message.reply>[0][] = [
     typeof firstReply === "string"
