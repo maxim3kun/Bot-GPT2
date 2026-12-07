@@ -112,7 +112,7 @@ import {
   currentAiRequestTraceId, measureAiRequestStage, setAiRequestTraceRecorder, withAiRequestTrace,
 } from "./discord/ai-request-tracing.js";
 import type { AiRequestTraceMode } from "./discord/ai-observability-policy.js";
-import { recordAiRequestTraceEvent } from "./discord/ai-observability-store.js";
+import { recordAiRequestTraceEvent, recordGroqKeyRateLimit } from "./discord/ai-observability-store.js";
 import { clarifyAmbiguousTransportRequest } from "./discord/ai-intent-triage.js";
 import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
@@ -120,7 +120,7 @@ import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
 import { buildWritingHelpMessages } from "./discord/ai-writing-help.js";
 import { classifyAmbiguousTextIntent } from "./discord/ai-text-intent-classifier.js";
-import { createGroqTextProviderPool } from "./discord/groq-text-provider-pool.js";
+import { createGroqTextProviderPool, GroqPoolUnavailableError, groqCooldownMs } from "./discord/groq-text-provider-pool.js";
 import {
   AiInFlightRequestRegistry,
   aiInFlightNotice,
@@ -687,11 +687,18 @@ async function replyWithAiAnswer(
       allowedMentions: { parse: [] as const },
     })),
   ];
-  const delivery = await measureAiRequestStage(
-    "delivery",
-    () => sendReplySequence(payloads, (payload) => message.reply(payload)),
-    (result) => result.complete ? undefined : { name: "DiscordDeliveryIncomplete" },
-  );
+  const send = (payload: Parameters<typeof message.reply>[0]) => message.reply(payload);
+  const delivery = await measureAiRequestStage("delivery", async () => {
+    const first = await measureAiRequestStage("delivery_initial", () => send(payloads[0]!));
+    const rest = payloads.length > 1
+      ? await measureAiRequestStage(
+        "delivery_followup",
+        () => sendReplySequence(payloads.slice(1), send),
+        result => result.complete ? undefined : { name: "DiscordDeliveryIncomplete" },
+      )
+      : { sent: [], complete: true };
+    return { sent: [first, ...rest.sent], complete: rest.complete };
+  }, result => result.complete ? undefined : { name: "DiscordDeliveryIncomplete" });
   const replies = delivery.sent;
   if (!delivery.complete) {
     logger.warn({ messageId: message.id, deliveredChunks: replies.length, expectedChunks: payloads.length },
@@ -825,7 +832,25 @@ async function reportAiQuestionFailure(
   } catch (reportError) {
     logger.warn({ messageId: message.id, reportError }, "AI failure could not be reported to diagnostics");
   }
-  await measureAiRequestStage("delivery", () => message.reply(moduleFallbackMessage("ai", language)))
+  const retryAfterMs = error instanceof GroqPoolUnavailableError
+    ? error.status === 429 ? error.retryAfterMs : null
+    : error && typeof error === "object" && (error as { status?: unknown }).status === 429
+      ? groqCooldownMs(error)
+      : null;
+  const retryMessage = retryAfterMs !== null
+    ? (() => {
+      const seconds = Math.ceil(retryAfterMs / 1_000);
+      const wait = seconds < 60 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
+      return language === "fr"
+        ? `⏳ Toutes les clés IA essayées sont temporairement limitées. Réessaie dans environ ${wait}.`
+        : `⏳ The AI provider limited the keys tried. Try again in about ${wait}.`;
+    })()
+    : error instanceof GroqPoolUnavailableError
+      ? language === "fr"
+        ? "⚠️ Les clés IA configurées ne sont pas accessibles pour le moment. Réessaie plus tard."
+        : "⚠️ The configured AI keys are unavailable right now. Try again later."
+      : moduleFallbackMessage("ai", language);
+  await measureAiRequestStage("delivery", () => message.reply(retryMessage))
     .catch(() => null);
 }
 
@@ -887,7 +912,9 @@ export function startBot(): void {
   setAiRequestTraceRecorder(recordAiRequestTraceEvent);
   const token = process.env["DISCORD_TOKEN"];
   const token2 = process.env["DISCORD_TOKEN_2"];
-  const groqPool = createGroqTextProviderPool();
+  const groqPool = createGroqTextProviderPool(process.env, {
+    onRateLimit: recordGroqKeyRateLimit,
+  });
 
   if (!token) {
     logger.warn("DISCORD_TOKEN not set — bot will not start");

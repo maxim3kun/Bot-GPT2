@@ -43,7 +43,8 @@ export function diagnosticCategory(error: unknown): string {
 }
 
 export type AiRequestTraceMode = "mention" | "dm" | "command" | "voice";
-export type AiRequestTraceStage = "intake" | "routing" | "research" | "action" | "provider" | "delivery" | "request";
+export type AiRequestTraceStage = "intake" | "routing" | "research" | "action" | "provider" |
+  "delivery" | "delivery_initial" | "delivery_followup" | "request";
 export type AiRequestTraceOutcome = "ok" | "error";
 
 export interface AiRequestTraceMetadata {
@@ -59,7 +60,9 @@ export interface AiRequestTraceMetadata {
 
 const TRACE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TRACE_MODES = new Set<AiRequestTraceMode>(["mention", "dm", "command", "voice"]);
-const TRACE_STAGES = new Set<AiRequestTraceStage>(["intake", "routing", "research", "action", "provider", "delivery", "request"]);
+const TRACE_STAGES = new Set<AiRequestTraceStage>([
+  "intake", "routing", "research", "action", "provider", "delivery", "delivery_initial", "delivery_followup", "request",
+]);
 
 export function buildAiRequestTraceMetadata(
   traceId: string,
@@ -96,6 +99,8 @@ export function formatAiRequestTraceSummary(
     action: "Action",
     provider: "Réponse IA",
     delivery: "Envoi Discord",
+    delivery_initial: "Premier message Discord",
+    delivery_followup: "Messages Discord suivants",
     request: "Demande complète",
   };
   const categoryLabels: Record<string, string> = {
@@ -120,7 +125,9 @@ export function formatAiRequestTraceSummary(
     samples.push(event);
     measuredStages.set(event.stage, samples);
   }
-  const stageOrder: AiRequestTraceStage[] = ["routing", "research", "action", "provider", "delivery"];
+  const stageOrder: AiRequestTraceStage[] = [
+    "routing", "research", "action", "provider", "delivery", "delivery_initial", "delivery_followup",
+  ];
   const lines = stageOrder.flatMap(stage => {
     const samples = measuredStages.get(stage);
     if (!samples?.length) return [];

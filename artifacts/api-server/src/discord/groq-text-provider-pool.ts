@@ -6,6 +6,9 @@ const MAX_COOLDOWN_MS = 24 * 60 * 60_000;
 const MAX_ATTEMPTS_PER_REQUEST = 2;
 
 export type GroqCredential = { id: string; apiKey: string };
+export type GroqPoolCallbacks = {
+  onRateLimit?: (keyId: string, cooldownMs: number) => void;
+};
 
 type ProviderSlot = GroqCredential & {
   client: OpenAI;
@@ -138,12 +141,14 @@ export class GroqTextProviderPool {
   private readonly now: () => number;
   private activeIndex = 0;
   private readonly clientFacade: OpenAI;
+  private readonly callbacks: GroqPoolCallbacks;
 
   constructor(
     credentials: readonly GroqCredential[],
-    options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } = {},
+    options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } & GroqPoolCallbacks = {},
   ) {
     this.now = options.now ?? Date.now;
+    this.callbacks = options;
     const clientFactory = options.clientFactory ?? createGroqApiClient;
     this.slots = credentials.slice(0, MAX_GROQ_TEXT_KEYS).map((credential) => ({
       ...credential,
@@ -190,7 +195,11 @@ export class GroqTextProviderPool {
       } catch (error) {
         lastError = error;
         const status = providerStatus(error);
-        if (status === 429) slot.cooldownUntil = this.now() + groqCooldownMs(error, this.now());
+        if (status === 429) {
+          const cooldownMs = groqCooldownMs(error, this.now());
+          slot.cooldownUntil = this.now() + cooldownMs;
+          try { this.callbacks.onRateLimit?.(slot.id, cooldownMs); } catch { /* Telemetry cannot block failover. */ }
+        }
         if (status === 401 || status === 403) slot.disabled = true;
         if (!canFailOver(error)) throw error;
       } finally {
@@ -245,7 +254,7 @@ export class GroqTextProviderPool {
 
 export function createGroqTextProviderPool(
   environment: NodeJS.ProcessEnv = process.env,
-  options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } = {},
+  options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } & GroqPoolCallbacks = {},
 ): GroqTextProviderPool | null {
   const credentials = readGroqCredentials(environment);
   return credentials.length ? new GroqTextProviderPool(credentials, options) : null;

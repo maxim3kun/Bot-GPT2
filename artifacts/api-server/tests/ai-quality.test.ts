@@ -519,10 +519,14 @@ test("AI request traces keep only opaque stage metadata and summarize failures",
     { ...providerFailure! },
     { eventType: "request_trace", traceId, mode: "mention", stage: "request", outcome: "ok", durationMs: 1_300, at },
     { eventType: "request_trace", traceId, mode: "mention", stage: "delivery", outcome: "ok", durationMs: 35, at },
+    { eventType: "request_trace", traceId, mode: "mention", stage: "delivery_initial", outcome: "ok", durationMs: 20, at },
+    { eventType: "request_trace", traceId, mode: "mention", stage: "delivery_followup", outcome: "ok", durationMs: 15, at },
   ]);
   assert.match(summary, /Parcours des demandes IA \(1\)/);
   assert.match(summary, /Réponse IA : p95 1234 ms · 1 échec/);
   assert.match(summary, /6c714c5c.*Réponse IA · fournisseur indisponible/);
+  assert.match(summary, /Premier message Discord : p95 20 ms/);
+  assert.match(summary, /Messages Discord suivants : p95 15 ms/);
   assert.doesNotMatch(summary, /member id|private prompt|12345/);
 });
 

@@ -45,8 +45,10 @@ async function testCredentialDiscoveryIsBoundedAndDeduplicated() {
 async function test429CoolsAKeyAndUsesOneAlternate() {
   let now = 10_000;
   const calls: string[] = [];
+  const limits: Array<{ keyId: string; cooldownMs: number }> = [];
   const pool = new GroqTextProviderPool(credentials("one", "two"), {
     now: () => now,
+    onRateLimit: (keyId, cooldownMs) => limits.push({ keyId, cooldownMs }),
     clientFactory: (apiKey) => fakeClient(apiKey, async () => {
       calls.push(apiKey);
       if (apiKey.endsWith("one")) throw rateLimitError("2");
@@ -56,6 +58,8 @@ async function test429CoolsAKeyAndUsesOneAlternate() {
   const result = await pool.client.chat.completions.create({ model: "test", messages: [] });
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(calls, ["private-one", "private-two"]);
+  assert.deepEqual(limits, [{ keyId: "one", cooldownMs: 2_000 }]);
+  assert.doesNotMatch(JSON.stringify(limits), /private-one/);
   calls.length = 0;
   await pool.client.chat.completions.create({ model: "test", messages: [] });
   assert.deepEqual(calls, ["private-two"]);
