@@ -8,6 +8,7 @@ import { readAccessibleReference } from "./ai-speaker-context.js";
 import { isGtaRatingRequest, isLatestNewsRequest } from "./ai-router.js";
 import { researchNotice } from "./ai-research-i18n.js";
 import { isCurrentGameOverviewRequest } from "./ai-router.js";
+import { isExplicitResearchChartRequest } from "../lib/research-chart-intent.js";
 import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
 import type { MultiIntentPlan } from "./ai-multi-intent.js";
 import { travelEvidenceFreshness, travelResearchClarification, travelResearchGuidance, travelResearchKind } from "./ai-travel-research.js";
@@ -427,8 +428,15 @@ export async function researchForTurn(
     results = official.filter(result => travelEvidenceFreshness(result.publishedAt) !== "stale");
     staleOfficialTravelSource = official.length > 0 && results.length === 0;
   }
-  if (!results.some((result) => result.content?.trim())) return {
-    results: [], correction, guidance, immediateReply: liveKind === "tv"
+  if (!results.some((result) => result.content?.trim())) {
+    if (isExplicitResearchChartRequest(correction?.question ?? text)) {
+      const chartFallbackGuidance = language === "fr"
+        ? "Aucun tableau source exploitable n’a été trouvé pour le graphique. N’invente pas un tableau ni une source et ne donne pas d’instructions pour créer le graphique soi-même. Réponds plutôt brièvement en texte à la demande à partir de tes connaissances générales si tu peux; marque explicitement chaque chiffre comme une estimation IA non vérifiée. Si tu ne peux pas répondre utilement, dis-le en une phrase."
+        : "No usable source table was found for the requested chart. Do not invent a table or source, and do not tell the user to make the chart themselves. Give a brief text answer from general knowledge if useful; clearly mark any figures as unverified AI estimates. If you cannot answer usefully, say so in one sentence.";
+      return { results: [], correction, guidance: `${guidance}\n${chartFallbackGuidance}` };
+    }
+    return {
+      results: [], correction, guidance, immediateReply: liveKind === "tv"
       ? noTvListingsReply(language)
       : isGameRating
         ? unavailableGameRatingReply(language)
@@ -451,6 +459,7 @@ export async function researchForTurn(
           ? "Je n’ai pas trouvé de page officielle lisible pour préparer cette destination. Je préfère ne pas inventer les informations."
           : "I couldn't find a readable official page for this destination, so I won't invent travel information."
         : researchNotice(language, "unavailable"),
-  };
+    };
+  }
   return { results, correction, guidance };
 }
