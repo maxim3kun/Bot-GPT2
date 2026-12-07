@@ -7,7 +7,7 @@ import {
   findTvCountry, isQuebecTvRequest, liveServiceKind, liveServiceSearchQuery, parseCurrencyRequest,
 } from "../src/discord/ai-live-services.js";
 import {
-  fetchFootballEvidence, fetchJobEvidence, jobSearchClarification,
+  fetchFootballEvidence, fetchJobEvidence, isSupportedFootballQuery, jobSearchClarification,
 } from "../src/discord/ai-public-sports-jobs.js";
 
 const message = {} as Message;
@@ -213,6 +213,19 @@ test("employment, football, television, and currency requests use live research"
   assert.equal(liveServiceKind("offres d'emploi"), "jobs");
   assert.equal(liveServiceKind("programme télévision"), "tv");
   assert.equal(liveServiceSearchQuery("emploi développeur Amiens", "jobs", "fr").includes("offres"), true);
+});
+
+test("personal wording help cannot become a football lookup from incidental team-name substrings", () => {
+  const prompt = "Honnêtement les dates que j'ai fait j'attendais quelque chose inconsciemment en retour, c'est assez rare et quand c'est le cas et que j'attends rien, je l'ai exposé pour avoir un peu d'attention. Mon message que j'ai envoyé, je voulais dire : c'est la misterbification du monde, on attend un résultat. Dis-moi comment je pourrais mieux dire ?";
+  assert.equal(isSupportedFootballQuery(prompt), false);
+  assert.equal(liveServiceKind(prompt), null);
+  assert.deepEqual(classifyAiMessage(prompt), {
+    intent: "creative",
+    needsResearch: false,
+    needsConfirmation: false,
+  });
+  assert.equal(isSupportedFootballQuery("Quel est le score de l'OM ?"), true);
+  assert.equal(liveServiceKind("Quel est le score de l'OM ?"), "football");
 });
 
 test("currency lookup parses pairs and returns a dated, non-live reference source", async () => {

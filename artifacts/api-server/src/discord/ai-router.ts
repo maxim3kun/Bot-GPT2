@@ -192,6 +192,11 @@ function isConspiracyEvidenceQuestion(text: string): boolean {
   return mentionsConspiracy && asksForClaims;
 }
 
+function isWritingHelpRequest(text: string): boolean {
+  const normalized = normalize(text);
+  return /\b(?:comment (?:je pourrais|pourrais[- ]je|peux[- ]tu|puis[- ]je) (?:mieux )?(?:dire|formuler|ecrire)|comment (?:mieux )?(?:dire|formuler|ecrire)|aide[- ]moi a (?:mieux )?(?:dire|formuler|ecrire)|how (?:can|should) i (?:say|phrase|word)|help me (?:phrase|rewrite)|rewrite (?:this|it)|improve (?:this|the) (?:wording|message))\b/.test(normalized);
+}
+
 export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
@@ -199,6 +204,7 @@ export function classifyAiMessage(text: string): AiRoute {
   if (isExplicitResearchChartRequest(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isConspiracyEvidenceQuestion(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isGtaRatingRequest(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
+  if (isWritingHelpRequest(text)) return { intent: "creative", needsResearch: false, needsConfirmation: false };
 
   const multiIntent = classifyMultiIntentQuestion(text);
   if (multiIntent) {

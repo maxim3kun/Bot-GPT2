@@ -272,9 +272,13 @@ const FOOTBALL_LEAGUES: FootballLeague[] = [
 
 export function isSupportedFootballQuery(text: string): boolean {
   const value = normalize(text);
+  const containsAlias = (alias: string) => {
+    const escaped = normalize(alias).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u").test(value);
+  };
   return FOOTBALL_LEAGUES.some((league) =>
-    league.aliases.some((alias) => value.includes(normalize(alias))) ||
-    Boolean(league.teams?.some((team) => team.aliases.some((alias) => value.includes(normalize(alias))))));
+    league.aliases.some(containsAlias) ||
+    Boolean(league.teams?.some((team) => team.aliases.some(containsAlias))));
 }
 
 function isFootballStandingsQuery(text: string): boolean {
