@@ -18,6 +18,7 @@ A full-featured Discord bot with fun commands, mini-games, AI chat, music genera
 |---|---|---|
 | `DISCORD_TOKEN` | ✅ Yes | Main bot token |
 | `GROQ_API_KEY` | Recommended | Enables AI chat, trivia, conspiracy and AI battles |
+| `GROQ_API_KEY_2` … `GROQ_API_KEY_20` | Optional | Authorized keys for round-robin text traffic and bounded failover; a 429 cools that key, and provider-wide limits may still apply |
 | `DISCORD_TOKEN_2` | Optional | Second bot for `!ai battle` |
 | `HUGGINGFACE_TOKEN` | Optional | Enables image generation (`!image`) |
 | `SUNO_API_KEY` | Optional | Enables music generation (`!music`) |

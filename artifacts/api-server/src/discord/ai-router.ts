@@ -197,6 +197,20 @@ export function isWritingHelpRequest(text: string): boolean {
   return /\b(?:comment (?:je pourrais|pourrais[- ]je|peux[- ]tu|puis[- ]je) (?:mieux )?(?:dire|formuler|ecrire)|comment (?:mieux )?(?:dire|formuler|ecrire)|aide[- ]moi a (?:mieux )?(?:dire|formuler|ecrire)|how (?:can|should) i (?:say|phrase|word)|help me (?:phrase|rewrite)|rewrite (?:this|it)|improve (?:this|the) (?:wording|message)|(?:reformule|reformuler|reecris|reecrire|ameliore|ameliorer|corrige|corriger|clarifie|clarifier) .{0,60}\\b(?:texte|message|phrase|formulation|formuler|redaction)\\b|(?:reformule|reecris) (?:ca|ceci|cela|le|la|les|mon|ma|mes|ce|cette|ces))\b/.test(normalized);
 }
 
+export function isAmbiguousWritingResearchRequest(text: string): boolean {
+  if (!isWritingHelpRequest(text) || isExplicitResearchChartRequest(text) ||
+    isUnlicensedMarketDataRequest(text) || isFactualCorrection(text)) return false;
+  const normalized = normalize(text);
+  const explicitWordingQuestion =
+    /\b(?:comment (?:je pourrais|pourrais[- ]je|peux[- ]tu|puis[- ]je) (?:mieux )?(?:dire|formuler|ecrire)|how (?:can|should) i (?:say|phrase|word))\b/
+      .test(normalized);
+  if (explicitWordingQuestion) return false;
+  const independentResearchAction =
+    "(?:cherche|recherche|verifie|trouve|donne(?:[- ]moi)?|confirme|search|find|check|verify|look up|give me)";
+  return new RegExp(`\\b(?:et(?: aussi)?|and(?: also)?|also)\\s+${independentResearchAction}\\b`).test(normalized) ||
+    new RegExp(`(?:^|[.!?\\n])\\s*${independentResearchAction}\\b`).test(normalized);
+}
+
 export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };

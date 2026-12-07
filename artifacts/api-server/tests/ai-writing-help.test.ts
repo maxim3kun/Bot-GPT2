@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type OpenAI from "openai";
-import { classifyAiMessage, isWritingHelpRequest } from "../src/discord/ai-router.js";
+import {
+  classifyAiMessage,
+  isAmbiguousWritingResearchRequest,
+  isWritingHelpRequest,
+} from "../src/discord/ai-router.js";
 import { createReliableCompletion } from "../src/discord/ai-reliable-completion.js";
 import { buildWritingHelpMessages, WRITING_HELP_SYSTEM_PROMPT } from "../src/discord/ai-writing-help.js";
 
@@ -13,6 +17,21 @@ test("explicit wording help uses the creative route without web research", () =>
     needsResearch: false,
     needsConfirmation: false,
   });
+  const quotedResearchContext = [
+    "Honnêtement, j'attendais quelque chose inconsciemment en retour.",
+    "J'ai essayé de vérifier le football sur Internet, mais je n'ai trouvé aucune source.",
+    "Dis moi comment je pourrais mieux dire ?",
+  ].join("\n");
+  assert.equal(isWritingHelpRequest(quotedResearchContext), true);
+  assert.equal(isAmbiguousWritingResearchRequest(quotedResearchContext), false);
+  assert.equal(
+    isAmbiguousWritingResearchRequest("Reformule cette phrase sur le score du match."),
+    false,
+  );
+  assert.equal(
+    isAmbiguousWritingResearchRequest("Reformule cette phrase et vérifie aussi le score du match."),
+    true,
+  );
   assert.equal(isWritingHelpRequest("Reformule cette phrase pour qu’elle soit plus naturelle."), true);
   const chartRequest = "Fais-moi un graphique sur la population française";
   assert.equal(isWritingHelpRequest(chartRequest), false);

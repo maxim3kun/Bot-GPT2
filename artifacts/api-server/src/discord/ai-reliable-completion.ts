@@ -30,7 +30,9 @@ import { measureAiRequestStage } from "./ai-request-tracing.js";
 type Params = { model: string; max_completion_tokens?: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
   verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean; latencyContext?: "voice";
-  promptMode?: "compact-writing" };
+  promptMode?: "compact-writing" | "compact-classification";
+  response_format?: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming["response_format"];
+  temperature?: number };
 type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
@@ -88,9 +90,9 @@ function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
 async function createReliableCompletionInner(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
   const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], playfulProvocation, reportedBotInsult,
     latencyContext: _latencyContext, promptMode, ...request } = params;
-  const compactWriting = promptMode === "compact-writing";
+  const compactPrompt = promptMode !== undefined;
   const verifiedCalculations: unknown[] = [];
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = compactWriting
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = compactPrompt
     ? params.messages
     : [
         { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
@@ -110,10 +112,10 @@ async function createReliableCompletionInner(openai: OpenAI, params: Params): Pr
           ecologyGuidanceFor(correction?.question ?? currentUserText ?? "") },
         ...params.messages,
       ];
-  for (let round = 0; round < (compactWriting ? 1 : 3); round++) {
+  for (let round = 0; round < (compactPrompt ? 1 : 3); round++) {
     const completion = await withOneTransientProviderRetry(() => openai.chat.completions.create({
       ...request, messages,
-      ...(!compactWriting && round < 2 ? { tools: [{
+      ...(!compactPrompt && round < 2 ? { tools: [{
         type: "function" as const,
         function: {
           name: "verified_calculation",
@@ -209,7 +211,7 @@ async function createReliableCompletionInner(openai: OpenAI, params: Params): Pr
       }
       return { ...completion, verifiedCalculations };
     }
-    if (compactWriting) throw new Error("Compact writing completion unexpectedly returned tool calls");
+    if (compactPrompt) throw new Error("Compact completion unexpectedly returned tool calls");
     if (round === 2 || assistantMessage.tool_calls.length > 4) throw new Error("Calculation tool budget exceeded");
     messages.push({ role: "assistant", content: assistantMessage.content ?? null, tool_calls: assistantMessage.tool_calls });
     for (const call of assistantMessage.tool_calls) {

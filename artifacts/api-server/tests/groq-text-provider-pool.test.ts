@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import OpenAI from "openai";
+import {
+  GroqPoolUnavailableError,
+  GroqTextProviderPool,
+  groqCooldownMs,
+  readGroqCredentials,
+  type GroqCredential,
+} from "../src/discord/groq-text-provider-pool.js";
+import { isAmbiguousWritingResearchRequest } from "../src/discord/ai-router.js";
+import { parseAmbiguousTextIntent } from "../src/discord/ai-text-intent-classifier.js";
+
+const credentials = (...ids: string[]): GroqCredential[] => ids.map((id) => ({ id, apiKey: `private-${id}` }));
+const rateLimitError = (retryAfter = "2") => Object.assign(new Error("rate limited"), {
+  status: 429,
+  headers: new Headers({ "retry-after": retryAfter }),
+});
+
+function fakeClient(id: string, create: (body: unknown) => Promise<unknown>): OpenAI {
+  return {
+    chat: {
+      completions: {
+        create: (body: unknown) => create(body ?? id),
+      },
+    },
+  } as unknown as OpenAI;
+}
+
+async function testCredentialDiscoveryIsBoundedAndDeduplicated() {
+  const environment: NodeJS.ProcessEnv = {
+    GROQ_API_KEY: "primary",
+    GROQ_API_KEY_2: "primary",
+    GROQ_API_KEY_3: "second",
+    GROQ_API_KEY_20: "twentieth",
+    GROQ_API_KEY_21: "ignored",
+  };
+  assert.deepEqual(readGroqCredentials(environment), [
+    { id: "GROQ_API_KEY", apiKey: "primary" },
+    { id: "GROQ_API_KEY_3", apiKey: "second" },
+    { id: "GROQ_API_KEY_20", apiKey: "twentieth" },
+  ]);
+  assert.equal(readGroqCredentials({ GROQ_API_KEY_2: "   " }).length, 0);
+}
+
+async function test429CoolsAKeyAndUsesOneAlternate() {
+  let now = 10_000;
+  const calls: string[] = [];
+  const pool = new GroqTextProviderPool(credentials("one", "two"), {
+    now: () => now,
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      calls.push(apiKey);
+      if (apiKey.endsWith("one")) throw rateLimitError("2");
+      return { ok: true };
+    }),
+  });
+  const result = await pool.client.chat.completions.create({ model: "test", messages: [] });
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(calls, ["private-one", "private-two"]);
+  calls.length = 0;
+  await pool.client.chat.completions.create({ model: "test", messages: [] });
+  assert.deepEqual(calls, ["private-two"]);
+  now += 2_001;
+  calls.length = 0;
+  await pool.client.chat.completions.create({ model: "test", messages: [] });
+  assert.deepEqual(calls, ["private-one", "private-two"]);
+}
+
+async function testAttemptsStayBoundedForProviderOutages() {
+  const calls: string[] = [];
+  const pool = new GroqTextProviderPool(credentials("one", "two", "three", "four"), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      calls.push(apiKey);
+      throw Object.assign(new Error("temporarily unavailable"), { status: 503 });
+    }),
+  });
+  await assert.rejects(pool.client.chat.completions.create({ model: "test", messages: [] }));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls, ["private-one", "private-two"]);
+}
+
+async function testSuccessfulRequestsLoadBalanceAcrossConfiguredKeys() {
+  const calls: string[] = [];
+  const pool = new GroqTextProviderPool(credentials("one", "two"), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      calls.push(apiKey);
+      return "ok";
+    }),
+  });
+  await pool.client.chat.completions.create({ model: "test", messages: [] });
+  await pool.client.chat.completions.create({ model: "test", messages: [] });
+  await pool.client.chat.completions.create({ model: "test", messages: [] });
+  assert.deepEqual(calls, ["private-one", "private-two", "private-one"]);
+}
+
+async function testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled() {
+  const invalidCalls: string[] = [];
+  const invalidPool = new GroqTextProviderPool(credentials("one", "two"), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      invalidCalls.push(apiKey);
+      throw Object.assign(new Error("invalid model"), { status: 400 });
+    }),
+  });
+  await assert.rejects(invalidPool.client.chat.completions.create({ model: "test", messages: [] }));
+  assert.deepEqual(invalidCalls, ["private-one"]);
+
+  const authCalls: string[] = [];
+  const authPool = new GroqTextProviderPool(credentials("one", "two"), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      authCalls.push(apiKey);
+      if (apiKey.endsWith("one")) throw Object.assign(new Error("unauthorized"), { status: 401 });
+      return "ok";
+    }),
+  });
+  assert.equal(await authPool.client.chat.completions.create({ model: "test", messages: [] }), "ok");
+  authCalls.length = 0;
+  assert.equal(await authPool.client.chat.completions.create({ model: "test", messages: [] }), "ok");
+  assert.deepEqual(authCalls, ["private-two"]);
+}
+
+async function testCooldownsAndIntentParsing() {
+  assert.equal(groqCooldownMs(rateLimitError("3"), 0), 3_000);
+  assert.equal(groqCooldownMs(Object.assign(new Error("rate limited"), {
+    headers: { "x-ratelimit-reset-tokens": "1.5s" },
+  }), 0), 1_500);
+  assert.equal(parseAmbiguousTextIntent('{"category":"research","confidence":"high"}'), "research");
+  assert.equal(parseAmbiguousTextIntent('{"category":"writing","confidence":"low"}'), null);
+  assert.equal(parseAmbiguousTextIntent("not JSON"), null);
+  assert.equal(isAmbiguousWritingResearchRequest("Comment mieux formuler cette phrase sur les résultats du match ?"), false);
+  assert.equal(isAmbiguousWritingResearchRequest("Comment mieux formuler ce message ?"), false);
+  assert.equal(
+    isAmbiguousWritingResearchRequest("Comment mieux formuler cette phrase et vérifie aussi le résultat du match ?"),
+    true,
+  );
+
+  let calls = 0;
+  const cooledPool = new GroqTextProviderPool(credentials("only"), {
+    clientFactory: () => fakeClient("only", async () => {
+      calls++;
+      throw rateLimitError("30");
+    }),
+  });
+  await assert.rejects(cooledPool.client.chat.completions.create({ model: "test", messages: [] }));
+  await assert.rejects(cooledPool.client.chat.completions.create({ model: "test", messages: [] }), GroqPoolUnavailableError);
+  assert.equal(calls, 1);
+}
+
+await testCredentialDiscoveryIsBoundedAndDeduplicated();
+await test429CoolsAKeyAndUsesOneAlternate();
+await testAttemptsStayBoundedForProviderOutages();
+await testSuccessfulRequestsLoadBalanceAcrossConfiguredKeys();
+await testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled();
+await testCooldownsAndIntentParsing();
+console.log("Groq text pool and intent classifier tests passed.");

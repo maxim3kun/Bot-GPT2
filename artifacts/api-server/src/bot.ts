@@ -119,6 +119,8 @@ import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-co
 import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
 import { buildWritingHelpMessages } from "./discord/ai-writing-help.js";
+import { classifyAmbiguousTextIntent } from "./discord/ai-text-intent-classifier.js";
+import { createGroqTextProviderPool } from "./discord/groq-text-provider-pool.js";
 import {
   AiInFlightRequestRegistry,
   aiInFlightNotice,
@@ -145,7 +147,8 @@ import {
   buildResearchQuery, classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
   directIdentityAnswer, isBotOpinionQuestion, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
-  isExplicitlyUncertainAnswer, isWritingHelpRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
+  isAmbiguousWritingResearchRequest, isExplicitlyUncertainAnswer, isWritingHelpRequest, needsFallbackWebResearch,
+  requestedTimePlace, resolveTimeZone, type AiRoute,
 } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
 import { isPotentialMixedRequest, resolveMixedRequestWithGemini } from "./discord/ai-gemini-multi-intent.js";
@@ -745,6 +748,51 @@ async function replyWithCompactWritingHelp(
   await replyWithAiAnswer(message, reply, [], undefined, language);
 }
 
+type ResolvedTextRoute = {
+  route: AiRoute;
+  compactWritingRequest: boolean;
+  suppressWebResearch: boolean;
+  suppressActions: boolean;
+};
+
+async function resolveAmbiguousTextRoute(
+  openai: OpenAI | null,
+  text: string,
+  language: UserLang,
+  route: AiRoute,
+  compactWritingRequest: boolean,
+): Promise<ResolvedTextRoute> {
+  if (!openai || !compactWritingRequest || !isAmbiguousWritingResearchRequest(text)) {
+    return { route, compactWritingRequest, suppressWebResearch: false, suppressActions: false };
+  }
+  const category = await classifyAmbiguousTextIntent(openai, text, language);
+  if (category === "research") {
+    return {
+      route: { ...route, intent: "research", needsResearch: true },
+      compactWritingRequest: false,
+      suppressWebResearch: false,
+      suppressActions: true,
+    };
+  }
+  if (category === "general") {
+    return {
+      route: { ...route, intent: "general", needsResearch: false },
+      compactWritingRequest: false,
+      suppressWebResearch: true,
+      suppressActions: true,
+    };
+  }
+  if (category === "writing") {
+    return {
+      route: { ...route, intent: "creative", needsResearch: false },
+      compactWritingRequest: true,
+      suppressWebResearch: true,
+      suppressActions: false,
+    };
+  }
+  return { route, compactWritingRequest, suppressWebResearch: false, suppressActions: false };
+}
+
 async function replyIfMarketDataIsUnlicensed(message: Message, prompt: string, language: UserLang): Promise<boolean> {
   if (!isUnlicensedMarketDataRequest(prompt)) return false;
   await message.reply({
@@ -827,23 +875,17 @@ export function startBot(): void {
   setAiRequestTraceRecorder(recordAiRequestTraceEvent);
   const token = process.env["DISCORD_TOKEN"];
   const token2 = process.env["DISCORD_TOKEN_2"];
-  const groqKey = process.env["GROQ_API_KEY"];
+  const groqPool = createGroqTextProviderPool();
 
   if (!token) {
     logger.warn("DISCORD_TOKEN not set — bot will not start");
     return;
   }
 
-  const openai = groqKey
-    ? new OpenAI({
-        apiKey: groqKey,
-        baseURL: "https://api.groq.com/openai/v1",
-        timeout: 45_000,
-        maxRetries: 0,
-      })
-    : null;
+  const openai = groqPool?.client ?? null;
 
-  if (!openai) logger.warn("GROQ_API_KEY not set — AI features disabled");
+  if (!groqPool) logger.warn("GROQ_API_KEY not set — AI features disabled");
+  else logger.info({ configuredKeys: groqPool.configuredKeyCount }, "Groq text provider pool ready");
 
   const inFlightAiRequests = new AiInFlightRequestRegistry();
   const runInFlightAiRequest = async (
@@ -1024,7 +1066,7 @@ export function startBot(): void {
     const aiResponseLang = getAiResponseLanguage(message.author.id, prompt, responseLang);
     const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
       ?? getRecentChartFollowUpContext(message.channelId, message.author.id, prompt);
-    const compactWritingRequest = !commandOptions.voiceInput && !chartContext
+    let compactWritingRequest = !commandOptions.voiceInput && !chartContext
       && isWritingHelpRequest(prompt) && !isExplicitResearchChartRequest(prompt);
     if (!prompt) {
       await message.reply(aiResponseLang === "fr"
@@ -1039,18 +1081,24 @@ export function startBot(): void {
       alreadyModerated = true;
     }
     if (shouldSkipConversation(stripMentions(prompt))) return;
-    if (!compactWritingRequest && await clarifyMentionedRecipient(message, prompt, aiResponseLang)) return;
+    let route = await measureAiRequestStage("routing", () => classifyAiMessage(prompt));
+    const textRoute = await resolveAmbiguousTextRoute(openai, prompt, aiResponseLang, route, compactWritingRequest);
+    route = textRoute.route;
+    compactWritingRequest = textRoute.compactWritingRequest;
+    const suppressWebResearch = textRoute.suppressWebResearch;
+    const suppressActions = textRoute.suppressActions;
+    if (!compactWritingRequest && !suppressActions && await clarifyMentionedRecipient(message, prompt, aiResponseLang)) return;
     if (isPornographicSiteListRequest(prompt)) {
       await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
       return;
     }
-    if (!compactWritingRequest && commandSafety(prompt) === "multiple" &&
+    if (!compactWritingRequest && !suppressActions && commandSafety(prompt) === "multiple" &&
       await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
-    if (!compactWritingRequest && !commandSafety(prompt) && extractNaturalHelpCommand(prompt) === "help") {
+    if (!compactWritingRequest && !suppressActions && !commandSafety(prompt) && extractNaturalHelpCommand(prompt) === "help") {
       await sendHelpPaginator(message, aiResponseLang);
       return;
     }
-    const pokemonQuery = !compactWritingRequest && !commandSafety(prompt) && extractPokemonQuery(prompt);
+    const pokemonQuery = !compactWritingRequest && !suppressActions && !commandSafety(prompt) && extractPokemonQuery(prompt);
     if (pokemonQuery) {
       await handlePokemon(pokemonQuery, aiResponseLang, (opts) => message.reply(opts as Parameters<typeof message.reply>[0]));
       return;
@@ -1072,12 +1120,13 @@ export function startBot(): void {
       return;
     }
 
-    if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
     if (!compactWritingRequest && await handleCustomResearchChart(message, prompt, aiResponseLang)) return;
-    let multiIntent = chartContext || compactWritingRequest || isExplicitResearchChartRequest(prompt)
+    if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
+    let multiIntent = chartContext || compactWritingRequest || suppressWebResearch || isExplicitResearchChartRequest(prompt)
       ? null : classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
-    if (!chartContext && !compactWritingRequest && openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
+    if (!chartContext && !compactWritingRequest && !suppressWebResearch && openai &&
+      !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
       if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
@@ -1090,8 +1139,8 @@ export function startBot(): void {
     if (multiIntent?.transportQuery) {
       transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
     } else if (!compactWritingRequest && !chartContext && await handleTransportDialogue(message, prompt, aiResponseLang)) return;
-    if (!compactWritingRequest && await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
-    const route = await measureAiRequestStage("routing", () => classifyAiMessage(prompt));
+    if (!compactWritingRequest && !suppressActions &&
+      await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
     if (!chartContext && !multiIntent && route.intent === "greeting") {
       const greeting = commandOptions.voiceInput && aiResponseLang === "fr"
         ? getRandomFrenchVoiceGreeting().text
@@ -1162,7 +1211,7 @@ export function startBot(): void {
       const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
       const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-      const shouldSearch = !chartContext && (
+      const shouldSearch = !suppressWebResearch && !chartContext && (
         isExplicitResearchChartRequest(prompt) || isTopListQuery(prompt) || route.needsResearch ||
         Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length)
       );
@@ -2978,39 +3027,50 @@ export function startBot(): void {
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
         ?? getRecentChartFollowUpContext(message.channelId, message.author.id, userText);
-      const compactWritingRequest = !chartContext && isWritingHelpRequest(userText)
+      let compactWritingRequest = !chartContext && isWritingHelpRequest(userText)
         && !isExplicitResearchChartRequest(userText);
-      if (!compactWritingRequest && await handleNaturalServerAdminRequest(message, client, userText)) return;
-      if (!compactWritingRequest && await handleNaturalCustomCommandRequest(message, userText)) return;
-      if (!compactWritingRequest && await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
-      if (!compactWritingRequest && await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
+      let route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
+      const textRoute = await resolveAmbiguousTextRoute(openai, userText, aiResponseLang, route, compactWritingRequest);
+      route = textRoute.route;
+      compactWritingRequest = textRoute.compactWritingRequest;
+      const suppressWebResearch = textRoute.suppressWebResearch;
+      const suppressActions = textRoute.suppressActions;
+      if (!compactWritingRequest && !suppressActions && await handleNaturalServerAdminRequest(message, client, userText)) return;
+      if (!compactWritingRequest && !suppressActions && await handleNaturalCustomCommandRequest(message, userText)) return;
+      if (!compactWritingRequest && !suppressActions &&
+        await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
+      if (!compactWritingRequest && !suppressActions &&
+        await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
         await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
         return;
       }
-      if (!compactWritingRequest && !commandSafety(userText) && extractNaturalHelpCommand(userText) === "help") {
+      if (!compactWritingRequest && !suppressActions && !commandSafety(userText) &&
+        extractNaturalHelpCommand(userText) === "help") {
         await sendHelpPaginator(message, aiResponseLang);
         return;
       }
-      const pokemonQuery = !compactWritingRequest && !commandSafety(userText) && extractPokemonQuery(userText);
+      const pokemonQuery = !compactWritingRequest && !suppressActions &&
+        !commandSafety(userText) && extractPokemonQuery(userText);
       if (pokemonQuery) {
         await handlePokemon(pokemonQuery, aiResponseLang, (opts) => message.reply(opts as Parameters<typeof message.reply>[0]));
         return;
       }
-      if (!compactWritingRequest && await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
+      if (!compactWritingRequest && !suppressActions &&
+        await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
       if (!compactWritingRequest && await handleCustomResearchChart(message, userText, aiResponseLang)) return;
-      let multiIntent = chartContext || compactWritingRequest || isExplicitResearchChartRequest(userText)
+      let multiIntent = chartContext || compactWritingRequest || suppressWebResearch || isExplicitResearchChartRequest(userText)
         ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (!chartContext && !compactWritingRequest && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
+      if (!chartContext && !compactWritingRequest && !suppressWebResearch && openai &&
+        !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         const resolved = await measureAiRequestStage("routing", () =>
           resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent));
         if (resolved.handled) return;
         multiIntent = resolved.plan;
       }
-      const route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
       if (!chartContext && !multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
@@ -3086,7 +3146,7 @@ export function startBot(): void {
         const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-        const shouldSearch = !chartContext && (
+        const shouldSearch = !suppressWebResearch && !chartContext && (
           isTopListQuery(userText) || route.needsResearch ||
           Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length)
         );
@@ -3160,14 +3220,20 @@ export function startBot(): void {
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
       const chartContext = chartReplyContext
         ?? getRecentChartFollowUpContext(message.channelId, message.author.id, userText);
-      const compactWritingRequest = !chartContext && isWritingHelpRequest(userText)
+      let compactWritingRequest = !chartContext && isWritingHelpRequest(userText)
         && !isExplicitResearchChartRequest(userText);
       const reportedBotInsult = isReportedBotSexualizedInsult(userText);
       const reportedTargetId = reportedBotInsult
         ? uniqueReportedInsultMentionTarget([...message.mentions.users.values()], message.author.id, botId)
         : null;
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
-      if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
+      let route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
+      const textRoute = await resolveAmbiguousTextRoute(openai, userText, aiResponseLang, route, compactWritingRequest);
+      route = textRoute.route;
+      compactWritingRequest = textRoute.compactWritingRequest;
+      const suppressWebResearch = textRoute.suppressWebResearch;
+      const suppressActions = textRoute.suppressActions;
+      if (!suppressActions && await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
       if (isSendable(message.channel)) await message.channel.sendTyping();
       let alreadyModerated = false;
       if (openai && await hasPlayfulGrudge(message.guildId, message.author.id)) {
@@ -3182,27 +3248,32 @@ export function startBot(): void {
         await message.reply(identityAcknowledgement);
         return;
       }
-      if (!compactWritingRequest && await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
+      if (!compactWritingRequest && !suppressActions &&
+        await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
         await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
         return;
       }
-      if (!compactWritingRequest && !commandSafety(userText) && extractNaturalHelpCommand(userText) === "help") {
+      if (!compactWritingRequest && !suppressActions && !commandSafety(userText) &&
+        extractNaturalHelpCommand(userText) === "help") {
         await sendHelpPaginator(message, aiResponseLang);
         return;
       }
-      const pokemonQuery = !compactWritingRequest && !commandSafety(userText) && extractPokemonQuery(userText);
+      const pokemonQuery = !compactWritingRequest && !suppressActions &&
+        !commandSafety(userText) && extractPokemonQuery(userText);
       if (pokemonQuery) {
         await handlePokemon(pokemonQuery, aiResponseLang, (opts) => message.reply(opts as Parameters<typeof message.reply>[0]));
         return;
       }
-      if (!compactWritingRequest && await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
+      if (!compactWritingRequest && !suppressActions &&
+        await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
       if (!compactWritingRequest && await handleCustomResearchChart(message, userText, aiResponseLang)) return;
-      let multiIntent = chartContext || compactWritingRequest || isExplicitResearchChartRequest(userText)
+      let multiIntent = chartContext || compactWritingRequest || suppressWebResearch || isExplicitResearchChartRequest(userText)
         ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (!chartContext && !compactWritingRequest && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
+      if (!chartContext && !compactWritingRequest && !suppressWebResearch && openai &&
+        !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
@@ -3211,7 +3282,6 @@ export function startBot(): void {
         if (resolved.handled) return;
         multiIntent = resolved.plan;
       }
-      const route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
       if (!chartContext && !multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
@@ -3290,7 +3360,7 @@ export function startBot(): void {
         const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-        const shouldSearch = !chartContext && (
+        const shouldSearch = !suppressWebResearch && !chartContext && (
           isTopListQuery(userText) || route.needsResearch ||
           Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length)
         );

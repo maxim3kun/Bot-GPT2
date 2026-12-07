@@ -1,0 +1,231 @@
+import OpenAI from "openai";
+
+export const MAX_GROQ_TEXT_KEYS = 20;
+const FALLBACK_COOLDOWN_MS = 5 * 60_000;
+const MAX_COOLDOWN_MS = 24 * 60 * 60_000;
+const MAX_ATTEMPTS_PER_REQUEST = 2;
+
+export type GroqCredential = { id: string; apiKey: string };
+
+type ProviderSlot = GroqCredential & {
+  client: OpenAI;
+  cooldownUntil: number;
+  disabled: boolean;
+};
+
+type ProviderFailure = {
+  status?: unknown;
+  code?: unknown;
+  name?: unknown;
+  message?: unknown;
+  headers?: { get?: (name: string) => string | null } | Record<string, string | undefined>;
+};
+
+export class GroqPoolUnavailableError extends Error {
+  readonly status: number;
+  readonly retryAfterMs: number;
+
+  constructor(retryAfterMs: number, status = 429) {
+    super("All configured Groq text keys are temporarily unavailable");
+    this.name = "GroqPoolUnavailableError";
+    this.retryAfterMs = retryAfterMs;
+    this.status = status;
+  }
+}
+
+export function readGroqCredentials(environment: NodeJS.ProcessEnv = process.env): GroqCredential[] {
+  const credentials: GroqCredential[] = [];
+  const seen = new Set<string>();
+  if (!environment["GROQ_API_KEY"]?.trim()) return credentials;
+  const add = (id: string) => {
+    const apiKey = environment[id]?.trim();
+    if (!apiKey || seen.has(apiKey) || credentials.length >= MAX_GROQ_TEXT_KEYS) return;
+    seen.add(apiKey);
+    credentials.push({ id, apiKey });
+  };
+
+  add("GROQ_API_KEY");
+  for (let index = 2; index <= MAX_GROQ_TEXT_KEYS; index++) add(`GROQ_API_KEY_${index}`);
+  return credentials;
+}
+
+function errorHeader(error: ProviderFailure, name: string): string | undefined {
+  const headers = error.headers;
+  if (!headers) return undefined;
+  if (typeof headers.get === "function") return headers.get(name) ?? undefined;
+  const value = Object.entries(headers).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+  return typeof value === "string" ? value : undefined;
+}
+
+function parseDurationMs(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const numeric = Number(trimmed);
+  if (Number.isFinite(numeric) && numeric >= 0) return numeric * 1_000;
+  const match = trimmed.match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|h)$/i);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const factor = match[2]!.toLowerCase() === "ms" ? 1
+    : match[2]!.toLowerCase() === "s" ? 1_000
+      : match[2]!.toLowerCase() === "m" ? 60_000 : 3_600_000;
+  return amount * factor;
+}
+
+export function groqCooldownMs(error: unknown, now = Date.now()): number {
+  if (!error || typeof error !== "object") return FALLBACK_COOLDOWN_MS;
+  const failure = error as ProviderFailure;
+  const retryAfter = errorHeader(failure, "retry-after");
+  if (retryAfter) {
+    const duration = parseDurationMs(retryAfter);
+    if (duration !== null) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration));
+    const retryDate = Date.parse(retryAfter);
+    if (Number.isFinite(retryDate)) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, retryDate - now));
+  }
+
+  for (const header of ["x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+    const value = errorHeader(failure, header);
+    if (!value) continue;
+    const duration = parseDurationMs(value);
+    if (duration !== null) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration));
+  }
+
+  const message = typeof failure.message === "string" ? failure.message : "";
+  const retryHint = message.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m|h)\b/i);
+  if (retryHint) {
+    const duration = parseDurationMs(`${retryHint[1]}${retryHint[2]}`);
+    if (duration !== null) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration));
+  }
+  return FALLBACK_COOLDOWN_MS;
+}
+
+function providerStatus(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  const status = (error as ProviderFailure).status;
+  return typeof status === "number" ? status : null;
+}
+
+function isConnectionFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const failure = error as ProviderFailure;
+  const transientCodes = new Set([
+    "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED", "ENOTFOUND",
+    "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET",
+  ]);
+  return (typeof failure.code === "string" && transientCodes.has(failure.code)) ||
+    failure.name === "APIConnectionError" ||
+    failure.name === "APIConnectionTimeoutError";
+}
+
+function canFailOver(error: unknown): boolean {
+  const status = providerStatus(error);
+  return status === 429 || status === 401 || status === 403 ||
+    status === 408 || (status !== null && status >= 500 && status <= 599) ||
+    isConnectionFailure(error);
+}
+
+export function createGroqApiClient(apiKey: string): OpenAI {
+  return new OpenAI({
+    apiKey,
+    baseURL: "https://api.groq.com/openai/v1",
+    timeout: 45_000,
+    maxRetries: 0,
+  });
+}
+
+export class GroqTextProviderPool {
+  private readonly slots: ProviderSlot[];
+  private readonly now: () => number;
+  private activeIndex = 0;
+  private readonly clientFacade: OpenAI;
+
+  constructor(
+    credentials: readonly GroqCredential[],
+    options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    const clientFactory = options.clientFactory ?? createGroqApiClient;
+    this.slots = credentials.slice(0, MAX_GROQ_TEXT_KEYS).map((credential) => ({
+      ...credential,
+      client: clientFactory(credential.apiKey),
+      cooldownUntil: 0,
+      disabled: false,
+    }));
+    if (!this.slots.length) throw new Error("At least one Groq credential is required");
+    this.clientFacade = this.createClientFacade(this.slots[0]!.client);
+  }
+
+  get client(): OpenAI {
+    return this.clientFacade;
+  }
+
+  get configuredKeyCount(): number {
+    return this.slots.length;
+  }
+
+  async execute<T>(operation: (client: OpenAI) => Promise<T>): Promise<T> {
+    const currentTime = this.now();
+    const ordered = this.slots.map((slot, index) => ({
+      slot,
+      distance: (index - this.activeIndex + this.slots.length) % this.slots.length,
+    })).sort((left, right) => left.distance - right.distance);
+    const available = ordered.filter(({ slot }) => !slot.disabled && slot.cooldownUntil <= currentTime);
+    if (!available.length) {
+      const notDisabled = this.slots.filter((slot) => !slot.disabled);
+      if (!notDisabled.length) throw new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS, 503);
+      const nextReadyAt = Math.min(...notDisabled.map((slot) => slot.cooldownUntil));
+      throw new GroqPoolUnavailableError(Math.max(1_000, nextReadyAt - currentTime));
+    }
+
+    let lastError: unknown;
+    const attempts = available.slice(0, Math.min(MAX_ATTEMPTS_PER_REQUEST, available.length));
+    for (const { slot } of attempts) {
+      try {
+        const result = await operation(slot.client);
+        this.activeIndex = (this.slots.indexOf(slot) + 1) % this.slots.length;
+        return result;
+      } catch (error) {
+        lastError = error;
+        const status = providerStatus(error);
+        if (status === 429) slot.cooldownUntil = this.now() + groqCooldownMs(error, this.now());
+        if (status === 401 || status === 403) slot.disabled = true;
+        if (!canFailOver(error)) throw error;
+        this.activeIndex = (this.slots.indexOf(slot) + 1) % this.slots.length;
+      }
+    }
+    throw lastError ?? new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS);
+  }
+
+  private createClientFacade(primary: OpenAI): OpenAI {
+    const pool = this;
+    const chatFacade = new Proxy(primary.chat, {
+      get(chatTarget, property) {
+        if (property !== "completions") return Reflect.get(chatTarget, property, chatTarget);
+        return new Proxy(chatTarget.completions, {
+          get(completionTarget, completionProperty) {
+            if (completionProperty === "create") {
+              return (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, requestOptions?: OpenAI.RequestOptions) =>
+                pool.execute((client) => client.chat.completions.create(body, requestOptions));
+            }
+            const value = Reflect.get(completionTarget, completionProperty, completionTarget);
+            return typeof value === "function" ? value.bind(completionTarget) : value;
+          },
+        });
+      },
+    });
+    return new Proxy(primary, {
+      get(target, property, receiver) {
+        if (property === "chat") return chatFacade;
+        const value = Reflect.get(target, property, receiver) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as OpenAI;
+  }
+}
+
+export function createGroqTextProviderPool(
+  environment: NodeJS.ProcessEnv = process.env,
+  options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } = {},
+): GroqTextProviderPool | null {
+  const credentials = readGroqCredentials(environment);
+  return credentials.length ? new GroqTextProviderPool(credentials, options) : null;
+}
