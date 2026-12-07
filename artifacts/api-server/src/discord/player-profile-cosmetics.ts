@@ -12,7 +12,11 @@ import {
   type Message,
 } from "discord.js";
 import { getEffectiveLanguage } from "./effective-language.js";
-import { casinoWallet, type ProfileCosmeticCheckoutResult } from "./casino-store.js";
+import {
+  casinoWallet,
+  CasinoStorageUnavailableError,
+  type ProfileCosmeticCheckoutResult,
+} from "./casino-store.js";
 import { addBotSectionBrand, BOT_EMBED_COLORS, limitEmbedText } from "./bot-visual-style.js";
 import {
   findProfileCosmeticItem,
@@ -25,6 +29,7 @@ import {
   type ProfileCosmeticSlot,
 } from "./profile-cosmetics-catalog.js";
 import { logger } from "../lib/logger.js";
+import { reportModuleFailure } from "./module-technician.js";
 
 import { getPrefix } from "./prefix-store.js";
 import { getUserProfileVisibility, isDbReady, patchUserData } from "../lib/db.js";
@@ -44,6 +49,13 @@ export interface ResolvedProfileStyle {
 }
 
 export type ProfilePreviewDataLoader = () => Promise<PlayerProfileCardData>;
+
+export class ProfileCosmeticAssetUnavailableError extends Error {
+  constructor(readonly itemId: string, cause: unknown) {
+    super("A profile cosmetic banner asset could not be loaded.", { cause });
+    this.name = "ProfileCosmeticAssetUnavailableError";
+  }
+}
 
 export function resolveProfileStyle(snapshot: ProfileCosmeticSnapshot): ResolvedProfileStyle {
   const owned = new Set(snapshot.ownedItemIds);
@@ -87,7 +99,7 @@ export async function loadProfileBannerAttachment(
     return new AttachmentBuilder(buffer, { name: attachmentName });
   } catch (err) {
     logger.error({ err, filePath, itemId: item.id }, "Could not load an equipped player profile banner");
-    throw err;
+    throw new ProfileCosmeticAssetUnavailableError(item.id, err);
   }
 }
 
@@ -98,6 +110,61 @@ function price(value: number, french: boolean): string {
 
 function localized(french: boolean, fr: string, en: string): string {
   return french ? fr : en;
+}
+
+function profileShopFailureMessage(
+  error: unknown,
+  french: boolean,
+  stage: "opening" | "interaction" | "checkout",
+): string {
+  const discordCode = typeof error === "object" && error !== null && "code" in error
+    ? (error as { code?: unknown }).code
+    : undefined;
+  if (stage === "opening" && discordCode === 50013) {
+    return localized(
+      french,
+      "Je n’ai pas pu afficher la boutique dans ce salon. Vérifie que je peux envoyer des messages, intégrer des liens et joindre des fichiers.",
+      "I couldn’t show the shop in this channel. Check that I can send messages, embed links, and attach files.",
+    );
+  }
+  if (error instanceof CasinoStorageUnavailableError) {
+    return stage === "checkout"
+      ? localized(
+        french,
+        "Le stockage des pièces est indisponible : je n’ai pas pu confirmer l’achat. Vérifie ton inventaire avant de réessayer.",
+        "Coin storage is unavailable, so I couldn’t confirm the purchase. Check your inventory before trying again.",
+      )
+      : localized(
+        french,
+        "Je ne peux pas lire ton portefeuille pour le moment. Aucune pièce n’a été débitée à l’ouverture de la boutique.",
+        "I can’t read your wallet right now. Opening the shop did not charge any coins.",
+      );
+  }
+  if (error instanceof ProfileCosmeticAssetUnavailableError) {
+    return localized(
+      french,
+      "Le GIF d’aperçu est indisponible. Aucun achat n’a été lancé par cette action.",
+      "The banner preview is unavailable. This action did not start a purchase.",
+    );
+  }
+  if (stage === "opening") {
+    return localized(
+      french,
+      "La boutique n’a pas pu s’ouvrir. Aucun achat n’a été lancé; l’erreur a été enregistrée pour diagnostic.",
+      "The shop could not open. No purchase was started; the error was recorded for diagnostics.",
+    );
+  }
+  return stage === "checkout"
+    ? localized(
+      french,
+      "Le paiement n’a pas pu être confirmé. Vérifie ton inventaire avant de réessayer.",
+      "The purchase could not be confirmed. Check your inventory before trying again.",
+    )
+    : localized(
+      french,
+      "Cette action de la boutique n’a pas pu aboutir. Vérifie son résultat avant de réessayer.",
+      "This shop action could not be completed. Check its result before trying again.",
+    );
 }
 
 const PROFILE_SHOP_CATEGORIES: readonly {
@@ -338,6 +405,8 @@ function attachProfileCosmeticShopCollector(
   let categoryKind: ProfileCosmeticItem["kind"] = "banner";
   let selectedItemId = "banner-nebula";
   const cartItemIds = new Set<string>();
+  let cartRevision = 0;
+  const cartOperationId = () => `profile-cart:${shopMessage.id}:${cartRevision}`;
   const collector = shopMessage.createMessageComponentCollector({ time: 10 * 60_000 });
 
   collector.on("collect", async component => {
@@ -372,7 +441,7 @@ function attachProfileCosmeticShopCollector(
           }
           selectedItemId = nextItem.id;
         } else if (component.customId === "profile-cart-remove") {
-          cartItemIds.delete(component.values[0]!);
+          if (cartItemIds.delete(component.values[0]!)) cartRevision++;
           await component.update(buildProfileCosmeticCartPayload(french, [...cartItemIds]));
           return;
         } else {
@@ -428,6 +497,7 @@ function attachProfileCosmeticShopCollector(
           return;
         }
         cartItemIds.add(selected.id);
+        cartRevision++;
         await component.update(await buildProfileCosmeticShopPayload(
           userId,
           french,
@@ -449,6 +519,7 @@ function attachProfileCosmeticShopCollector(
         ));
         return;
       } else if (component.customId === "profile-cart-clear") {
+        if (cartItemIds.size) cartRevision++;
         cartItemIds.clear();
         await component.update(buildProfileCosmeticCartPayload(french, []));
         return;
@@ -464,17 +535,42 @@ function attachProfileCosmeticShopCollector(
           return;
         }
         await component.deferUpdate();
-        const result = await casinoWallet.checkoutProfileCosmetics(
-          userId,
-          items.map(item => ({ itemId: item.id, price: item.price })),
-          `profile-cart:${component.id}`,
-        );
+        let result: ProfileCosmeticCheckoutResult;
+        try {
+          result = await casinoWallet.checkoutProfileCosmetics(
+            userId,
+            items.map(item => ({ itemId: item.id, price: item.price })),
+            cartOperationId(),
+          );
+        } catch (err) {
+          await reportModuleFailure(component, "games", err);
+          await component.followUp({
+            content: profileShopFailureMessage(err, french, "checkout"),
+            ephemeral: true,
+          }).catch(() => null);
+          return;
+        }
         const receipt = profileCosmeticCheckoutMessage(result, items, french);
-        if (result.status === "purchased") cartItemIds.clear();
+        if (result.status === "purchased") {
+          cartItemIds.clear();
+          cartRevision++;
+        }
         await component.followUp({ content: receipt, ephemeral: true });
-        await component.editReply(result.status === "purchased"
-          ? await buildProfileCosmeticShopPayload(userId, french, categoryKind, selectedItemId, [...cartItemIds])
-          : buildProfileCosmeticCartPayload(french, [...cartItemIds]));
+        try {
+          await component.editReply(result.status === "purchased"
+            ? await buildProfileCosmeticShopPayload(userId, french, categoryKind, selectedItemId, [...cartItemIds])
+            : buildProfileCosmeticCartPayload(french, [...cartItemIds]));
+        } catch (err) {
+          await reportModuleFailure(component, "games", err);
+          await component.followUp({
+            content: localized(
+              french,
+              "Achat confirmé, mais l’affichage de la boutique n’a pas pu être actualisé. Consulte `!profile inventory`.",
+              "Purchase confirmed, but the shop display could not refresh. Check `!profile inventory`.",
+            ),
+            ephemeral: true,
+          }).catch(() => null);
+        }
         return;
       } else if (component.customId === "profile-shop-buy") {
         await component.deferUpdate();
@@ -508,10 +604,8 @@ function attachProfileCosmeticShopCollector(
       ));
     } catch (err) {
       logger.error({ err, userId, itemId: selectedItemId }, "Profile shop interaction failed");
-      const failure = {
-        content: localized(french, "Impossible de traiter cette action maintenant. Réessaie plus tard.", "Could not process this action. Try again later."),
-        ephemeral: true,
-      };
+      await reportModuleFailure(component, "games", err);
+      const failure = { content: profileShopFailureMessage(err, french, "interaction"), ephemeral: true };
       if (component.deferred) await component.followUp(failure).catch(() => null);
       else if (!component.replied) await component.reply(failure).catch(() => null);
     }
@@ -736,12 +830,20 @@ export async function handleProfilePrefixSubcommand(
     return true;
   }
   if (action === "shop" || action === "boutique") {
-    const shopMessage = await message.reply(await buildProfileCosmeticShopPayload(
-      message.author.id,
-      french,
-      "banner",
-      "banner-nebula",
-    ));
+    let shopMessage: Message;
+    try {
+      const payload = await buildProfileCosmeticShopPayload(
+        message.author.id,
+        french,
+        "banner",
+        "banner-nebula",
+      );
+      shopMessage = await message.reply(payload);
+    } catch (err) {
+      await reportModuleFailure(message, "games", err);
+      await replyPrefix(message, profileShopFailureMessage(err, french, "opening")).catch(() => null);
+      return true;
+    }
     attachProfileCosmeticShopCollector(shopMessage, message.author.id, french, loadPreviewData);
     return true;
   }

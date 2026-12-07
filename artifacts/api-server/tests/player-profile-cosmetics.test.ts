@@ -3,21 +3,85 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import sharp from "sharp";
-import { AttachmentBuilder } from "discord.js";
+import { AttachmentBuilder, type Message } from "discord.js";
 import {
   buildProfileCosmeticShopComponents,
   buildProfileCosmeticInventoryEmbed,
   buildProfileCosmeticCartPayload,
   buildProfileCosmeticShopEmbed,
+  handleProfilePrefixSubcommand,
   loadProfileBannerAttachment,
   resolveProfilePreviewStyle,
   resolveProfileStyle,
 } from "../src/discord/player-profile-cosmetics.js";
+import { CasinoStorageUnavailableError, casinoWallet } from "../src/discord/casino-store.js";
 import { buildPlayerProfilePreviewEmbed } from "../src/discord/player-profile.js";
 import {
   findProfileCosmeticItem,
   PROFILE_COSMETIC_CATALOG,
+  type ProfileCosmeticSlot,
 } from "../src/discord/profile-cosmetics-catalog.js";
+
+function createPrefixShopHarness() {
+  const handlers = new Map<string, (...args: any[]) => Promise<void>>();
+  const sent: unknown[] = [];
+  const shopMessage = {
+    id: "shop-message-test",
+    createMessageComponentCollector: () => ({
+      on: (event: string, handler: (...args: any[]) => Promise<void>) => {
+        handlers.set(event, handler);
+      },
+    }),
+  } as unknown as Message;
+  const message = {
+    guildId: null,
+    author: { id: "profile-shop-test-user" },
+    reply: async (payload: unknown) => {
+      sent.push(payload);
+      return shopMessage;
+    },
+  } as unknown as Message;
+  return { handlers, message, sent };
+}
+
+function shopSelect(customId: string, value: string, updates: unknown[], replies: unknown[] = []) {
+  return {
+    customId,
+    values: [value],
+    user: { id: "profile-shop-test-user" },
+    isStringSelectMenu: () => true,
+    isButton: () => false,
+    update: async (payload: unknown) => { updates.push(payload); },
+    reply: async (payload: unknown) => { replies.push(payload); },
+  };
+}
+
+function shopButton(
+  customId: string,
+  logs: { replies: unknown[]; updates: unknown[]; followUps: unknown[]; edits: unknown[] },
+  id = `interaction-${customId}`,
+) {
+  return {
+    customId,
+    id,
+    user: { id: "profile-shop-test-user" },
+    deferred: false,
+    replied: false,
+    isStringSelectMenu: () => false,
+    isButton: () => true,
+    update: async (payload: unknown) => { logs.updates.push(payload); },
+    reply: async (payload: unknown) => { logs.replies.push(payload); },
+    deferUpdate: async () => undefined,
+    followUp: async (payload: unknown) => { logs.followUps.push(payload); },
+    editReply: async (payload: unknown) => { logs.edits.push(payload); },
+  };
+}
+
+const EMPTY_PROFILE_COSMETICS = {
+  ownedItemIds: [] as string[],
+  equipped: {} as Partial<Record<ProfileCosmeticSlot, string>>,
+  challengeRewardBoosts: 0,
+};
 
 test("profile shop shows concise product details without exposing internal IDs", () => {
   assert.equal(findProfileCosmeticItem("Rising Star")?.id, "title-starlight");
@@ -177,5 +241,164 @@ test("purchased banner assets are valid lightweight animated GIFs attachable to 
     assert.ok((metadata.pages ?? 0) >= 12, `${item.bannerFile} must contain multiple animation frames`);
     const attachment = await loadProfileBannerAttachment(item);
     assert.ok(attachment instanceof AttachmentBuilder);
+  }
+});
+
+test("!profile shop opens and keeps category, preview, basket, and checkout usable", async (t) => {
+  const originalProfileCosmetics = casinoWallet.profileCosmetics;
+  const originalCheckout = casinoWallet.checkoutProfileCosmetics;
+  let ownedItemIds: string[] = [];
+  let checkoutCalls = 0;
+  const operationIds: string[] = [];
+  casinoWallet.profileCosmetics = async () => ({
+    ...EMPTY_PROFILE_COSMETICS,
+    ownedItemIds: [...ownedItemIds],
+  });
+  casinoWallet.checkoutProfileCosmetics = async (_userId, items, operationId) => {
+    checkoutCalls++;
+    operationIds.push(operationId);
+    assert.deepEqual(items, [{ itemId: "theme-cyber", price: 500 }]);
+    ownedItemIds = items.map(item => item.itemId);
+    return {
+      status: "purchased",
+      balance: 1_000,
+      totalCost: 500,
+      boostsAvailable: 0,
+      applied: true,
+    };
+  };
+  t.after(() => {
+    casinoWallet.profileCosmetics = originalProfileCosmetics;
+    casinoWallet.checkoutProfileCosmetics = originalCheckout;
+  });
+
+  const harness = createPrefixShopHarness();
+  assert.equal(await handleProfilePrefixSubcommand(harness.message, ["shop"], async () => ({
+    displayName: "Player",
+    avatarUrl: "https://cdn.discordapp.com/avatars/3/avatar.png",
+    language: "en",
+    languageLabel: "🇬🇧 English",
+    isSelf: true,
+    accountCreatedAt: new Date("2025-01-01T00:00:00.000Z"),
+    guildJoinedAt: null,
+    guildName: null,
+    quests: null,
+    casino: null,
+    casinoStatsState: "no-server",
+  })), true);
+  assert.equal(harness.sent.length, 1, "shop opening should send one interactive message");
+  assert.ok((harness.sent[0] as { files?: unknown[] }).files?.length, "initial banner preview should be attached");
+  const collect = harness.handlers.get("collect");
+  assert.ok(collect, "shop should register its interaction collector");
+
+  const logs = { replies: [] as unknown[], updates: [] as unknown[], followUps: [] as unknown[], edits: [] as unknown[] };
+  await collect!(shopSelect("profile-shop-category", "theme", logs.updates));
+  await collect!(shopSelect("profile-shop-item", "theme-cyber", logs.updates));
+
+  await collect!(shopButton("profile-shop-preview", logs));
+  assert.match(JSON.stringify(logs.replies), /Player/);
+  assert.match(JSON.stringify(logs.replies), /ephemeral/);
+
+  await collect!(shopButton("profile-shop-add", logs));
+  await collect!(shopButton("profile-shop-cart", logs));
+  assert.match(JSON.stringify(logs.updates), /Ton panier|Your basket/);
+  assert.match(JSON.stringify(logs.updates), /500 pièces|500 coins/);
+  assert.equal(checkoutCalls, 0, "adding or viewing a basket must not charge coins");
+
+  await collect!(shopSelect("profile-cart-remove", "theme-cyber", logs.updates));
+  assert.match(JSON.stringify(logs.updates.at(-1)), /Ton panier est vide|Your basket is empty/);
+  await collect!(shopButton("profile-cart-continue", logs));
+  await collect!(shopButton("profile-shop-add", logs));
+  await collect!(shopButton("profile-shop-cart", logs));
+  await collect!(shopButton("profile-cart-clear", logs));
+  assert.equal(checkoutCalls, 0, "removing or clearing a basket must not charge coins");
+
+  await collect!(shopButton("profile-cart-continue", logs));
+  await collect!(shopButton("profile-shop-add", logs));
+  await collect!(shopButton("profile-shop-cart", logs));
+  await collect!(shopButton("profile-cart-checkout", logs));
+  assert.equal(checkoutCalls, 1, "coins are charged only by the explicit checkout action");
+  assert.equal(operationIds[0], "profile-cart:shop-message-test:5");
+  assert.match(JSON.stringify(logs.followUps), /Panier validé|Basket checked out/);
+  assert.match(JSON.stringify(logs.edits), /Déjà à toi|Owned/);
+});
+
+test("an uncertain basket checkout can be retried without charging twice", async (t) => {
+  const originalProfileCosmetics = casinoWallet.profileCosmetics;
+  const originalCheckout = casinoWallet.checkoutProfileCosmetics;
+  const processedOperations = new Set<string>();
+  const operationIds: string[] = [];
+  let ownedItemIds: string[] = [];
+  let debits = 0;
+  casinoWallet.profileCosmetics = async () => ({
+    ...EMPTY_PROFILE_COSMETICS,
+    ownedItemIds: [...ownedItemIds],
+  });
+  casinoWallet.checkoutProfileCosmetics = async (_userId, items, operationId) => {
+    operationIds.push(operationId);
+    if (!processedOperations.has(operationId)) {
+      processedOperations.add(operationId);
+      debits++;
+      ownedItemIds = items.map(item => item.itemId);
+      throw new Error("Simulated lost response after the atomic write");
+    }
+    return {
+      status: "purchased",
+      balance: 500,
+      totalCost: 500,
+      boostsAvailable: 0,
+      applied: false,
+    };
+  };
+  t.after(() => {
+    casinoWallet.profileCosmetics = originalProfileCosmetics;
+    casinoWallet.checkoutProfileCosmetics = originalCheckout;
+  });
+
+  const harness = createPrefixShopHarness();
+  await handleProfilePrefixSubcommand(harness.message, ["shop"]);
+  const collect = harness.handlers.get("collect")!;
+  const logs = { replies: [] as unknown[], updates: [] as unknown[], followUps: [] as unknown[], edits: [] as unknown[] };
+  await collect(shopSelect("profile-shop-category", "theme", logs.updates));
+  await collect(shopSelect("profile-shop-item", "theme-cyber", logs.updates));
+  await collect(shopButton("profile-shop-add", logs));
+  await collect(shopButton("profile-shop-cart", logs));
+
+  await collect(shopButton("profile-cart-checkout", logs, "checkout-first-click"));
+  assert.match(JSON.stringify(logs.followUps), /purchase could not be confirmed|paiement n’a pas pu être confirmé/i);
+  await collect(shopButton("profile-cart-checkout", logs, "checkout-retry-click"));
+
+  assert.equal(operationIds.length, 2);
+  assert.equal(operationIds[0], operationIds[1], "the same basket must reuse its idempotency key");
+  assert.equal(debits, 1, "a retry after an uncertain response must not debit twice");
+  assert.match(JSON.stringify(logs.followUps), /Basket checked out|Panier validé/);
+});
+
+test("shop opening reports wallet and banner asset failures explicitly without starting a purchase", async (t) => {
+  const originalProfileCosmetics = casinoWallet.profileCosmetics;
+  t.after(() => { casinoWallet.profileCosmetics = originalProfileCosmetics; });
+
+  casinoWallet.profileCosmetics = async () => { throw new CasinoStorageUnavailableError(); };
+  const walletFailure = createPrefixShopHarness();
+  await handleProfilePrefixSubcommand(walletFailure.message, ["shop"]);
+  const walletMessage = String((walletFailure.sent[0] as { content: string }).content);
+  assert.match(walletMessage, /wallet|portefeuille/i);
+  assert.doesNotMatch(walletMessage, /La commande profile n’a pas pu être terminée/i);
+
+  casinoWallet.profileCosmetics = async () => EMPTY_PROFILE_COSMETICS;
+  const previousDirname = Object.getOwnPropertyDescriptor(globalThis, "__dirname");
+  Object.defineProperty(globalThis, "__dirname", {
+    configurable: true,
+    value: path.join(path.sep, "tmp", "missing-profile-shop-runtime", "dist"),
+  });
+  try {
+    const assetFailure = createPrefixShopHarness();
+    await handleProfilePrefixSubcommand(assetFailure.message, ["shop"]);
+    const assetMessage = String((assetFailure.sent[0] as { content: string }).content);
+    assert.match(assetMessage, /GIF|banner preview|aperçu/i);
+    assert.doesNotMatch(assetMessage, /La commande profile n’a pas pu être terminée/i);
+  } finally {
+    if (previousDirname) Object.defineProperty(globalThis, "__dirname", previousDirname);
+    else delete (globalThis as typeof globalThis & { __dirname?: string }).__dirname;
   }
 });
