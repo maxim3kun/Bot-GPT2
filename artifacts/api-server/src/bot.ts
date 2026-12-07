@@ -118,6 +118,7 @@ import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
 import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
+import { buildWritingHelpMessages } from "./discord/ai-writing-help.js";
 import {
   AiInFlightRequestRegistry,
   aiInFlightNotice,
@@ -144,7 +145,7 @@ import {
   buildResearchQuery, classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
   directIdentityAnswer, isBotOpinionQuestion, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
-  isExplicitlyUncertainAnswer, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
+  isExplicitlyUncertainAnswer, isWritingHelpRequest, needsFallbackWebResearch, requestedTimePlace, resolveTimeZone,
 } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
 import { isPotentialMixedRequest, resolveMixedRequestWithGemini } from "./discord/ai-gemini-multi-intent.js";
@@ -720,6 +721,30 @@ async function replyWithAiAnswer(
   });
 }
 
+async function replyWithCompactWritingHelp(
+  message: Message,
+  prompt: string,
+  openai: OpenAI,
+  language: UserLang,
+): Promise<void> {
+  const response = await createReliableCompletion(openai, {
+    model: "openai/gpt-oss-120b",
+    promptMode: "compact-writing",
+    max_completion_tokens: 180,
+    currentUserText: prompt,
+    responseLanguage: language,
+    messages: buildWritingHelpMessages(prompt),
+  });
+  if (response.intentionallySilent) return;
+  const reply = response.choices[0]?.message?.content?.trim()
+    || (language === "fr"
+      ? "Je n’ai pas réussi à reformuler ce texte. Peux-tu le renvoyer ?"
+      : "I couldn't rephrase that text. Could you send it again?");
+  addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
+  addToHistory(conversationKey(message), "assistant", reply);
+  await replyWithAiAnswer(message, reply, [], undefined, language);
+}
+
 async function replyIfMarketDataIsUnlicensed(message: Message, prompt: string, language: UserLang): Promise<boolean> {
   if (!isUnlicensedMarketDataRequest(prompt)) return false;
   await message.reply({
@@ -997,6 +1022,10 @@ export function startBot(): void {
   ): Promise<void> => {
     const prompt = userText.trim();
     const aiResponseLang = getAiResponseLanguage(message.author.id, prompt, responseLang);
+    const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
+      ?? getRecentChartFollowUpContext(message.channelId, message.author.id, prompt);
+    const compactWritingRequest = !commandOptions.voiceInput && !chartContext
+      && isWritingHelpRequest(prompt) && !isExplicitResearchChartRequest(prompt);
     if (!prompt) {
       await message.reply(aiResponseLang === "fr"
         ? `🤖 Pose une question après \`${prefix}ask\` ou \`${prefix}ia\`.`
@@ -1010,24 +1039,24 @@ export function startBot(): void {
       alreadyModerated = true;
     }
     if (shouldSkipConversation(stripMentions(prompt))) return;
-    if (await clarifyMentionedRecipient(message, prompt, aiResponseLang)) return;
+    if (!compactWritingRequest && await clarifyMentionedRecipient(message, prompt, aiResponseLang)) return;
     if (isPornographicSiteListRequest(prompt)) {
       await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
       return;
     }
-    if (commandSafety(prompt) === "multiple" &&
+    if (!compactWritingRequest && commandSafety(prompt) === "multiple" &&
       await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
-    if (!commandSafety(prompt) && extractNaturalHelpCommand(prompt) === "help") {
+    if (!compactWritingRequest && !commandSafety(prompt) && extractNaturalHelpCommand(prompt) === "help") {
       await sendHelpPaginator(message, aiResponseLang);
       return;
     }
-    const pokemonQuery = !commandSafety(prompt) && extractPokemonQuery(prompt);
+    const pokemonQuery = !compactWritingRequest && !commandSafety(prompt) && extractPokemonQuery(prompt);
     if (pokemonQuery) {
       await handlePokemon(pokemonQuery, aiResponseLang, (opts) => message.reply(opts as Parameters<typeof message.reply>[0]));
       return;
     }
 
-    const tableReply = multiplicationTableReply(prompt, aiResponseLang);
+    const tableReply = compactWritingRequest ? null : multiplicationTableReply(prompt, aiResponseLang);
     if (tableReply) {
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       addToHistory(conversationKey(message), "assistant", tableReply);
@@ -1035,7 +1064,7 @@ export function startBot(): void {
       return;
     }
 
-    const arithmeticReply = simpleArithmeticReply(prompt, aiResponseLang);
+    const arithmeticReply = compactWritingRequest ? null : simpleArithmeticReply(prompt, aiResponseLang);
     if (arithmeticReply) {
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       addToHistory(conversationKey(message), "assistant", arithmeticReply);
@@ -1043,13 +1072,12 @@ export function startBot(): void {
       return;
     }
 
-    if (await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
-    if (await handleCustomResearchChart(message, prompt, aiResponseLang)) return;
-    const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
-      ?? getRecentChartFollowUpContext(message.channelId, message.author.id, prompt);
-    let multiIntent = chartContext || isExplicitResearchChartRequest(prompt) ? null : classifyMultiIntentQuestion(prompt);
+    if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
+    if (!compactWritingRequest && await handleCustomResearchChart(message, prompt, aiResponseLang)) return;
+    let multiIntent = chartContext || compactWritingRequest || isExplicitResearchChartRequest(prompt)
+      ? null : classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
-    if (!chartContext && openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
+    if (!chartContext && !compactWritingRequest && openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
       if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
@@ -1058,11 +1086,11 @@ export function startBot(): void {
       if (resolved.handled) return;
       multiIntent = resolved.plan;
     }
-    if (!chartContext && !multiIntent && await handleWeatherDialogue(message, prompt, aiResponseLang)) return;
+    if (!compactWritingRequest && !chartContext && !multiIntent && await handleWeatherDialogue(message, prompt, aiResponseLang)) return;
     if (multiIntent?.transportQuery) {
       transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
-    } else if (!chartContext && await handleTransportDialogue(message, prompt, aiResponseLang)) return;
-    if (await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
+    } else if (!compactWritingRequest && !chartContext && await handleTransportDialogue(message, prompt, aiResponseLang)) return;
+    if (!compactWritingRequest && await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
     const route = await measureAiRequestStage("routing", () => classifyAiMessage(prompt));
     if (!chartContext && !multiIntent && route.intent === "greeting") {
       const greeting = commandOptions.voiceInput && aiResponseLang === "fr"
@@ -1111,6 +1139,10 @@ export function startBot(): void {
     try {
       if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+      if (compactWritingRequest) {
+        await replyWithCompactWritingHelp(message, prompt, openai, aiResponseLang);
+        return;
+      }
       if (multiIntent?.transportQuery && !transportHandledSeparately) {
         transportHandledSeparately = await handlePublicTransportRequest(message, multiIntent.transportQuery, aiResponseLang);
         if (!transportHandledSeparately) {
@@ -2870,35 +2902,37 @@ export function startBot(): void {
       const cleanedContent = stripMentions(content);
       const chartRelatedContext = chartReplyContext
         ?? (addressedToBot ? getRecentChartFollowUpContext(message.channelId, message.author.id, cleanedContent) : null);
+      const compactWritingRequest = addressedToBot && !chartRelatedContext && isWritingHelpRequest(cleanedContent)
+        && !isExplicitResearchChartRequest(cleanedContent);
       if (addressedToBot && shouldSkipConversation(cleanedContent)) return;
-      if (addressedToBot && await handleExplicitMemberMention(message, botId, responseLang)) return;
-      if (addressedToBot && !commandSafety(cleanedContent) &&
+      if (addressedToBot && !compactWritingRequest && await handleExplicitMemberMention(message, botId, responseLang)) return;
+      if (addressedToBot && !compactWritingRequest && !commandSafety(cleanedContent) &&
         await handleNaturalQuestRequest(message, cleanedContent, openai)) return;
-      if (addressedToBot && await handleAiActionPlanRequest(
+      if (addressedToBot && !compactWritingRequest && await handleAiActionPlanRequest(
         message,
         cleanedContent,
         openai,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
       )) return;
-      if (addressedToBot && await handleExplicitConversationReminder(
+      if (addressedToBot && !compactWritingRequest && await handleExplicitConversationReminder(
         message,
         cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
       )) return;
-      if (addressedToBot && await clarifyMentionedRecipient(message, cleanedContent,
+      if (addressedToBot && !compactWritingRequest && await clarifyMentionedRecipient(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
-      if (addressedToBot && await handleChannelRecallRequest(
+      if (addressedToBot && !compactWritingRequest && await handleChannelRecallRequest(
         message,
         cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
       )) return;
-      if (addressedToBot && await handleMessageLookupRequest(
+      if (addressedToBot && !compactWritingRequest && await handleMessageLookupRequest(
         message,
         cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
         botId,
       )) return;
-      if (!chartRelatedContext && await handleAiPersonaNaturalMessage(
+      if (!compactWritingRequest && !chartRelatedContext && await handleAiPersonaNaturalMessage(
         message,
         cleanedContent,
         openai,
@@ -2909,21 +2943,21 @@ export function startBot(): void {
       // In servers, weather and transport follow-ups are still explicit bot
       // interactions: ambient messages must not trigger consent checks or
       // Discord's "typing" indicator.
-      if (addressedToBot && !chartRelatedContext && !mixedCandidate && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
+      if (addressedToBot && !compactWritingRequest && !chartRelatedContext && !mixedCandidate && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
-      if (addressedToBot && !mixedCandidate && await clarifyAmbiguousTransportRequest(message, cleanedContent, openai,
+      if (addressedToBot && !compactWritingRequest && !mixedCandidate && await clarifyAmbiguousTransportRequest(message, cleanedContent, openai,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
-      if (addressedToBot && !chartRelatedContext && !mixedCandidate && await handleTransportDialogue(message, cleanedContent,
+      if (addressedToBot && !compactWritingRequest && !chartRelatedContext && !mixedCandidate && await handleTransportDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       // Route follow-ups have their own isolated context and must not become
       // city answers to a previous clock/time-zone question.
-      const timeFollowUp = chartRelatedContext ? null : await consumeTimeFollowUp(message, cleanedContent);
+      const timeFollowUp = chartRelatedContext || compactWritingRequest ? null : await consumeTimeFollowUp(message, cleanedContent);
       if (timeFollowUp) { await message.reply(timeFollowUp); return; }
-      if ((addressedToBot || hasAiCommandParameterReply(message)) && await handleAiActionRequest(
+      if (!compactWritingRequest && (addressedToBot || hasAiCommandParameterReply(message)) && await handleAiActionRequest(
         message, cleanedContent, openai,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
       )) return;
-      if (addressedToBot && isSelfPhotoRequest(cleanedContent)) {
+      if (addressedToBot && !compactWritingRequest && isSelfPhotoRequest(cleanedContent)) {
         const imageLanguage = getAiResponseLanguage(message.author.id, cleanedContent, responseLang);
         await sendFictionalAssistantPhoto(
           message,
@@ -2944,29 +2978,32 @@ export function startBot(): void {
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
       const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
         ?? getRecentChartFollowUpContext(message.channelId, message.author.id, userText);
-      if (await handleNaturalServerAdminRequest(message, client, userText)) return;
-      if (await handleNaturalCustomCommandRequest(message, userText)) return;
-      if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
-      if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
+      const compactWritingRequest = !chartContext && isWritingHelpRequest(userText)
+        && !isExplicitResearchChartRequest(userText);
+      if (!compactWritingRequest && await handleNaturalServerAdminRequest(message, client, userText)) return;
+      if (!compactWritingRequest && await handleNaturalCustomCommandRequest(message, userText)) return;
+      if (!compactWritingRequest && await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
+      if (!compactWritingRequest && await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
         await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
         return;
       }
-      if (!commandSafety(userText) && extractNaturalHelpCommand(userText) === "help") {
+      if (!compactWritingRequest && !commandSafety(userText) && extractNaturalHelpCommand(userText) === "help") {
         await sendHelpPaginator(message, aiResponseLang);
         return;
       }
-      const pokemonQuery = !commandSafety(userText) && extractPokemonQuery(userText);
+      const pokemonQuery = !compactWritingRequest && !commandSafety(userText) && extractPokemonQuery(userText);
       if (pokemonQuery) {
         await handlePokemon(pokemonQuery, aiResponseLang, (opts) => message.reply(opts as Parameters<typeof message.reply>[0]));
         return;
       }
-      if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
-      if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
-      if (await handleCustomResearchChart(message, userText, aiResponseLang)) return;
-      let multiIntent = chartContext || isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
+      if (!compactWritingRequest && await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
+      if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
+      if (!compactWritingRequest && await handleCustomResearchChart(message, userText, aiResponseLang)) return;
+      let multiIntent = chartContext || compactWritingRequest || isExplicitResearchChartRequest(userText)
+        ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (!chartContext && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
+      if (!chartContext && !compactWritingRequest && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         const resolved = await measureAiRequestStage("routing", () =>
           resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent));
@@ -3022,6 +3059,11 @@ export function startBot(): void {
         return;
       }
       try {
+        if (compactWritingRequest) {
+          if (isSendable(message.channel)) await message.channel.sendTyping();
+          await replyWithCompactWritingHelp(message, userText, openai, aiResponseLang);
+          return;
+        }
         if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
         if (multiIntent?.transportQuery) {
           transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
@@ -3118,6 +3160,8 @@ export function startBot(): void {
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
       const chartContext = chartReplyContext
         ?? getRecentChartFollowUpContext(message.channelId, message.author.id, userText);
+      const compactWritingRequest = !chartContext && isWritingHelpRequest(userText)
+        && !isExplicitResearchChartRequest(userText);
       const reportedBotInsult = isReportedBotSexualizedInsult(userText);
       const reportedTargetId = reportedBotInsult
         ? uniqueReportedInsultMentionTarget([...message.mentions.users.values()], message.author.id, botId)
@@ -3138,26 +3182,27 @@ export function startBot(): void {
         await message.reply(identityAcknowledgement);
         return;
       }
-      if (await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
+      if (!compactWritingRequest && await handleAiMessageAnalysis(message, userText, openai, aiResponseLang, botId)) return;
       if (isPornographicSiteListRequest(userText)) {
         await message.reply(PORNOGRAPHIC_SITE_REFUSAL);
         return;
       }
-      if (!commandSafety(userText) && extractNaturalHelpCommand(userText) === "help") {
+      if (!compactWritingRequest && !commandSafety(userText) && extractNaturalHelpCommand(userText) === "help") {
         await sendHelpPaginator(message, aiResponseLang);
         return;
       }
-      const pokemonQuery = !commandSafety(userText) && extractPokemonQuery(userText);
+      const pokemonQuery = !compactWritingRequest && !commandSafety(userText) && extractPokemonQuery(userText);
       if (pokemonQuery) {
         await handlePokemon(pokemonQuery, aiResponseLang, (opts) => message.reply(opts as Parameters<typeof message.reply>[0]));
         return;
       }
-      if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
-      if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
-      if (await handleCustomResearchChart(message, userText, aiResponseLang)) return;
-      let multiIntent = chartContext || isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
+      if (!compactWritingRequest && await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
+      if (!compactWritingRequest && await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
+      if (!compactWritingRequest && await handleCustomResearchChart(message, userText, aiResponseLang)) return;
+      let multiIntent = chartContext || compactWritingRequest || isExplicitResearchChartRequest(userText)
+        ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (!chartContext && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
+      if (!chartContext && !compactWritingRequest && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
@@ -3221,6 +3266,10 @@ export function startBot(): void {
         // can clear that state immediately.
         if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
+        if (compactWritingRequest) {
+          await replyWithCompactWritingHelp(message, userText, openai, aiResponseLang);
+          return;
+        }
         if (multiIntent?.transportQuery) {
           transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
           if (!transportHandledSeparately) {

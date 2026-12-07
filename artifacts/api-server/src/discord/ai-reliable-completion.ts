@@ -29,7 +29,8 @@ import { measureAiRequestStage } from "./ai-request-tracing.js";
 
 type Params = { model: string; max_completion_tokens?: number; messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   currentUserText?: string; evidence?: WebSearchResult[]; correction?: CorrectionContext; responseLanguage?: string;
-  verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean; latencyContext?: "voice" };
+  verifiedFacts?: string[]; playfulProvocation?: boolean; reportedBotInsult?: boolean; latencyContext?: "voice";
+  promptMode?: "compact-writing" };
 type ReliableCompletion = OpenAI.Chat.Completions.ChatCompletion & {
   intentionallySilent?: boolean; reviewedSources?: WebSearchResult[]; verifiedCalculations?: unknown[];
 };
@@ -86,29 +87,33 @@ function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
 /** The model gets a bounded calculator, never command execution or arbitrary code. */
 async function createReliableCompletionInner(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
   const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], playfulProvocation, reportedBotInsult,
-    latencyContext: _latencyContext, ...request } = params;
+    latencyContext: _latencyContext, promptMode, ...request } = params;
+  const compactWriting = promptMode === "compact-writing";
   const verifiedCalculations: unknown[] = [];
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-    { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
-      (isBanterRetraction(currentUserText ?? "")
-        ? PLAYFUL_BANTER_RETRACTION_GUIDANCE
-        : reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? "")
-          ? REPORTED_BOT_INSULT_GUIDANCE
-          : playfulRoastGuidanceFor(currentUserText ?? "") ||
-            (playfulProvocation ? PLAYFUL_BOT_PROVOCATION_GUIDANCE : "")) + "\n" +
-      "Never invent public-transit routes, line directions, transfers, station counts or travel times from memory. " +
-      "Verified route guidance is handled separately by the official transport integration. If a navigation question " +
-      "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
-      "Never claim that a route calculation or a real-time lookup occurred when it did not.\n" +
-      (isCondescendingRemark(currentUserText ?? "")
-        ? "The current message includes condescension. Give a short response in the active persona's voice; a dry, pointed, playful reply is allowed. Keep any jab about the wording or behavior, not the person's worth. If there is a useful question or request, answer it directly rather than focusing only on tone.\n"
-        : "") +
-      ecologyGuidanceFor(correction?.question ?? currentUserText ?? "") }, ...params.messages,
-  ];
-  for (let round = 0; round < 3; round++) {
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = compactWriting
+    ? params.messages
+    : [
+        { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
+          (isBanterRetraction(currentUserText ?? "")
+            ? PLAYFUL_BANTER_RETRACTION_GUIDANCE
+            : reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? "")
+              ? REPORTED_BOT_INSULT_GUIDANCE
+              : playfulRoastGuidanceFor(currentUserText ?? "") ||
+                (playfulProvocation ? PLAYFUL_BOT_PROVOCATION_GUIDANCE : "")) + "\n" +
+          "Never invent public-transit routes, line directions, transfers, station counts or travel times from memory. " +
+          "Verified route guidance is handled separately by the official transport integration. If a navigation question " +
+          "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
+          "Never claim that a route calculation or a real-time lookup occurred when it did not.\n" +
+          (isCondescendingRemark(currentUserText ?? "")
+            ? "The current message includes condescension. Give a short response in the active persona's voice; a dry, pointed, playful reply is allowed. Keep any jab about the wording or behavior, not the person's worth. If there is a useful question or request, answer it directly rather than focusing only on tone.\n"
+            : "") +
+          ecologyGuidanceFor(correction?.question ?? currentUserText ?? "") },
+        ...params.messages,
+      ];
+  for (let round = 0; round < (compactWriting ? 1 : 3); round++) {
     const completion = await withOneTransientProviderRetry(() => openai.chat.completions.create({
       ...request, messages,
-      ...(round < 2 ? { tools: [{
+      ...(!compactWriting && round < 2 ? { tools: [{
         type: "function" as const,
         function: {
           name: "verified_calculation",
@@ -204,6 +209,7 @@ async function createReliableCompletionInner(openai: OpenAI, params: Params): Pr
       }
       return { ...completion, verifiedCalculations };
     }
+    if (compactWriting) throw new Error("Compact writing completion unexpectedly returned tool calls");
     if (round === 2 || assistantMessage.tool_calls.length > 4) throw new Error("Calculation tool budget exceeded");
     messages.push({ role: "assistant", content: assistantMessage.content ?? null, tool_calls: assistantMessage.tool_calls });
     for (const call of assistantMessage.tool_calls) {

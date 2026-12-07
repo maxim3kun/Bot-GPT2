@@ -192,9 +192,9 @@ function isConspiracyEvidenceQuestion(text: string): boolean {
   return mentionsConspiracy && asksForClaims;
 }
 
-function isWritingHelpRequest(text: string): boolean {
+export function isWritingHelpRequest(text: string): boolean {
   const normalized = normalize(text);
-  return /\b(?:comment (?:je pourrais|pourrais[- ]je|peux[- ]tu|puis[- ]je) (?:mieux )?(?:dire|formuler|ecrire)|comment (?:mieux )?(?:dire|formuler|ecrire)|aide[- ]moi a (?:mieux )?(?:dire|formuler|ecrire)|how (?:can|should) i (?:say|phrase|word)|help me (?:phrase|rewrite)|rewrite (?:this|it)|improve (?:this|the) (?:wording|message))\b/.test(normalized);
+  return /\b(?:comment (?:je pourrais|pourrais[- ]je|peux[- ]tu|puis[- ]je) (?:mieux )?(?:dire|formuler|ecrire)|comment (?:mieux )?(?:dire|formuler|ecrire)|aide[- ]moi a (?:mieux )?(?:dire|formuler|ecrire)|how (?:can|should) i (?:say|phrase|word)|help me (?:phrase|rewrite)|rewrite (?:this|it)|improve (?:this|the) (?:wording|message)|(?:reformule|reformuler|reecris|reecrire|ameliore|ameliorer|corrige|corriger|clarifie|clarifier) .{0,60}\\b(?:texte|message|phrase|formulation|formuler|redaction)\\b|(?:reformule|reecris) (?:ca|ceci|cela|le|la|les|mon|ma|mes|ce|cette|ces))\b/.test(normalized);
 }
 
 export function classifyAiMessage(text: string): AiRoute {
