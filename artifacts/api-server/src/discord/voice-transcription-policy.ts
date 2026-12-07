@@ -12,6 +12,10 @@ export interface WhisperVerboseResponse {
   segments?: unknown;
 }
 
+export function voiceWhisperPrompt(language: string): string {
+  return /^fr(?:[-_]|$)/i.test(language) ? "MaximeGPT, Maxime Duquette." : "MaximeGPT.";
+}
+
 const NO_SPEECH_THRESHOLD = 0.6;
 const LOW_LOG_PROB_THRESHOLD = -1;
 const COMPRESSION_RATIO_THRESHOLD = 2.4;

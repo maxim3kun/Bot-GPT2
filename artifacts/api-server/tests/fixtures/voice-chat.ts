@@ -23,6 +23,7 @@ export const fixture = {
   radioMixResult: null as boolean | null,
   radioPauseCalls: 0,
   speechPlaybackMs: 2,
+  voiceMetrics: [] as Array<Record<string, unknown>>,
   reset() {
     this.consent = "accepted";
     this.requireConsentResult = true;
@@ -48,5 +49,6 @@ export const fixture = {
     this.radioMixResult = null;
     this.radioPauseCalls = 0;
     this.speechPlaybackMs = 2;
+    this.voiceMetrics = [];
   },
 };

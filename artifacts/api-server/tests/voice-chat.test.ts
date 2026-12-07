@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, toggleSubtitles, voiceSubtitlesEnabled } from "../src/discord/voice.js";
 import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
-import { parseWhisperVerboseTranscript } from "../src/discord/voice-transcription-policy.js";
+import { parseWhisperVerboseTranscript, voiceWhisperPrompt } from "../src/discord/voice-transcription-policy.js";
 import { frenchMultiplicationSpeech, multiplicationTableReply, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
 import { fixture } from "./fixtures/voice-chat.js";
 
@@ -114,6 +114,22 @@ test("Speech playback strips emoji and stage directions without changing the wri
   assert.equal(sanitizeSpeechText("Bonjour 👋 — voici la réponse."), "Bonjour — voici la réponse.");
 });
 
+test("The first audible voice response and full playback duration are measured separately", async () => {
+  const x = makeMessage("voice-first-audible-metric");
+  await joinVoice(x.message);
+  let firstAudibleCalls = 0;
+  const result = await speakText(
+    x.message.guildId, "Réponse vocale de test.", "fr", undefined, false, undefined, true,
+    () => { firstAudibleCalls += 1; },
+  );
+
+  assert.equal(result, true);
+  assert.equal(firstAudibleCalls, 1);
+  assert.ok(fixture.voiceMetrics.some(metric => metric.stage === "synthesis"));
+  assert.ok(fixture.voiceMetrics.some(metric => metric.stage === "playback"));
+  assert.doesNotMatch(JSON.stringify(fixture.voiceMetrics), /Réponse vocale de test|member|guild/);
+});
+
 test("French multiplication equations are spoken as natural number words", () => {
   assert.equal(
     frenchMultiplicationSpeech("Table de 10 :\n10 × 1 = 10\n10 × 7 = 70\n10 × 10 = 100"),
@@ -137,6 +153,8 @@ test("Short French questions, calculations, numbers and abbreviations stay intac
   });
   assert.equal(transcript, "Maxime GPT, dans 5 min je pars.");
   assert.equal(prepareVoiceInput(transcript ?? "").transcript, "dans 5 min je pars.");
+  assert.equal(voiceWhisperPrompt("fr"), "MaximeGPT, Maxime Duquette.");
+  assert.equal(voiceWhisperPrompt("en"), "MaximeGPT.");
 });
 
 test("Voice controls recognize stop and explicitly requested radio stations", () => {
@@ -388,7 +406,7 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     assert.equal(init?.headers?.Authorization, "Bearer test-only");
     const form = init?.body as FormData;
     assert.equal(form.get("language"), "fr");
-    assert.equal(form.get("prompt"), "MaximeGPT");
+    assert.equal(form.get("prompt"), "MaximeGPT, Maxime Duquette.");
     assert.equal(form.get("temperature"), "0");
     assert.equal(form.get("response_format"), "verbose_json");
     return {
@@ -420,7 +438,8 @@ test("An opted-in speaker's clip is transcribed and only its text reaches the AI
     assert.equal(fixture.playerPlayCount, 0, "voice chat does not add audio after a reply");
     assert.equal(turns[0].transcript, "Est-ce qu'il pleut?");
     assert.equal(turns[0].userId, "member");
-    assert.deepEqual(Object.keys(turns[0]).sort(), ["guildId", "message", "transcript", "userId"]);
+    assert.equal(typeof turns[0].speechEndedAt, "number");
+    assert.deepEqual(Object.keys(turns[0]).sort(), ["guildId", "message", "speechEndedAt", "transcript", "userId"]);
   } finally {
     globalThis.fetch = previousFetch;
   }

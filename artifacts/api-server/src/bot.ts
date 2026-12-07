@@ -143,6 +143,7 @@ import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-re
 import { isFactualCorrection } from "./discord/ai-correction-policy.js";
 import { multiplicationTableReply, simpleArithmeticReply } from "./discord/ai-calculator.js";
 import { getRandomFrenchVoiceGreeting } from "./discord/voice-greeting-cache.js";
+import { createFirstAudibleLatencyRecorder } from "./lib/voice-latency.js";
 import { handleCorrectionChoice } from "./discord/ai-corrections.js";
 import {
   buildResearchQuery, classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
@@ -1441,10 +1442,11 @@ export function startBot(): void {
   };
 
   let voiceTurnSequence = 0;
-  setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage, interruptOnly = false }) => {
+  setVoiceChatTurnHandler(async ({ guildId, userId, transcript, message: contextMessage, speechEndedAt, interruptOnly = false }) => {
     const language = getEffectiveLanguage(guildId, userId);
     const voiceInput = prepareVoiceInput(transcript);
     const voicePrompt = voiceInput.transcript;
+    const recordFirstAudible = createFirstAudibleLatencyRecorder(speechEndedAt);
     const voiceResponseLanguage = getAiResponseLanguage(userId, voicePrompt || transcript, language);
     const voiceConversationKey = conversationKey(contextMessage);
     const recentFollowUp = isVoiceConversationFollowUp(voiceConversationLastTurn.get(voiceConversationKey));
@@ -1526,7 +1528,7 @@ export function startBot(): void {
             const result = await sendVoiceChatResponse(
               () => textChannel.send(outgoing as Parameters<typeof textChannel.send>[0]),
               text && voiceRepliesEnabled && !isVoiceOperationalError(text)
-                ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false, undefined, true)
+                ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false, undefined, true, recordFirstAudible)
                 : null,
               voiceSubtitlesEnabled(guildId),
             );
@@ -1547,7 +1549,11 @@ export function startBot(): void {
     if (voiceRepliesEnabled) {
       commandOptions.voiceReply = async text => {
         const speech = sanitizeSpeechText(text);
-        if (speech) await speakText(guildId, speech, voiceResponseLanguage, client.user?.username, false, undefined, true);
+        if (speech) {
+          await speakText(
+            guildId, speech, voiceResponseLanguage, client.user?.username, false, undefined, true, recordFirstAudible,
+          );
+        }
       };
     }
     await answerAiQuestion(voiceMessage, voicePrompt, language, await getPrefix(guildId), commandOptions);

@@ -44,6 +44,7 @@ const stubs = {
       player.play = () => {
         fixture.playerPlayCount += 1;
         player.state.status = "playing";
+        player.emit("playing");
         setTimeout(() => { player.state.status = "idle"; player.emit("idle"); }, fixture.speechPlaybackMs);
       };
       return player;
@@ -81,7 +82,10 @@ const stubs = {
       pipe() { return this; }
     }
     export default { opus: { Decoder } };`,
-  "logger.js": `export const logger = { info() {}, warn() {}, error() {}, debug() {} };`,
+  "logger.js": `export const logger = {
+    info(fields) { if (fields?.metric === "voice_latency") fixture.voiceMetrics.push(fields); },
+    warn() {}, error() {}, debug() {}
+  };`,
   "piper-tts.js": `export const piper = { synthesize: async () => Buffer.from("audio") }; export const DEFAULT_VOICE = "siwis"; export const isVoiceId = () => true;`,
   "elevenlabs-tts.js": `export const isElevenLabsConfigured = () => true; export const getElevenLabsCacheIdentity = () => "test-model:test-voice"; export const synthesizeElevenLabsFrench = async () => { throw Error("Simulated ElevenLabs outage"); };`,
   "voice-greeting-cache.js": `export const matchFrenchVoiceGreeting = () => null; export const getCachedFrenchVoiceGreeting = async (_variant, _voice, generate) => generate("greeting");`,

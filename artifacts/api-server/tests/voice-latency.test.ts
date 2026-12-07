@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateVoiceLatencyPercentiles } from "../src/lib/voice-latency.js";
+import { calculateVoiceLatencyPercentiles, createFirstAudibleLatencyRecorder } from "../src/lib/voice-latency.js";
 
 test("Voice latency percentiles use nearest-rank p50 and p95", () => {
   assert.deepEqual(calculateVoiceLatencyPercentiles([100, 10, 30, 20, 40, 50, 60, 70, 80, 90]), {
@@ -16,4 +16,19 @@ test("Voice latency percentiles ignore invalid samples and handle empty input", 
   });
   assert.equal(calculateVoiceLatencyPercentiles([Number.NaN]), null);
   assert.equal(calculateVoiceLatencyPercentiles([]), null);
+});
+
+test("First-audible latency is recorded once from the end-of-speech timestamp", () => {
+  const events: Array<{ stage: string; durationMs: number }> = [];
+  let now = 1_250;
+  const recordFirstAudible = createFirstAudibleLatencyRecorder(
+    1_000,
+    () => now,
+    (stage, durationMs) => events.push({ stage, durationMs }),
+  );
+
+  assert.equal(recordFirstAudible(), true);
+  now = 2_000;
+  assert.equal(recordFirstAudible(), false);
+  assert.deepEqual(events, [{ stage: "first_response", durationMs: 250 }]);
 });

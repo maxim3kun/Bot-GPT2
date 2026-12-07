@@ -1,6 +1,12 @@
 import { logger } from "./logger.js";
 
-export type VoiceLatencyStage = "capture" | "transcription" | "generation" | "synthesis";
+export type VoiceLatencyStage =
+  | "capture"
+  | "transcription"
+  | "generation"
+  | "synthesis"
+  | "playback"
+  | "first_response";
 export type VoiceLatencyOutcome = "ok" | "empty" | "short" | "error";
 
 const MAX_WINDOW_SAMPLES = 500;
@@ -56,6 +62,20 @@ export function recordVoiceLatency(
     },
     "Voice stage latency percentiles",
   );
+}
+
+export function createFirstAudibleLatencyRecorder(
+  speechEndedAt: number,
+  now: () => number = () => performance.now(),
+  record: typeof recordVoiceLatency = recordVoiceLatency,
+): () => boolean {
+  let recorded = false;
+  return () => {
+    if (recorded) return false;
+    recorded = true;
+    record("first_response", now() - speechEndedAt);
+    return true;
+  };
 }
 
 export async function measureVoiceLatency<T>(

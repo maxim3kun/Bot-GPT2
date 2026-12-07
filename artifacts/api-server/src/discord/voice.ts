@@ -30,7 +30,7 @@ import { getElevenLabsCacheIdentity, isElevenLabsConfigured, synthesizeElevenLab
 import { getBotTtsProvider, getBotVoice } from "./voice-settings.js";
 import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText, VOICE_END_OF_SPEECH_MS } from "./voice-audio-policy.js";
 import { reduceClonedVoiceAirNoise } from "./voice-audio-processing.js";
-import { parseWhisperVerboseTranscript } from "./voice-transcription-policy.js";
+import { parseWhisperVerboseTranscript, voiceWhisperPrompt } from "./voice-transcription-policy.js";
 import { recordModuleSuccess, recordModuleFailureState } from "./module-technician.js";
 import { getConsent, requireConsent } from "./ai-consent.js";
 import { getEffectiveLanguage } from "./effective-language.js";
@@ -187,7 +187,7 @@ async function transcribeGroq(
   body.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "speech.wav");
   body.append("model", "whisper-large-v3-turbo");
   body.append("language", language);
-  body.append("prompt", "MaximeGPT");
+  body.append("prompt", voiceWhisperPrompt(language));
   body.append("temperature", "0");
   body.append("response_format", "verbose_json");
 
@@ -314,6 +314,7 @@ export interface VoiceChatTurnContext {
   userId: string;
   transcript: string;
   message: Message;
+  speechEndedAt: number;
   interruptOnly?: boolean;
 }
 type VoiceChatTurnHandler = (context: VoiceChatTurnContext) => Promise<boolean>;
@@ -426,9 +427,9 @@ async function decodeSpeechMouthLevels(guildId: string, audio: Buffer): Promise<
   });
 }
 
-function startActivityMouthAnimation(guildId: string, levels: number[]): () => void {
+function startActivityMouthAnimation(guildId: string, levels: number[], elapsedMs = 0): () => void {
   if (!levels.length) return () => undefined;
-  let index = 0;
+  let index = Math.floor(elapsedMs / ACTIVITY_MOUTH_FRAME_MS);
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const step = () => {
@@ -455,21 +456,47 @@ function startActivityMouthAnimation(guildId: string, levels: number[]): () => v
 async function playAudioBufferInVoice(
   guildId: string,
   audio: Buffer,
-  mouthLevels: number[] = [],
+  mouthLevels: number[] | Promise<number[]> = [],
   signal?: AbortSignal,
+  onPlaybackStart?: () => void,
 ): Promise<boolean> {
   const state = guildStates.get(guildId);
   const connection = getVoiceConnection(guildId);
   if (!state || !state.active || !connection || !audio.length || signal?.aborted) return false;
 
   let stopMouthAnimation: () => void = () => undefined;
+  let playbackActive = false;
+  let animationLoadStarted = false;
+  let playbackStartNotified = false;
+  let playbackStartedAt = 0;
+  const notifyPlaybackStart = () => {
+    if (playbackStartNotified) return;
+    playbackStartNotified = true;
+    try { onPlaybackStart?.(); } catch { /* Metrics cannot block audio playback. */ }
+  };
   const beginMouthAnimation = () => {
+    if (!playbackActive) {
+      playbackActive = true;
+      playbackStartedAt = performance.now();
+      notifyPlaybackStart();
+    }
+    if (animationLoadStarted) return;
+    animationLoadStarted = true;
+    void Promise.resolve(mouthLevels).then((levels) => {
+      if (!playbackActive || signal?.aborted || !levels.length) return;
+      stopMouthAnimation();
+      stopMouthAnimation = startActivityMouthAnimation(
+        guildId, levels, Math.max(0, performance.now() - playbackStartedAt),
+      );
+    }).catch(() => undefined);
+  };
+  const stopAnimation = () => {
+    playbackActive = false;
     stopMouthAnimation();
-    stopMouthAnimation = startActivityMouthAnimation(guildId, mouthLevels);
   };
   const mixedWithRadio = await speakOverRadio(guildId, audio, beginMouthAnimation, signal);
   if (mixedWithRadio !== null) {
-    stopMouthAnimation();
+    stopAnimation();
     return mixedWithRadio && !signal?.aborted;
   }
   if (signal?.aborted) return false;
@@ -484,7 +511,7 @@ async function playAudioBufferInVoice(
         state.player.off(AudioPlayerStatus.Idle, onIdle);
         state.player.off(AudioPlayerStatus.Playing, onPlaying);
         state.player.off("error", onError);
-        stopMouthAnimation();
+        stopAnimation();
       };
       const finish = (success: boolean) => {
         if (settled) return;
@@ -508,7 +535,7 @@ async function playAudioBufferInVoice(
     logger.error({ error, guildId }, "TTS playback failed");
     return false;
   } finally {
-    stopMouthAnimation();
+    stopAnimation();
     resumeRadio?.();
   }
 }
@@ -782,6 +809,7 @@ function setupReceiverForGuild(
     });
 
     decoder.on("end", async () => {
+      const speechEndedAt = performance.now();
       const pcm = pcmChunks.length > 0 ? Buffer.concat(pcmChunks) : Buffer.alloc(0);
       const tooShort = pcm.length > 0
         && pcm.length < (capture.interruptOnly ? 16_000 : 115_200);
@@ -838,7 +866,9 @@ function setupReceiverForGuild(
           }
           const turnMessage = s.chatMessages.get(userId);
           if (turnMessage && voiceChatTurnHandler) {
-            await voiceChatTurnHandler({ guildId, userId, transcript, message: turnMessage, interruptOnly: true });
+            await voiceChatTurnHandler({
+              guildId, userId, transcript, message: turnMessage, speechEndedAt, interruptOnly: true,
+            });
           }
           return;
         }
@@ -850,7 +880,9 @@ function setupReceiverForGuild(
         if (turnMessage && voiceChatTurnHandler) {
           publishActivityAvatarMode(guildId, "thinking");
           try {
-            const keepListening = await voiceChatTurnHandler({ guildId, userId, transcript, message: turnMessage });
+            const keepListening = await voiceChatTurnHandler({
+              guildId, userId, transcript, message: turnMessage, speechEndedAt,
+            });
             if (!keepListening) await disableVoiceChatForUser(guildId, userId);
           } finally {
             const current = guildStates.get(guildId);
@@ -1049,6 +1081,7 @@ export async function speakText(
   includeSubtitle = true,
   voiceId?: string,
   measureVoiceChatLatency = false,
+  onFirstAudible?: () => void,
 ): Promise<boolean> {
   const state = guildStates.get(guildId);
   const spokenText = sanitizeSpeechText(text);
@@ -1077,10 +1110,13 @@ export async function speakText(
       ? await measureVoiceLatency("synthesis", () => speechAudio(spokenText, lang, selected, provider === "elevenlabs"))
       : await speechAudio(spokenText, lang, selected, provider === "elevenlabs");
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
-    const mouthLevels = await decodeSpeechMouthLevels(guildId, audio);
+    const mouthLevels = decodeSpeechMouthLevels(guildId, audio);
     if (controller.signal.aborted || state.speechSequence !== speechSequence || !state.active) return false;
     publishActivityAvatarMode(guildId, "speaking");
-    const played = await playAudioBufferInVoice(guildId, audio, mouthLevels, controller.signal);
+    const play = () => playAudioBufferInVoice(guildId, audio, mouthLevels, controller.signal, onFirstAudible);
+    const played = measureVoiceChatLatency
+      ? await measureVoiceLatency("playback", play)
+      : await play();
     return played && state.speechSequence === speechSequence;
   } catch (err) {
     logger.error({ err, guildId }, "TTS error");
