@@ -3,7 +3,11 @@ import { writeFile } from "node:fs/promises";
 import test from "node:test";
 import sharp from "sharp";
 import { classifyAiMessage } from "../src/discord/ai-router.js";
-import { buildVerifiedResearchChart } from "../src/discord/research-charts.js";
+import {
+  buildVerifiedResearchChart, cancelResearchChartMeasureSelection,
+  completeResearchChartMeasureSelection, researchChartMeasureCopy,
+} from "../src/discord/research-charts.js";
+import { createResearchChartMeasureRows } from "../src/discord/ai-research-sources.js";
 import { prepareEvidence } from "../src/discord/ai-research-policy.js";
 import { extractHtmlDataTables, type WebSearchResult } from "../src/lib/web-search.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../src/lib/research-chart-intent.js";
@@ -119,7 +123,7 @@ test("date-labelled source tables render as time-series charts", async () => {
   if (chart.status === "ready") assert.equal(chart.chartType, "line");
 });
 
-test("ambiguous values and stock-price requests fail closed", async () => {
+test("stock-price requests remain blocked and ambiguous measures require a choice", async () => {
   assert.equal(isUnlicensedMarketDataRequest("Show a chart of Samsung's stock price"), true);
   const stock = await buildVerifiedResearchChart("Show a chart of Samsung's stock price", [sourceFromTable()], "en");
   assert.equal(stock.status, "market-data-unlicensed");
@@ -132,12 +136,100 @@ test("ambiguous values and stock-price requests fail closed", async () => {
     .replace("<td>420</td>", "<td>10</td><td>20</td>")
     .replace("<td>300</td>", "<td>30</td><td>40</td>")
     .replace("<td>280</td>", "<td>50</td><td>60</td>");
+  const ambiguousReviewed = prepareEvidence(
+    [sourceFromTable(ambiguousHtml)],
+    Date.now(),
+    "Show a chart of country population and GDP",
+  );
   const ambiguous = await buildVerifiedResearchChart(
     "Show a chart of country population and GDP",
-    [sourceFromTable(ambiguousHtml)],
+    ambiguousReviewed,
     "en",
+    new Date("2026-12-07T12:00:00Z"),
+    "asking-member",
   );
-  assert.equal(ambiguous.status, "no-verified-table");
+  assert.equal(ambiguous.status, "needs-measure");
+  if (ambiguous.status !== "needs-measure") return;
+  assert.deepEqual(ambiguous.measures, ["Population", "GDP"]);
+  const rows = createResearchChartMeasureRows(ambiguous.selectionId, ambiguous.measures, "en");
+  assert.equal(rows.length, 1);
+  const buttons = rows[0]!.components.map((button) => button.toJSON());
+  assert.deepEqual(buttons.slice(0, 2).map((button) => button.label), ["Population", "GDP"]);
+  assert.match(buttons[0]!.custom_id!, new RegExp(`^ai_chart_measure:${ambiguous.selectionId}:0$`));
+  assert.equal(buttons[2]!.label, "Cancel");
+
+  const explicitlySelected = await buildVerifiedResearchChart(
+    "Show a chart of country GDP",
+    ambiguousReviewed,
+    "en",
+    new Date("2026-12-07T12:00:00Z"),
+    "asking-member",
+  );
+  assert.equal(explicitlySelected.status, "ready");
+  if (explicitlySelected.status === "ready") {
+    assert.match(explicitlySelected.altText, /GDP/);
+    assert.match(explicitlySelected.altText, /France: 20/);
+  }
+
+  const unauthorized = await completeResearchChartMeasureSelection(
+    ambiguous.selectionId,
+    "another-member",
+    0,
+    new Date("2026-12-07T12:01:00Z"),
+  );
+  assert.equal(unauthorized.status, "forbidden");
+
+  const selected = await completeResearchChartMeasureSelection(
+    ambiguous.selectionId,
+    "asking-member",
+    1,
+    new Date("2026-12-07T12:01:00Z"),
+  );
+  assert.equal(selected.status, "ready");
+  if (selected.status === "ready") {
+    assert.match(selected.altText, /GDP/);
+    assert.match(selected.altText, /France: 20/);
+    assert.doesNotMatch(selected.altText, /France: 10/);
+  }
+
+  const cancelled = await buildVerifiedResearchChart(
+    "Show a chart of country population and GDP",
+    ambiguousReviewed,
+    "en",
+    new Date("2026-12-07T12:00:00Z"),
+    "asking-member",
+  );
+  assert.equal(cancelled.status, "needs-measure");
+  if (cancelled.status === "needs-measure") {
+    assert.equal(cancelResearchChartMeasureSelection(
+      cancelled.selectionId,
+      "asking-member",
+      new Date("2026-12-07T12:01:00Z"),
+    ), "cancelled");
+    assert.equal((await completeResearchChartMeasureSelection(
+      cancelled.selectionId,
+      "asking-member",
+      0,
+      new Date("2026-12-07T12:01:00Z"),
+    )).status, "expired");
+  }
+
+  const expiring = await buildVerifiedResearchChart(
+    "Show a chart of country population and GDP",
+    ambiguousReviewed,
+    "en",
+    new Date("2026-12-07T12:00:00Z"),
+    "asking-member",
+  );
+  assert.equal(expiring.status, "needs-measure");
+  if (expiring.status === "needs-measure") {
+    assert.equal((await completeResearchChartMeasureSelection(
+      expiring.selectionId,
+      "asking-member",
+      0,
+      new Date("2026-12-07T12:05:00Z"),
+    )).status, "expired");
+  }
 
   const localeAmbiguousHtml = energyTableHtml.replace("<td>420</td>", "<td>1,234</td>");
   const localeAmbiguous = await buildVerifiedResearchChart(
@@ -146,4 +238,15 @@ test("ambiguous values and stock-price requests fail closed", async () => {
     "en",
   );
   assert.equal(localeAmbiguous.status, "no-verified-table");
+});
+
+test("measure question, cancellation and result copy cover all supported languages", () => {
+  const languages = ["fr", "en", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"];
+  for (const language of languages) {
+    assert.ok(researchChartMeasureCopy(language, "question").length > 8);
+    assert.ok(researchChartMeasureCopy(language, "cancelled").length > 4);
+    assert.ok(researchChartMeasureCopy(language, "expired").length > 8);
+    assert.ok(researchChartMeasureCopy(language, "completed").length > 8);
+    assert.ok(createResearchChartMeasureRows("00000000-0000-4000-8000-000000000000", ["GDP", "Population"], language)[0]!.components.length === 3);
+  }
 });

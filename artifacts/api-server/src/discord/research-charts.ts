@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import type { WebSearchResult, WebSearchTable } from "../lib/web-search.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../lib/research-chart-intent.js";
@@ -7,7 +8,14 @@ export type ResearchChartOutcome =
   | { status: "market-data-unlicensed" }
   | { status: "no-verified-table" }
   | { status: "render-failed" }
+  | { status: "needs-measure"; selectionId: string; measures: string[] }
   | { status: "ready"; buffer: Buffer; fileName: string; altText: string; chartType: "bars" | "line" };
+
+export type ResearchChartSelectionOutcome =
+  | { status: "expired" | "invalid" }
+  | { status: "forbidden" }
+  | { status: "cancelled" }
+  | Extract<ResearchChartOutcome, { status: "ready" | "render-failed" }>;
 
 interface ChartPoint {
   label: string;
@@ -108,6 +116,40 @@ const CHART_COPY: Record<string, { badge: string; footer: string; published: str
   tr: { badge: "DOĞRULANMIŞ ARAŞTIRMA", footer: "Değerler kaynak tablodan aktarıldı, ekstrapolasyon yapılmadı", published: "sayfa yayın tarihi", checked: "sayfa kontrol tarihi" },
 };
 
+const MEASURE_CHOICE_COPY: Record<string, {
+  question: string;
+  cancelled: string;
+  expired: string;
+  forbidden: string;
+  completed: string;
+}> = {
+  fr: { question: "Plusieurs mesures vérifiées conviennent. Laquelle veux-tu tracer ?", cancelled: "Sélection annulée.", expired: "Ce choix a expiré. Relance la demande pour refaire une recherche.", forbidden: "Seule la personne qui a demandé ce graphique peut choisir la mesure.", completed: "Graphique généré à partir de la mesure choisie." },
+  en: { question: "Several verified measures match. Which one should I chart?", cancelled: "Selection cancelled.", expired: "This choice has expired. Send the request again to search again.", forbidden: "Only the person who requested this chart can choose its measure.", completed: "Chart generated from the selected measure." },
+  es: { question: "Hay varias medidas verificadas. ¿Cuál quieres representar?", cancelled: "Selección cancelada.", expired: "Esta selección ha caducado. Vuelve a enviar la solicitud para buscar de nuevo.", forbidden: "Solo quien pidió este gráfico puede elegir la medida.", completed: "Gráfico creado con la medida seleccionada." },
+  de: { question: "Mehrere geprüfte Messwerte passen. Welchen soll ich darstellen?", cancelled: "Auswahl abgebrochen.", expired: "Diese Auswahl ist abgelaufen. Sende die Anfrage erneut, um neu zu suchen.", forbidden: "Nur die Person, die dieses Diagramm angefordert hat, kann den Messwert auswählen.", completed: "Diagramm mit dem ausgewählten Messwert erstellt." },
+  pt: { question: "Há várias medidas verificadas. Qual queres representar?", cancelled: "Seleção cancelada.", expired: "Esta escolha expirou. Envia o pedido novamente para pesquisar outra vez.", forbidden: "Só quem pediu este gráfico pode escolher a medida.", completed: "Gráfico criado com a medida escolhida." },
+  it: { question: "Sono disponibili più misure verificate. Quale vuoi rappresentare?", cancelled: "Selezione annullata.", expired: "Questa scelta è scaduta. Invia di nuovo la richiesta per ripetere la ricerca.", forbidden: "Solo chi ha chiesto questo grafico può scegliere la misura.", completed: "Grafico creato con la misura selezionata." },
+  ja: { question: "確認済みの指標が複数あります。どれをグラフにしますか？", cancelled: "選択をキャンセルしました。", expired: "選択の有効期限が切れました。もう一度リクエストしてください。", forbidden: "このグラフを依頼した人だけが指標を選べます。", completed: "選択した指標でグラフを作成しました。" },
+  nl: { question: "Er zijn meerdere gecontroleerde meetwaarden. Welke wil je in de grafiek?", cancelled: "Keuze geannuleerd.", expired: "Deze keuze is verlopen. Verstuur het verzoek opnieuw om opnieuw te zoeken.", forbidden: "Alleen degene die deze grafiek heeft gevraagd, kan de meetwaarde kiezen.", completed: "Grafiek gemaakt met de gekozen meetwaarde." },
+  ru: { question: "Подходят несколько проверенных показателей. Какой показать на графике?", cancelled: "Выбор отменён.", expired: "Срок выбора истёк. Отправьте запрос ещё раз, чтобы повторить поиск.", forbidden: "Выбрать показатель может только автор запроса на этот график.", completed: "График построен по выбранному показателю." },
+  pl: { question: "Pasuje kilka sprawdzonych miar. Którą przedstawić na wykresie?", cancelled: "Wybór anulowany.", expired: "Wybór wygasł. Wyślij prośbę ponownie, aby powtórzyć wyszukiwanie.", forbidden: "Tylko osoba, która poprosiła o wykres, może wybrać miarę.", completed: "Wykres utworzono dla wybranej miary." },
+  tr: { question: "Birden fazla doğrulanmış ölçüm uygun. Hangisini grafiğe ekleyeyim?", cancelled: "Seçim iptal edildi.", expired: "Bu seçimin süresi doldu. Yeniden arama yapmak için isteği tekrar gönder.", forbidden: "Ölçümü yalnızca bu grafiği isteyen kişi seçebilir.", completed: "Grafik seçilen ölçüme göre oluşturuldu." },
+};
+
+const MEASURE_SELECTION_TTL_MS = 5 * 60_000;
+const pendingMeasureSelections = new Map<string, { userId: string; data: ChartData[]; expiresAt: number }>();
+
+export function researchChartMeasureCopy(language: string, key: keyof (typeof MEASURE_CHOICE_COPY)["en"]): string {
+  return (MEASURE_CHOICE_COPY[language] ?? MEASURE_CHOICE_COPY.en!)[key];
+}
+
+export function removeResearchChartMeasureQuestion(text: string): string {
+  return Object.values(MEASURE_CHOICE_COPY).reduce(
+    (value, copy) => value.replace(copy.question, ""),
+    text,
+  ).trim();
+}
+
 export function researchChartNotice(
   language: string,
   status: "no-verified-table" | "market-data-unlicensed" | "render-failed",
@@ -207,11 +249,15 @@ function parseNumberText(input: string): { value: number; units: string[] } | nu
   return Number.isFinite(value) ? { value, units } : null;
 }
 
-function selectMeasureColumn(prompt: string, headers: string[], rows: string[][]): number | null {
+function measureColumns(headers: string[], rows: string[][]): number[] {
   const candidates: number[] = [];
   for (let column = 1; column < headers.length; column++) {
     if (rows.every((row) => !!parseNumberText(row[column] ?? ""))) candidates.push(column);
   }
+  return candidates;
+}
+
+function selectMeasureColumn(prompt: string, headers: string[], candidates: number[]): number | null {
   if (!candidates.length) return null;
   const requestedYears = [...new Set(normalize(prompt).match(/\b(?:19|20)\d{2}\b/g) ?? [])];
   if (requestedYears.length) {
@@ -251,15 +297,22 @@ function parseDateLabel(label: string): number | null {
   return Number.isFinite(parsed) && /\b(?:19|20)\d{2}\b/.test(value) ? parsed : null;
 }
 
-function parseTable(prompt: string, source: WebSearchResult, table: WebSearchTable): { data: ChartData; relevance: number } | null {
+function parseTableStructure(prompt: string, source: WebSearchResult, table: WebSearchTable): {
+  relevance: number;
+  columns: number[];
+} | null {
   if (!tableEvidenceIsPresent(source, table) || table.headers.length < 2 || table.rows.length < 2 || table.rows.length > 20) return null;
   const relevance = tableMatchesQuery(prompt, source, table);
   if (relevance === 0) return null;
   if (table.rows.some((row) => row.length !== table.headers.length || !row[0]?.trim())) return null;
   const labels = table.rows.map((row) => row[0]!.trim());
   if (new Set(labels.map(normalize)).size !== labels.length) return null;
-  const column = selectMeasureColumn(prompt, table.headers, table.rows);
-  if (column === null) return null;
+  const columns = measureColumns(table.headers, table.rows);
+  if (!columns.length) return null;
+  return { relevance, columns };
+}
+
+function parseTableMeasure(prompt: string, source: WebSearchResult, table: WebSearchTable, column: number, relevance: number): { data: ChartData; relevance: number } | null {
   const measure = table.headers[column]!.trim();
   const headerUnits = unitTokens(measure);
   const parsed: { value: number; units: string[] }[] = [];
@@ -452,39 +505,100 @@ export async function buildVerifiedResearchChart(
   reviewedSources: WebSearchResult[],
   language: string,
   now = new Date(),
+  userId?: string,
 ): Promise<ResearchChartOutcome> {
   if (isUnlicensedMarketDataRequest(prompt)) return { status: "market-data-unlicensed" };
   if (!isExplicitResearchChartRequest(prompt)) return { status: "not-requested" };
 
-  const candidates = reviewedSources.flatMap((source) =>
-    (source.tables ?? []).map((table) => parseTable(prompt, source, table)).filter(
-      (candidate): candidate is { data: ChartData; relevance: number } => candidate !== null,
-    ),
-  );
-  if (!candidates.length) return { status: "no-verified-table" };
-  candidates.sort((left, right) =>
-    right.relevance - left.relevance ||
-    right.data.qualityScore - left.data.qualityScore,
-  );
-  const best = candidates[0]!;
-  const equivalent = (candidate: ChartData) =>
-    candidate.measure === best.data.measure &&
-    candidate.points.length === best.data.points.length &&
+  const tableCandidates = reviewedSources.flatMap((source) =>
+    (source.tables ?? []).map((table) => {
+      const structure = parseTableStructure(prompt, source, table);
+      if (!structure) return null;
+      const preferred = selectMeasureColumn(prompt, table.headers, structure.columns);
+      const columns = preferred === null ? structure.columns : [preferred];
+      const measures = columns.map((column) => parseTableMeasure(prompt, source, table, column, structure.relevance))
+        .filter((candidate): candidate is { data: ChartData; relevance: number } => candidate !== null);
+      return measures.length ? { relevance: structure.relevance, qualityScore: source.qualityScore ?? 0, measures } : null;
+    }),
+  ).filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
+  if (!tableCandidates.length) return { status: "no-verified-table" };
+  tableCandidates.sort((left, right) => right.relevance - left.relevance || right.qualityScore - left.qualityScore);
+  const best = tableCandidates[0]!;
+  const bestData = best.measures[0]!.data;
+  const equivalent = (candidate: ChartData, reference: ChartData) =>
+    candidate.measure === reference.measure &&
+    candidate.points.length === reference.points.length &&
     candidate.points.every((point, index) =>
-      normalize(point.label) === normalize(best.data.points[index]!.label) &&
-      point.value === best.data.points[index]!.value,
+      normalize(point.label) === normalize(reference.points[index]!.label) &&
+      point.value === reference.points[index]!.value,
     );
-  if (candidates.slice(1).some((candidate) => candidate.relevance === best.relevance && !equivalent(candidate.data))) {
+  if (tableCandidates.slice(1).some((candidate) =>
+    candidate.relevance === best.relevance &&
+    candidate.measures.some((measure) => !best.measures.some((bestMeasure) => equivalent(measure.data, bestMeasure.data))),
+  )) {
     return { status: "no-verified-table" };
   }
-  const data = { ...best.data, language, checkedAt: now };
+  if (best.measures.length > 1) {
+    if (!userId) return { status: "no-verified-table" };
+    const nowMs = now.getTime();
+    for (const [key, pending] of pendingMeasureSelections) {
+      if (pending.expiresAt <= nowMs) pendingMeasureSelections.delete(key);
+    }
+    while (pendingMeasureSelections.size >= 500) {
+      pendingMeasureSelections.delete(pendingMeasureSelections.keys().next().value!);
+    }
+    const selectionId = randomUUID();
+    pendingMeasureSelections.set(selectionId, {
+      userId,
+      data: best.measures.map(({ data }) => ({ ...data, language, checkedAt: now })),
+      expiresAt: nowMs + MEASURE_SELECTION_TTL_MS,
+    });
+    return {
+      status: "needs-measure",
+      selectionId,
+      measures: best.measures.map(({ data }) => data.measure),
+    };
+  }
+  return renderResearchChart({ ...bestData, language, checkedAt: now });
+}
+
+function renderResearchChart(
+  data: ChartData,
+): Promise<Extract<ResearchChartOutcome, { status: "ready" | "render-failed" }>> {
   const altText = `${data.title}. ${data.measure}. ${data.points.map((point) => `${point.label}: ${point.rawValue}`).join("; ")}. Source: ${data.sourceTitle} (${data.sourceHost}).`
     .slice(0, 1_000);
-  let buffer: Buffer;
-  try {
-    buffer = await sharp(Buffer.from(chartSvg(data))).png({ compressionLevel: 9 }).toBuffer();
-  } catch {
-    return { status: "render-failed" };
+  return sharp(Buffer.from(chartSvg(data))).png({ compressionLevel: 9 }).toBuffer()
+    .then((buffer) => ({ status: "ready" as const, buffer, fileName: "graphique-recherche-verifie.png", altText, chartType: data.kind }))
+    .catch(() => ({ status: "render-failed" as const }));
+}
+
+export async function completeResearchChartMeasureSelection(
+  selectionId: string,
+  userId: string,
+  measureIndex: number,
+  now = new Date(),
+): Promise<ResearchChartSelectionOutcome> {
+  const pending = pendingMeasureSelections.get(selectionId);
+  if (!pending) return { status: "expired" };
+  if (pending.userId !== userId) return { status: "forbidden" };
+  pendingMeasureSelections.delete(selectionId);
+  if (pending.expiresAt <= now.getTime()) return { status: "expired" };
+  const data = pending.data[measureIndex];
+  if (!data) return { status: "invalid" };
+  return renderResearchChart({ ...data, checkedAt: now });
+}
+
+export function cancelResearchChartMeasureSelection(
+  selectionId: string,
+  userId: string,
+  now = new Date(),
+): "cancelled" | "expired" | "forbidden" {
+  const pending = pendingMeasureSelections.get(selectionId);
+  if (!pending || pending.expiresAt <= now.getTime()) {
+    pendingMeasureSelections.delete(selectionId);
+    return "expired";
   }
-  return { status: "ready", buffer, fileName: "graphique-recherche-verifie.png", altText, chartType: data.kind };
+  if (pending.userId !== userId) return "forbidden";
+  pendingMeasureSelections.delete(selectionId);
+  return "cancelled";
 }

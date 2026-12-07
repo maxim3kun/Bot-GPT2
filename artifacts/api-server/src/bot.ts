@@ -81,13 +81,18 @@ import {
 } from "./discord/ai-personas.js";
 import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
-import { buildVerifiedResearchChart, researchChartNotice } from "./discord/research-charts.js";
+import {
+  buildVerifiedResearchChart, cancelResearchChartMeasureSelection, completeResearchChartMeasureSelection,
+  removeResearchChartMeasureQuestion, researchChartMeasureCopy, researchChartNotice,
+} from "./discord/research-charts.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "./lib/research-chart-intent.js";
 import {
   RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
 } from "./discord/ai-research-policy.js";
 import { attachAnswerDetailsCollector, buildAnswerDetailsRow, generateAnswerDetails, shouldOfferAnswerDetails } from "./discord/ai-answer-details.js";
-import { createSearchSourceButton, getSearchSources, sourcesForDisplay } from "./discord/ai-research-sources.js";
+import {
+  createResearchChartMeasureRows, createSearchSourceButton, getSearchSources, sourcesForDisplay,
+} from "./discord/ai-research-sources.js";
 import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
 import { buildBotCommandContext } from "./discord/ai-command-context.js";
 import { handleAiActionRequest } from "./discord/ai-actions.js";
@@ -559,16 +564,19 @@ async function replyWithAiAnswer(
 ): Promise<void> {
   const chartPrompt = detailsContext?.prompt ?? travelQuery ?? "";
   let chartAttachment: AttachmentBuilder | undefined;
-  let chartStatus: "market-data-unlicensed" | "no-verified-table" | "render-failed" | "ready" | "not-requested" = "not-requested";
+  let chartStatus: "market-data-unlicensed" | "no-verified-table" | "render-failed" | "needs-measure" | "ready" | "not-requested" = "not-requested";
+  let chartMeasureRows: ReturnType<typeof createResearchChartMeasureRows> = [];
   if (chartPrompt) {
     try {
-      const chart = await buildVerifiedResearchChart(chartPrompt, webResults, language);
+      const chart = await buildVerifiedResearchChart(chartPrompt, webResults, language, new Date(), message.author.id);
       chartStatus = chart.status;
       if (chart.status === "ready") {
         chartAttachment = new AttachmentBuilder(chart.buffer, {
           name: chart.fileName,
           description: chart.altText,
         });
+      } else if (chart.status === "needs-measure") {
+        chartMeasureRows = createResearchChartMeasureRows(chart.selectionId, chart.measures, language);
       }
     } catch (error) {
       chartStatus = "render-failed";
@@ -581,7 +589,10 @@ async function replyWithAiAnswer(
       ? `${answer.trim()}\n\n${researchChartNotice(language, "no-verified-table")}`.trim()
       : chartStatus === "render-failed"
         ? `${answer.trim()}\n\n${researchChartNotice(language, "render-failed")}`.trim()
+      : chartStatus === "needs-measure"
+        ? answer.trim()
       : answer;
+  const chartQuestion = chartStatus === "needs-measure" ? researchChartMeasureCopy(language, "question") : "";
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
   const checkedOn = kind && webResults.length
     ? new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
@@ -595,7 +606,14 @@ async function replyWithAiAnswer(
   const sourcedAnswer = kind && webResults.length
     ? `${displayAnswer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
     : displayAnswer;
-  const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
+  const chartQuestionSuffix = chartQuestion ? `${chartQuestion}` : "";
+  const firstChunkLimit = chartQuestionSuffix ? Math.max(1, 1_998 - chartQuestionSuffix.length) : 2_000;
+  const firstChunk = sourcedAnswer.slice(0, firstChunkLimit);
+  const remainingAnswer = sourcedAnswer.slice(firstChunk.length);
+  const chunks = [
+    firstChunk,
+    ...(remainingAnswer.match(/[\s\S]{1,2000}/g) ?? []),
+  ].filter((chunk) => chunk.length > 0);
   const sourceResults = chartStatus === "market-data-unlicensed"
     ? []
     : sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
@@ -607,11 +625,13 @@ async function replyWithAiAnswer(
   const firstAllowedMentions = explicitMentionUserId
     ? { users: [explicitMentionUserId], parse: [] as const }
     : { parse: [] as const };
-  const firstReply = detailsRow
-    ? { content: chunks[0]!, components: [detailsRow], ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
-    : sourcesButton
-    ? { content: chunks[0]!, components: [sourcesButton], ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
-    : chunks[0]!;
+  const replyRows = [
+    ...chartMeasureRows,
+    ...(detailsRow ? [detailsRow] : sourcesButton ? [sourcesButton] : []),
+  ].slice(0, 5);
+  const firstReply = replyRows.length
+    ? { content: [chunks[0]!, chartQuestion].filter(Boolean).join("\n\n"), components: replyRows, ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
+    : [chunks[0]!, chartQuestion].filter(Boolean).join("\n\n");
 
   const payloads: Parameters<typeof message.reply>[0][] = [
     typeof firstReply === "string"
@@ -2156,6 +2176,76 @@ export function startBot(): void {
           content: translationInteractionError(getEffectiveLanguage(interaction.guildId, interaction.user.id)),
           ephemeral: true,
         }).catch(() => null);
+      }
+      return;
+    }
+
+    if (interaction.customId.startsWith("ai_chart_measure:")) {
+      const match = /^ai_chart_measure:([0-9a-f-]{36}):(\d+)$/.exec(interaction.customId);
+      const language = getEffectiveLanguage(interaction.guildId, interaction.user.id);
+      if (!match) {
+        await interaction.reply({ content: researchChartMeasureCopy(language, "expired"), ephemeral: true });
+        return;
+      }
+      try {
+        await interaction.deferUpdate();
+        const result = await completeResearchChartMeasureSelection(match[1]!, interaction.user.id, Number(match[2]));
+        if (result.status === "forbidden") {
+          await interaction.followUp({ content: researchChartMeasureCopy(language, "forbidden"), ephemeral: true });
+          return;
+        }
+        if (result.status === "expired" || result.status === "invalid") {
+          await interaction.followUp({ content: researchChartMeasureCopy(language, "expired"), ephemeral: true });
+          return;
+        }
+        const previousAnswer = removeResearchChartMeasureQuestion(interaction.message.content);
+        const outcomeText = result.status === "ready"
+          ? researchChartMeasureCopy(language, "completed")
+          : researchChartNotice(language, "render-failed");
+        await interaction.message.edit({
+          content: [previousAnswer, outcomeText].filter(Boolean).join("\n\n"),
+          components: [],
+          allowedMentions: { parse: [] },
+          ...(result.status === "ready" ? {
+            files: [new AttachmentBuilder(result.buffer, { name: result.fileName, description: result.altText })],
+          } : {}),
+        });
+      } catch (error) {
+        logger.warn({ err: error }, "Research chart measure selection failed");
+        if (interaction.deferred) {
+          await interaction.followUp({ content: researchChartNotice(language, "render-failed"), ephemeral: true }).catch(() => null);
+        } else {
+          await interaction.reply({ content: researchChartNotice(language, "render-failed"), ephemeral: true }).catch(() => null);
+        }
+      }
+      return;
+    }
+
+    if (interaction.customId.startsWith("ai_chart_cancel:")) {
+      const selectionId = interaction.customId.slice("ai_chart_cancel:".length);
+      const language = getEffectiveLanguage(interaction.guildId, interaction.user.id);
+      try {
+        await interaction.deferUpdate();
+        const result = cancelResearchChartMeasureSelection(selectionId, interaction.user.id);
+        if (result === "forbidden") {
+          await interaction.followUp({ content: researchChartMeasureCopy(language, "forbidden"), ephemeral: true });
+          return;
+        }
+        if (result === "expired") {
+          await interaction.followUp({ content: researchChartMeasureCopy(language, "expired"), ephemeral: true });
+          return;
+        }
+        const previousAnswer = removeResearchChartMeasureQuestion(interaction.message.content);
+        await interaction.message.edit({
+          content: [previousAnswer, researchChartMeasureCopy(language, "cancelled")].filter(Boolean).join("\n\n"),
+          components: [],
+          allowedMentions: { parse: [] },
+        });
+      } catch (error) {
+        logger.warn({ err: error }, "Research chart measure selection cancellation failed");
+        if (interaction.deferred) {
+          await interaction.followUp({ content: researchChartMeasureCopy(language, "expired"), ephemeral: true }).catch(() => null);
+        }
       }
       return;
     }
