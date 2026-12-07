@@ -45,6 +45,44 @@ test("owner panel presents memory, commands, AI, learning, server settings, and 
   assert.deepEqual(options, ["Ma mémoire", "Commandes personnalisées", "Réglages IA", "Améliorer le bot", "Réglages serveur", "Réponses classées"]);
 });
 
+test("owner command panel exposes safe text and action command management", async () => {
+  type TestRow = { toJSON: () => { components: Array<{ custom_id?: string; options?: Array<{ label?: string }> }> } };
+  const sent: Array<{ components: TestRow[] }> = [];
+  const edits: Array<{ content?: string; components: TestRow[] }> = [];
+  let collect: ((interaction: MessageComponentInteraction) => Promise<void>) | undefined;
+  const panel = {
+    createMessageComponentCollector: () => ({
+      on: (event: string, handler: (interaction: MessageComponentInteraction) => Promise<void>) => {
+        if (event === "collect") collect = handler;
+      },
+    }),
+    edit: async (payload: typeof edits[number]) => { edits.push(payload); return null; },
+  };
+  const message = {
+    author: { id: DISCORD_OWNER_ID },
+    channel: { type: ChannelType.DM, isDMBased: () => true },
+    reply: async (payload: typeof sent[number]) => { sent.push(payload); return panel; },
+  } as unknown as Message;
+  await openOwnerPanel(message, {} as Client);
+  const selectId = sent[0]?.components[0]?.toJSON().components[0]?.custom_id ?? "";
+  const interaction = {
+    user: { id: DISCORD_OWNER_ID },
+    customId: selectId,
+    values: ["category:commands"],
+    isButton: () => false,
+    isStringSelectMenu: () => true,
+    update: async (payload: typeof edits[number]) => { edits.push(payload); },
+  } as unknown as MessageComponentInteraction;
+  assert.ok(collect);
+  await collect(interaction);
+  const labels = edits.at(-1)?.components[0]?.toJSON().components[0]?.options?.map((option) => option.label);
+  assert.ok(labels?.includes("Créer une commande texte"));
+  assert.ok(labels?.includes("Créer une commande action"));
+  assert.ok(labels?.includes("Modifier une commande"));
+  assert.ok(labels?.includes("Activer ou désactiver"));
+  assert.ok(labels?.includes("Supprimer une commande"));
+});
+
 test("owner panel rejects non-owner DMs before creating a collector", async () => {
   const replies: string[] = [];
   const message = {

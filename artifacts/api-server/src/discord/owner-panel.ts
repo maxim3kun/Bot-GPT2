@@ -101,7 +101,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     "🛠️ **Panneau privé de Maxim3kun**\nChoisis une catégorie. Les commandes personnelles et réglages serveur restent protégés par leurs contrôles habituels.",
     selectRow(selectId, "Choisir une catégorie", [
       { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
-      { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
+      { label: "Commandes personnalisées", value: "category:commands", description: "Gérer les réponses texte et les actions permises" },
       { label: "Réglages IA", value: "category:ai", description: "Gemini et préférences de réponse personnelles" },
       { label: "Améliorer le bot", value: "category:learning", description: "Répondre à ses questions d’amélioration" },
       { label: "Réglages serveur", value: "category:servers", description: "Langue, préfixe, accueil et outils serveur" },
@@ -134,7 +134,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       "🛠️ **Panneau privé de Maxim3kun**\nChoisis une catégorie.",
       selectRow(selectId, "Choisir une catégorie", [
         { label: "Ma mémoire", value: "category:memory", description: "Consulter, ajouter ou gérer tes souvenirs" },
-        { label: "Commandes personnalisées", value: "category:commands", description: "Créer, consulter ou supprimer une commande texte" },
+        { label: "Commandes personnalisées", value: "category:commands", description: "Gérer les réponses texte et les actions permises" },
         { label: "Réglages IA", value: "category:ai", description: "Gemini et préférences de réponse personnelles" },
         { label: "Améliorer le bot", value: "category:learning", description: "Répondre à ses questions d’amélioration" },
         { label: "Réglages serveur", value: "category:servers", description: "Langue, préfixe, accueil et outils serveur" },
@@ -174,10 +174,13 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
   };
   const showCommands = async (interaction: MessageComponentInteraction) => {
     await interaction.update(menuPayload(
-      "⌨️ **Commandes personnalisées**\nElles répondent avec du texte fixe; elles ne lancent ni code ni actions.",
+      "⌨️ **Commandes personnalisées**\nLes réponses texte restent fixes. Les actions viennent d’une liste fermée; les annonces demandent une confirmation.",
       selectRow(selectId, "Choisir une action de commande", [
-        { label: "Créer une commande", value: "commands:create" },
+        { label: "Créer une commande texte", value: "commands:create" },
+        { label: "Créer une commande action", value: "commands:create-action" },
         { label: "Afficher mes commandes", value: "commands:list" },
+        { label: "Modifier une commande", value: "commands:edit" },
+        { label: "Activer ou désactiver", value: "commands:toggle" },
         { label: "Supprimer une commande", value: "commands:delete" },
         { label: "Retour", value: "back" },
       ]),
@@ -364,9 +367,10 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
 
   const showModal = async (
     interaction: MessageComponentInteraction,
-    kind: "memory:add" | "commands:create" | "welcome:message" | "schedule:once" | "schedule:daily" | "schedule:cancel" | "server:prefix",
+    kind: "memory:add" | "commands:create" | "commands:create-action" | "commands:edit-text" | "commands:edit-action" | "welcome:message" | "schedule:once" | "schedule:daily" | "schedule:cancel" | "server:prefix",
     guildId?: string,
     channelId?: string,
+    commandName?: string,
   ) => {
     const customId = `${panelId}:modal:${kind}`;
     const modal = new ModalBuilder().setCustomId(customId);
@@ -386,6 +390,41 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         new ActionRowBuilder<TextInputBuilder>().addComponents(
           new TextInputBuilder().setCustomId("response").setLabel("Réponse fixe")
             .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1500),
+        ),
+      );
+    } else if (kind === "commands:create-action") {
+      modal.setTitle("Créer une commande action");
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("name").setLabel("Nom sans le préfixe !")
+            .setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(32),
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("definition")
+            .setLabel("Action permise et paramètres (ex. minesweeper | easy)")
+            .setPlaceholder("minesweeper | easy, connect4, guessnumber, announce | texte")
+            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1900),
+        ),
+      );
+    } else if (kind === "commands:edit-text" || kind === "commands:edit-action") {
+      modal.setTitle(kind === "commands:edit-action" ? "Modifier une commande action" : "Modifier une commande texte");
+      const current = await customCommandStore.get(client.user?.id ?? "", commandName ?? "").catch(() => null);
+      if (!current || kind === "commands:edit-action" !== (current.type === "action")) {
+        await interaction.update(menuPayload("Cette commande n’existe plus ou a changé de type.", await rowForCommands()));
+        return;
+      }
+      const definitionValue = current?.type === "action"
+        ? current.action.kind === "announcement" ? `announce | ${current.action.content}`
+          : current.action.game === "minesweeper" ? `minesweeper | ${current.action.difficulty}`
+            : current.action.game === "connect4" ? "connect4" : "guessnumber"
+        : current?.type === "text" ? current.response : "";
+      modal.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId("definition")
+            .setLabel(kind === "commands:edit-action" ? "Action permise et paramètres" : "Réponse fixe")
+            .setStyle(TextInputStyle.Paragraph).setRequired(true)
+            .setMaxLength(kind === "commands:edit-action" ? 1900 : 1500)
+            .setValue(definitionValue),
         ),
       );
     } else if (kind === "welcome:message") {
@@ -429,7 +468,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     if (!submitted) {
       const row = kind === "memory:add"
         ? await rowForMemory()
-        : kind === "commands:create"
+        : kind.startsWith("commands:")
           ? await rowForCommands()
           : guildId ? await rowForServer(guildId) : undefined;
       await update("⌛ Le formulaire a expiré. Aucun changement n’a été appliqué.", row);
@@ -444,6 +483,19 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       const response = submitted.fields.getTextInputValue("response");
       await handleCustomCommandManagement(message, ["create", `${name} | ${response}`]);
       await update("Lis le résultat dans le message précédent avant de considérer la commande créée.", await rowForCommands());
+    } else if (kind === "commands:create-action") {
+      const name = submitted.fields.getTextInputValue("name").trim();
+      const definition = submitted.fields.getTextInputValue("definition");
+      await handleCustomCommandManagement(message, ["create-action", `${name} | ${definition}`]);
+      await update("Lis l’aperçu dans le message précédent et confirme-le pour enregistrer l’action.", await rowForCommands());
+    } else if (kind === "commands:edit-text" && commandName) {
+      const response = submitted.fields.getTextInputValue("definition");
+      await handleCustomCommandManagement(message, ["edit", `${commandName} | ${response}`]);
+      await update("Lis le résultat de modification dans le message précédent.", await rowForCommands());
+    } else if (kind === "commands:edit-action" && commandName) {
+      const definition = submitted.fields.getTextInputValue("definition");
+      await handleCustomCommandManagement(message, ["edit-action", `${commandName} | ${definition}`]);
+      await update("Lis l’aperçu dans le message précédent et confirme-le pour enregistrer l’action.", await rowForCommands());
     } else if (kind === "welcome:message" && guildId) {
       await handleServerAdminDmCommand(message, client, [guildId, "welcome", "msg", submitted.fields.getTextInputValue("text")]);
       await update("Le résultat a été envoyé dans ce DM. Consulte-le avant de considérer le réglage modifié.", await rowForServer(guildId));
@@ -473,8 +525,11 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
     { label: "Retour", value: "back" },
   ]);
   const rowForCommands = async () => selectRow(selectId, "Choisir une action de commande", [
-    { label: "Créer une commande", value: "commands:create" },
+    { label: "Créer une commande texte", value: "commands:create" },
+    { label: "Créer une commande action", value: "commands:create-action" },
     { label: "Afficher mes commandes", value: "commands:list" },
+    { label: "Modifier une commande", value: "commands:edit" },
+    { label: "Activer ou désactiver", value: "commands:toggle" },
     { label: "Supprimer une commande", value: "commands:delete" },
     { label: "Retour", value: "back" },
   ]);
@@ -724,36 +779,69 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
         const action = value.slice("commands:".length);
         if (action === "create") {
           await showModal(interaction, "commands:create");
+        } else if (action === "create-action") {
+          await showModal(interaction, "commands:create-action");
         } else if (action === "list") {
           await interaction.deferUpdate();
           try {
             const commands = await customCommandStore.list(client.user?.id ?? "");
             const summary = commands.length
-              ? `📋 **Commandes personnalisées (${commands.length}/50)**\n${commands.map((command) => `• \`!${command.name}\``).join("\n")}`
+              ? `📋 **Commandes personnalisées (${commands.length}/50)**\n${commands.map((command) =>
+                `• ${command.enabled ? "✅" : "⏸️"} \`!${command.name}\` — ${command.type === "text" ? "texte" : command.action.kind}`,
+              ).join("\n")}`
               : "📋 Aucune commande personnalisée enregistrée.";
             await message.author.send({ content: summary, allowedMentions: { parse: [] } });
             await update("Je t’ai envoyé la liste de tes commandes dans ce DM.", await rowForCommands());
           } catch {
             await update("⚠️ Le stockage est indisponible; je n’ai pas pu confirmer la liste.", await rowForCommands());
           }
-        } else if (action === "delete") {
+        } else if (["edit", "toggle", "delete"].includes(action)) {
           await interaction.deferUpdate();
           try {
             const commands = await customCommandStore.list(client.user?.id ?? "");
             if (!commands.length) {
-              await update("Aucune commande à supprimer.", await rowForCommands());
+              await update("Aucune commande personnalisée enregistrée.", await rowForCommands());
               return;
             }
+            const label = action === "edit" ? "à modifier" : action === "toggle" ? "à activer ou désactiver" : "à supprimer";
             await update(
-              "Choisis la commande texte à supprimer.",
+              `Choisis une commande ${label}. Le menu affiche les 24 premières; les autres restent gérables avec \`!custom ${action === "toggle" ? "enable|disable" : action} nom\` en DM.`,
               selectRow(selectId, "Choisir une commande", [
-                ...commands.slice(0, 24).map((command) => ({ label: `!${command.name}`, value: `commands:delete:${command.name}` })),
+                ...commands.slice(0, 24).map((command) => ({
+                  label: `${command.enabled ? "✅" : "⏸️"} !${command.name}`,
+                  value: `commands:${action}:${command.name}`,
+                  description: command.type === "text" ? "Réponse fixe" : `Action · ${command.action.kind}`,
+                })),
                 { label: "Retour", value: "back" },
               ]),
             );
           } catch {
             await update("⚠️ Le stockage est indisponible.", await rowForCommands());
           }
+        } else if (action.startsWith("edit:")) {
+          const name = action.slice("edit:".length);
+          const command = await customCommandStore.get(client.user?.id ?? "", name).catch(() => null);
+          if (!command) {
+            await update("Cette commande n’existe plus.", await rowForCommands());
+            return;
+          }
+          await showModal(
+            interaction,
+            command.type === "action" ? "commands:edit-action" : "commands:edit-text",
+            undefined,
+            undefined,
+            name,
+          );
+        } else if (action.startsWith("toggle:")) {
+          await interaction.deferUpdate();
+          const name = action.slice("toggle:".length);
+          const command = await customCommandStore.get(client.user?.id ?? "", name).catch(() => null);
+          if (!command) {
+            await update("Cette commande n’existe plus.", await rowForCommands());
+            return;
+          }
+          await handleCustomCommandManagement(message, [command.enabled ? "disable" : "enable", name]);
+          await update("Lis le résultat de l’activation dans le message précédent.", await rowForCommands());
         } else if (action.startsWith("delete:")) {
           await interaction.deferUpdate();
           await handleCustomCommandManagement(message, ["delete", action.slice("delete:".length)]);

@@ -5257,7 +5257,7 @@ export function startBot(): void {
           // Fuzzy command suggestion (with opt-in preference per user)
           if (!command) break;
 
-          if (await runCustomCommand(message, command, client.user?.id ?? "")) break;
+          if (await runCustomCommand(message, command, client.user?.id ?? "", openai, responseLang)) break;
 
           await handleUnknownCommand(message, command, guildPrefix, async (match) => {
             switch (match.cmd) {
