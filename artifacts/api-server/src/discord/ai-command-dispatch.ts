@@ -7,8 +7,9 @@ import { extractNaturalHelpCommand } from "../lib/ai-functions.js";
 import { getConsent, requireConsent } from "./ai-consent.js";
 import {
   aiCommandDenial, isMusicAction, needsVoice,
-  parseAiCommandTool, type AiCommandAction, type AiCommandExecutor,
+  parseAiCommandTool, type AiCommandAction, type AiCommandDenial, type AiCommandExecutor,
 } from "./ai-command-tools.js";
+import { aiCommandRefusalMessage } from "./ai-command-refusals.js";
 import { checkCommandBlock, sendBlockedMessage } from "./command-suggest.js";
 import { getPrefix } from "./prefix-store.js";
 import { sendHelpPaginator } from "./help-builders.js";
@@ -50,77 +51,91 @@ const GAME_FEATURES: Record<string, string> = {
 };
 
 export function commandExecutor(message: Message, language: Language, openai: OpenAI | null, options: CommandOptions = {}): AiCommandExecutor {
-  const french = language === "fr";
   let authorizedVoice: string | null = null;
+  const refuse = async (key: Parameters<typeof aiCommandRefusalMessage>[0]) => {
+    await message.reply(aiCommandRefusalMessage(key, language)).catch(() => null);
+  };
   const executor: AiCommandExecutor = {
     authorize: async (action) => {
-      const block = checkCommandBlock(message.author.id);
-      if (block.blocked) {
-        await sendBlockedMessage(message, block, getPrefix(message.guildId));
+      try {
+        const block = checkCommandBlock(message.author.id);
+        if (block.blocked) {
+          await sendBlockedMessage(message, block, getPrefix(message.guildId));
+          return false;
+        }
+        const globalFeatures = getGlobalFeatures();
+        const features = message.guildId ? await getGuildFeatures(message.guildId, { failClosed: true }) : globalFeatures;
+        const enabled = (name: string) => globalFeatures.find((feature) => feature.name === name)?.enabled === true
+          && features.find((feature) => feature.name === name)?.enabled === true;
+        const consentStatus = await getConsent(message.author.id);
+        const consent = consentStatus === "accepted";
+        const [member, bot, channel] = message.guild
+          ? await Promise.all([
+            message.guild.members.fetch({ user: message.author.id, force: true }),
+            message.guild.members.fetchMe({ force: true }),
+            message.guild.channels.fetch(message.channelId, { force: true }),
+          ])
+          : [null, null, message.channel] as const;
+        if (message.guild && (!member || !bot || !channel)) {
+          await refuse("authorization_unavailable");
+          return false;
+        }
+        const userPermissions = member && channel && "permissionsFor" in channel ? channel.permissionsFor(member) : null;
+        const botPermissions = bot && channel && "permissionsFor" in channel ? channel.permissionsFor(bot) : null;
+        const send = channel?.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+        const voice = member?.voice.channel;
+        const userVoice = voice && member ? voice.permissionsFor(member) : null;
+        const botVoice = voice && bot ? voice.permissionsFor(bot) : null;
+        const source = action.name === "play_radio" ? "radio" : action.name === "play_youtube" || action.name === "search_youtube" ? "youtube"
+          : message.guildId && radioStates.get(message.guildId)?.stationKey ? "radio"
+          : message.guildId && radioStates.get(message.guildId)?.youtubeTitle ? "youtube" : null;
+        const featureEnabled = action.name.startsWith("start_") ? isFeatureEnabled("games") && (!GAME_FEATURES[action.name] || enabled(GAME_FEATURES[action.name]!))
+          : isMusicAction(action) ? isFeatureEnabled("voice") && isFeatureEnabled("music") && enabled("music")
+            && (!source || enabled(source) && (source !== "radio" || isFeatureEnabled("radio")))
+          : action.name === "module_diagnostic" ? isFeatureEnabled("admin") : true;
+        const denial = aiCommandDenial(action, {
+          blocked: false,
+          aiEnabled: isFeatureEnabled("ai") && enabled("ai_chat"),
+          featureEnabled,
+          consent,
+          inGuild: Boolean(message.guild),
+          administrator: Boolean(member?.permissions.has(PermissionFlagsBits.ManageGuild)),
+          userCanUseChannel: !message.guild || Boolean(userPermissions?.has([
+            PermissionFlagsBits.ViewChannel, send,
+          ])),
+          botCanReply: !message.guild || Boolean(botPermissions?.has([
+            PermissionFlagsBits.ViewChannel, send,
+            ...(["show_help", "show_private_agenda", "lookup_pokemon", "civic_lookup", "play_radio", "play_youtube", "search_youtube", "music_queue", "music_current"].includes(action.name)
+              || action.name.startsWith("start_") && action.name !== "start_minesweeper" ? [PermissionFlagsBits.EmbedLinks] : []),
+            ...(action.name === "start_connect4" ? [PermissionFlagsBits.AddReactions, PermissionFlagsBits.ReadMessageHistory] : []),
+            ...(action.name === "start_guess_logo" ? [PermissionFlagsBits.AttachFiles] : []),
+          ])),
+          voiceAvailable: Boolean(voice && voice.type !== ChannelType.GuildStageVoice
+            && (!bot?.voice.channelId || bot.voice.channelId === voice.id)),
+          userCanUseVoice: Boolean(userVoice?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])),
+          botCanUseVoice: Boolean(botVoice?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.Speak])),
+        });
+        if (!denial) { authorizedVoice = needsVoice(action) ? voice!.id : null; return true; }
+        if (denial === "consent") {
+          if (consentStatus === "declined") await refuse("consent_declined");
+          else await requireConsent(message, language);
+          return false;
+        }
+        if (denial === "blocked") {
+          await sendBlockedMessage(message, block, getPrefix(message.guildId));
+          return false;
+        }
+        await refuse(denial as Exclude<AiCommandDenial, "blocked" | "consent">);
+        return false;
+      } catch (error) {
+        logger.warn({ error, action: action.name }, "AI command authorization check failed");
+        await refuse("authorization_unavailable");
         return false;
       }
-      const globalFeatures = getGlobalFeatures();
-      const features = message.guildId ? await getGuildFeatures(message.guildId, { failClosed: true }) : globalFeatures;
-      const enabled = (name: string) => globalFeatures.find((feature) => feature.name === name)?.enabled === true
-        && features.find((feature) => feature.name === name)?.enabled === true;
-      const consent = await getConsent(message.author.id) === "accepted";
-      const member = message.guild ? await message.guild.members.fetch({ user: message.author.id, force: true }).catch(() => null) : null;
-      const bot = message.guild ? await message.guild.members.fetchMe({ force: true }).catch(() => null) : null;
-      const channel = message.guild ? await message.guild.channels.fetch(message.channelId, { force: true }).catch(() => null) : message.channel;
-      const userPermissions = member && channel && "permissionsFor" in channel ? channel.permissionsFor(member) : null;
-      const botPermissions = bot && channel && "permissionsFor" in channel ? channel.permissionsFor(bot) : null;
-      const send = channel?.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
-      const voice = member?.voice.channel;
-      const userVoice = voice && member ? voice.permissionsFor(member) : null;
-      const botVoice = voice && bot ? voice.permissionsFor(bot) : null;
-      const source = action.name === "play_radio" ? "radio" : action.name === "play_youtube" || action.name === "search_youtube" ? "youtube"
-        : message.guildId && radioStates.get(message.guildId)?.stationKey ? "radio"
-        : message.guildId && radioStates.get(message.guildId)?.youtubeTitle ? "youtube" : null;
-      const featureEnabled = action.name.startsWith("start_") ? isFeatureEnabled("games") && (!GAME_FEATURES[action.name] || enabled(GAME_FEATURES[action.name]!))
-        : isMusicAction(action) ? isFeatureEnabled("voice") && isFeatureEnabled("music") && enabled("music")
-          && (!source || enabled(source) && (source !== "radio" || isFeatureEnabled("radio")))
-        : action.name === "module_diagnostic" ? isFeatureEnabled("admin") : true;
-      const denial = aiCommandDenial(action, {
-        blocked: false,
-        aiEnabled: isFeatureEnabled("ai") && enabled("ai_chat"),
-        featureEnabled,
-        consent,
-        inGuild: Boolean(message.guild),
-        administrator: Boolean(member?.permissions.has(PermissionFlagsBits.ManageGuild)),
-        userCanUseChannel: !message.guild || Boolean(userPermissions?.has([
-          PermissionFlagsBits.ViewChannel, send,
-        ])),
-        botCanReply: !message.guild || Boolean(botPermissions?.has([
-          PermissionFlagsBits.ViewChannel, send,
-          ...(["show_help", "show_private_agenda", "lookup_pokemon", "civic_lookup", "play_radio", "play_youtube", "search_youtube", "music_queue", "music_current"].includes(action.name)
-            || action.name.startsWith("start_") && action.name !== "start_minesweeper" ? [PermissionFlagsBits.EmbedLinks] : []),
-          ...(action.name === "start_connect4" ? [PermissionFlagsBits.AddReactions, PermissionFlagsBits.ReadMessageHistory] : []),
-          ...(action.name === "start_guess_logo" ? [PermissionFlagsBits.AttachFiles] : []),
-        ])),
-        voiceAvailable: Boolean(voice && voice.type !== ChannelType.GuildStageVoice
-          && (!bot?.voice.channelId || bot.voice.channelId === voice.id)),
-        userCanUseVoice: Boolean(userVoice?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])),
-        botCanUseVoice: Boolean(botVoice?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.Speak])),
-      });
-      if (!denial) { authorizedVoice = needsVoice(action) ? voice!.id : null; return true; }
-      if (denial === "consent") {
-        await requireConsent(message, language);
-        return false;
-      }
-      const reasons: Record<string, [string, string]> = {
-        disabled: ["Cette fonction est désactivée.", "This feature is disabled."],
-        administrator: ["Le diagnostic est réservé aux administrateurs du serveur.", "Module diagnostics are restricted to server administrators."],
-        guild: ["Cette action nécessite un serveur.", "This action requires a server."],
-        voice: ["Rejoins un salon vocal disponible ; je ne déplace pas une session audio existante.", "Join an available voice channel; I won't move an existing audio session."],
-        permissions: ["Les permissions de l’utilisateur ou du bot ne permettent pas cette action.", "Your permissions or the bot's permissions do not allow this action."],
-      };
-      await message.reply(`🔒 ${reasons[denial]?.[french ? 0 : 1] ?? (french ? "Action refusée." : "Action denied.")}`);
-      return false;
     },
     execute: async (action) => {
       if (needsVoice(action) && (!authorizedVoice || message.member?.voice.channelId !== authorizedVoice)) {
-        await message.reply(french ? "Le contexte vocal a changé. Rejoins le salon souhaité et relance ta demande."
-          : "The voice context changed. Join the intended channel and request the action again.");
+        await refuse("voice_context_changed");
         return;
       }
       const module = isMusicAction(action) ? "music"
@@ -177,7 +192,7 @@ export function commandExecutor(message: Message, language: Language, openai: Op
 export async function dispatchAiCommand(message: Message, action: AiCommandAction, language: Language, openai: OpenAI | null, options: CommandOptions = {}): Promise<void> {
   const { name, ...args } = action;
   if (!parseAiCommandTool([{ type: "function", function: { name, arguments: JSON.stringify(args) } }], Object.keys(knownRadioStations()))) {
-    await message.reply(language === "fr" ? "Aucune action exécutée : paramètres invalides ou fonction indisponible." : "No action executed: invalid arguments or unavailable function."); return;
+    await message.reply(aiCommandRefusalMessage("invalid_action", language)); return;
   }
   const now = Date.now(), identity = `${message.guildId}:${message.channelId}:${message.author.id}:${message.id}`;
   for (const [id, expires] of seen) if (expires <= now) seen.delete(id);
@@ -249,7 +264,7 @@ async function runCommandRequest(message: Message, text: string, openai: OpenAI 
     return true;
   } catch (error) {
     logger.error({ error }, "AI command request failed");
-    await message.reply(language === "fr" ? "La demande a échoué ; aucune réussite n’est confirmée." : "The request failed; no success is confirmed.").catch(() => null);
+    await message.reply(moduleFallbackMessage("ai", language)).catch(() => null);
     return true;
   } finally {
     if (binding && !binding.promptId && parameters.get(scope) === binding) parameters.delete(scope);

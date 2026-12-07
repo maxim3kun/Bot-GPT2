@@ -156,17 +156,31 @@ export interface AiCommandAccess {
   voiceAvailable: boolean;
 }
 
-export function aiCommandDenial(action: AiCommandAction, access: AiCommandAccess): string | null {
+export type AiCommandDenial =
+  | "blocked"
+  | "disabled"
+  | "consent"
+  | "user_channel_permissions"
+  | "bot_channel_permissions"
+  | "administrator"
+  | "guild"
+  | "voice"
+  | "user_voice_permissions"
+  | "bot_voice_permissions";
+
+export function aiCommandDenial(action: AiCommandAction, access: AiCommandAccess): AiCommandDenial | null {
   if (access.blocked) return "blocked";
   if (!access.aiEnabled || !access.featureEnabled) return "disabled";
   if (!access.consent) return "consent";
-  if (!access.userCanUseChannel || !access.botCanReply) return "permissions";
+  if (!access.userCanUseChannel) return "user_channel_permissions";
+  if (!access.botCanReply) return "bot_channel_permissions";
   if (action.name === "module_diagnostic" && (!access.inGuild || !access.administrator)) return "administrator";
   if (isMusicAction(action) && !access.inGuild) return "guild";
   if (needsVoice(action)) {
     if (!access.inGuild) return "guild";
     if (!access.voiceAvailable) return "voice";
-    if (!access.userCanUseVoice || !access.botCanUseVoice) return "permissions";
+    if (!access.userCanUseVoice) return "user_voice_permissions";
+    if (!access.botCanUseVoice) return "bot_voice_permissions";
   }
   return null;
 }

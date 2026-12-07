@@ -528,6 +528,25 @@ test("Help failures are isolated and do not announce a fictitious fallback for a
   assert.doesNotMatch(failure, /Autres commandes|mode dégradé est actif/);
 });
 
+test("Provider failures are actionable and localized for all supported bot languages", () => {
+  const languages = ["en", "fr", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"] as const;
+  for (const language of languages) {
+    const general = moduleFallbackMessage("other", language);
+    const music = moduleFallbackMessage("music", language);
+    const admin = moduleFallbackMessage("admin", language);
+    if (language !== "en") {
+      assert.notEqual(general, moduleFallbackMessage("other", "en"), language);
+      assert.notEqual(music, moduleFallbackMessage("music", "en"), language);
+      assert.notEqual(admin, moduleFallbackMessage("admin", "en"), language);
+    }
+    assert.ok(general.startsWith("⚠️"), language);
+    assert.ok(music.startsWith("⚠️"), language);
+    assert.ok(admin.startsWith("⚠️"), language);
+  }
+  assert.match(moduleFallbackMessage("music", "fr"), /lecture n’est pas confirmée/);
+  assert.match(moduleFallbackMessage("music", "en"), /Playback is not confirmed/);
+});
+
 test("Persona help has short themed pages, real examples and the current command prefix", () => {
   for (const language of languages) {
     const all: string[] = [];

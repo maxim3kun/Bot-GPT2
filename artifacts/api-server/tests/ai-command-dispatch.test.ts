@@ -8,6 +8,13 @@ import { handleAiActionPlanRequest, parseNaturalActionPlan } from "../src/discor
 import { AiInFlightRequestRegistry, aiInFlightNotice } from "../src/discord/ai-inflight-requests.js";
 import { fixture, fakeMessage, fakeModel, audioState } from "./fixtures/ai-commands.js";
 
+const lastReplyText = () => {
+  const reply = fixture.replies.at(-1);
+  if (typeof reply === "string") return reply;
+  if (reply && typeof reply === "object" && "content" in reply) return String((reply as { content: unknown }).content);
+  return JSON.stringify(reply);
+};
+
 // The test runner replaces only I/O boundaries (Discord/provider/domain
 // handlers). The real selector, parser, access policy, dispatcher and
 // confirmation lifecycle run together without a Discord token or API call.
@@ -161,6 +168,7 @@ test("Each step rechecks permissions, while an independent later step continues 
   await handleAiActionPlanRequest(fakeMessage() as unknown as Message, "Lance un démineur puis mets NRJ", null, "fr");
   assert.deepEqual(fixture.handlers, ["minesweeper:medium"]);
   assert.match(JSON.stringify(fixture.replies), /Étape 2\/2/);
+  assert.match(JSON.stringify(fixture.replies), /droits du bot sur ce salon/);
 
   fixture.reset();
   fixture.handlerFails = true;
@@ -186,6 +194,78 @@ test("Blocked users, disabled AI and missing consent never reach the model", asy
     assert.equal(fixture.modelCalls, 0, deny);
     assert.deepEqual(fixture.handlers, [], deny);
   }
+});
+
+test("Consent refusal gives a next step and does not execute the requested action", async () => {
+  for (const status of ["unknown", "declined"] as const) {
+    fixture.reset();
+    fixture.consent = status;
+    await handleAiCommandRequest(fakeMessage() as unknown as Message, "Mets NRJ", null, "fr");
+    assert.deepEqual(fixture.handlers, [], status);
+    if (status === "unknown") assert.equal(lastReplyText(), "consent required");
+    else assert.match(lastReplyText(), /!ai reset.*accepte le consentement/i);
+  }
+});
+
+test("Disabled features explain how to check server settings without starting the action", async () => {
+  const languages = ["en", "fr", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"] as const;
+  let englishMessage = "";
+  for (const language of languages) {
+    fixture.reset();
+    fixture.globalFeatures.music = false;
+    await handleAiCommandRequest(fakeMessage() as unknown as Message, "Mets NRJ", null, language);
+    assert.deepEqual(fixture.handlers, [], language);
+    assert.match(lastReplyText(), /!admin/, language);
+    if (language === "en") englishMessage = lastReplyText();
+    else assert.notEqual(lastReplyText(), englishMessage, language);
+  }
+  fixture.reset();
+  fixture.globalFeatures.music = false;
+  await handleAiCommandRequest(fakeMessage() as unknown as Message, "Mets NRJ", null, "fr");
+  assert.match(lastReplyText(), /Aucune action n’a été lancée/);
+});
+
+test("User and bot channel and voice permission failures are reported separately", async () => {
+  for (const scenario of [
+    { name: "member text access", setup: () => fixture.userDenied.add("SendMessages"), includes: "ton rôle" },
+    { name: "bot text access", setup: () => fixture.botDenied.add("SendMessages"), includes: "droits du bot" },
+    { name: "member voice access", setup: () => fixture.userDenied.add("Connect"), includes: "permissions ne permettent pas" },
+    { name: "bot voice access", setup: () => fixture.botDenied.add("Speak"), includes: "autorisation" },
+    { name: "no voice channel", setup: () => { fixture.voiceId = ""; }, includes: "Rejoins un salon vocal" },
+    { name: "stage channel", setup: () => { fixture.voiceType = "GuildStageVoice"; }, includes: "salon vocal classique" },
+    { name: "bot connected elsewhere", setup: () => { fixture.botVoiceId = "another-voice"; }, includes: "déplacera pas l’audio" },
+  ]) {
+    fixture.reset();
+    scenario.setup();
+    await handleAiCommandRequest(fakeMessage() as unknown as Message, "Mets NRJ", null, "fr");
+    assert.deepEqual(fixture.handlers, [], scenario.name);
+    assert.ok(lastReplyText().includes(scenario.includes), `${scenario.name}: ${lastReplyText()}`);
+  }
+});
+
+test("Unavailable authorization data fails closed with a useful explanation", async () => {
+  for (const scenario of [
+    { name: "feature database", setup: () => { fixture.featureReadFails = true; } },
+    { name: "member unavailable", setup: () => { fixture.memberAvailable = false; } },
+  ]) {
+    fixture.reset();
+    scenario.setup();
+    await handleAiCommandRequest(fakeMessage() as unknown as Message, "Mets NRJ", null, "fr");
+    assert.deepEqual(fixture.handlers, [], scenario.name);
+    assert.match(lastReplyText(), /vérifier les réglages ou les permissions/);
+  }
+});
+
+test("An invalid typed action is explained and never reaches a handler", async () => {
+  fixture.reset();
+  await dispatchAiCommand(
+    fakeMessage() as unknown as Message,
+    { name: "play_radio", station: "unknown" } as never,
+    "fr",
+    null,
+  );
+  assert.deepEqual(fixture.handlers, []);
+  assert.match(lastReplyText(), /valider l’action ou ses paramètres/);
 });
 
 test("A model diagnostic request cannot bypass the existing administrator role", async () => {

@@ -4,6 +4,7 @@ import {
   AiCommandConfirmation, aiCommandDenial, buildAiCommandTools, needsAiCommandConfirmation,
   parseAiCommandTool, type AiCommandAccess, type AiCommandAction,
 } from "../src/discord/ai-command-tools.js";
+import { aiCommandRefusalMessage } from "../src/discord/ai-command-refusals.js";
 import { isAiCommandRequest } from "../src/discord/ai-router.js";
 import { extractRadioStationRequest } from "../src/discord/radio-intent.js";
 import { extractNaturalHelpCommand, extractPokemonQuery } from "../src/lib/ai-functions.js";
@@ -65,8 +66,8 @@ test("User and bot access, switches, blocking and consent are required for every
       [{ aiEnabled: false }, "disabled"],
       [{ featureEnabled: false }, "disabled"],
       [{ consent: false }, "consent"],
-      [{ userCanUseChannel: false }, "permissions"],
-      [{ botCanReply: false }, "permissions"],
+      [{ userCanUseChannel: false }, "user_channel_permissions"],
+      [{ botCanReply: false }, "bot_channel_permissions"],
     ] as const) {
       assert.equal(aiCommandDenial(action, { ...allowed, ...patch }), reason, `${action.name}: ${reason}`);
     }
@@ -82,9 +83,25 @@ test("Diagnostics stay administrator-only, even in DMs", () => {
 test("Audio requires a server, an available voice channel and both parties' voice permissions", () => {
   for (const [patch, reason] of [
     [{ inGuild: false }, "guild"], [{ voiceAvailable: false }, "voice"],
-    [{ userCanUseVoice: false }, "permissions"], [{ botCanUseVoice: false }, "permissions"],
+    [{ userCanUseVoice: false }, "user_voice_permissions"], [{ botCanUseVoice: false }, "bot_voice_permissions"],
   ] as const) assert.equal(aiCommandDenial(radio, { ...allowed, ...patch }), reason);
   assert.equal(aiCommandDenial({ name: "start_connect4" }, { ...allowed, inGuild: false }), null);
+});
+
+test("Action refusal guidance is localized across every supported language", () => {
+  const languages = ["en", "fr", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"] as const;
+  for (const language of languages) {
+    assert.ok(aiCommandRefusalMessage("disabled", language).length > 40);
+    if (language !== "en")
+      assert.notEqual(aiCommandRefusalMessage("disabled", language), aiCommandRefusalMessage("disabled", "en"), language);
+    assert.notEqual(
+      aiCommandRefusalMessage("user_channel_permissions", language),
+      aiCommandRefusalMessage("bot_channel_permissions", language),
+      language,
+    );
+  }
+  assert.match(aiCommandRefusalMessage("consent_declined", "fr"), /!ai reset/);
+  assert.match(aiCommandRefusalMessage("consent_declined", "en"), /!ai reset/);
 });
 
 test("Explicit ordinary actions reuse the existing consent without another confirmation", () => {
