@@ -15,7 +15,10 @@ export function isExplicitResearchChartRequest(text: string): boolean {
 export function isUnlicensedMarketDataRequest(text: string): boolean {
   const value = normalize(text);
   const market = /\b(?:bourse|marches? financiers?|actions?|stock(?:s)?|shares?|equity|equities|ticker|akcie|акци[яи])\b/.test(value);
-  const quote = /\b(?:cours|cotation|prix|quote|quotes|price|prices|performance|quotation|cotizacion|kurso|aktienkurs|share\s+price|stock\s+price|marktpreis)\b/.test(value);
+  const quote = /\b(?:cours|cotation|prix|quote|quotes|price|prices|performance|quotation|cotizacion|kurso|aktienkurs|share\s+price|stock\s+price|marktpreis|market\s+cap|capitali[sz]ation|market\s+value)\b/.test(value);
   const namedMarketQuery = /\bbourse\s+(?:pour|de|du|sur|of|for|on)\s+[\p{L}\p{N}]/u.test(value);
-  return market && (quote || namedMarketQuery || isExplicitResearchChartRequest(text));
+  const cryptoAsset = /\b(?:crypto(?:currenc(?:y|ies))?|bitcoin|btc|ethereum|ether|eth|solana|xrp|dogecoin|doge|binance|coinbase|kraken)\b/.test(value);
+  const cryptoExchangeChart = /\b(?:binance|coinbase|kraken)\b/.test(value) && isExplicitResearchChartRequest(text);
+  return market && (quote || namedMarketQuery || isExplicitResearchChartRequest(text)) ||
+    cryptoAsset && (quote || cryptoExchangeChart);
 }

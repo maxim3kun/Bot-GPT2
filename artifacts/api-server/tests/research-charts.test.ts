@@ -4,14 +4,23 @@ import test from "node:test";
 import sharp from "sharp";
 import { classifyAiMessage } from "../src/discord/ai-router.js";
 import {
-  buildVerifiedResearchChart, cancelResearchChartMeasureSelection, researchChartAnswer, researchChartNotice,
+  buildVerifiedResearchChart, buildUserProvidedChart, buildUserProvidedLinkChart,
+  cancelResearchChartMeasureSelection, parseUserChartPoints, researchChartAnswer, researchChartNotice,
   completeResearchChartMeasureSelection, researchChartMeasureCopy,
+  researchLineAxisTickValues, researchLineLabelIndices,
 } from "../src/discord/research-charts.js";
 import { createResearchChartMeasureRows } from "../src/discord/ai-research-sources.js";
 import { prepareEvidence } from "../src/discord/ai-research-policy.js";
 import { extractHtmlDataTables, type WebSearchResult } from "../src/lib/web-search.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../src/lib/research-chart-intent.js";
 import { fetchFrenchChartEvidence } from "../src/discord/ai-chart-research.js";
+import {
+  chartUrlsInText, fetchUserChartUrlEvidence, isAllowedChartImportUrl, isPublicChartIPv4,
+} from "../src/discord/chart-url-import.js";
+import {
+  chartInputFallbackCopy, createResearchChartInputPrompt, chartInputPendingCount,
+  isUserProvidedChartRequest, openResearchChartInputModal, submitResearchChartInput,
+} from "../src/discord/research-chart-input.js";
 
 const energyTableHtml = `
   <main>
@@ -50,6 +59,9 @@ test("explicit chart requests are routed to verified web research", () => {
   });
   assert.equal(classifyAiMessage("Donne-moi la bourse pour Samsung").needsResearch, false);
   assert.equal(classifyAiMessage("Quel est le cours de l’action Samsung ?").needsResearch, false);
+  assert.equal(isUnlicensedMarketDataRequest("Fais un graphique du cours du Bitcoin"), true);
+  assert.equal(isUnlicensedMarketDataRequest("Fais un graphique avec cette URL https://api.binance.com/api/v3/klines"), true);
+  assert.equal(isUnlicensedMarketDataRequest("Fais un graphique sur la consommation énergétique de Bitcoin"), false);
 });
 
 test("HTML extraction retains only small, aligned source tables with headings", () => {
@@ -208,6 +220,35 @@ test("French GDP and population chart requests fetch the official annual World B
   if (chart.status === "needs-measure") {
     assert.deepEqual(chart.measures, ["PIB (EUR courants)", "Population (habitants)"]);
   }
+
+  const dualAxis = await buildVerifiedResearchChart(
+    "Fais-moi un graphique sur la population française et sur le PIB",
+    evidence,
+    "fr",
+    new Date("2026-12-07T12:00:00Z"),
+    "requester",
+  );
+  assert.equal(dualAxis.status, "ready");
+  if (dualAxis.status === "ready") {
+    assert.equal(dualAxis.chartType, "line");
+    assert.match(dualAxis.altText, /PIB \(EUR courants\)/);
+    assert.match(dualAxis.altText, /Population \(habitants\)/);
+    assert.match(dualAxis.altText, /2022: 2650000000000/);
+    assert.match(dualAxis.altText, /2022: 68100000/);
+    assert.match(dualAxis.altText, /Deux axes/);
+    if (process.env.DUMP_RESEARCH_CHART === "1") {
+      await writeFile("node_modules/.cache/research-chart-dual-axis-preview.png", dualAxis.buffer);
+    }
+  }
+
+  const populationOnly = await buildVerifiedResearchChart(
+    "Fais-moi un graphique seulement sur la population française et le PIB",
+    evidence,
+    "fr",
+    new Date("2026-12-07T12:00:00Z"),
+    "requester",
+  );
+  assert.equal(populationOnly.status, "needs-measure");
 });
 
 test("official population data becomes a line chart, while unrelated/stock requests skip that source", async () => {
@@ -232,7 +273,12 @@ test("official population data becomes a line chart, while unrelated/stock reque
     "Fais-moi un graphique sur la population française", population!, "fr",
   );
   assert.equal(chart.status, "ready");
-  if (chart.status === "ready") assert.equal(chart.chartType, "line");
+  if (chart.status === "ready") {
+    assert.equal(chart.chartType, "line");
+    if (process.env["DUMP_RESEARCH_CHART"] === "1") {
+      await writeFile("node_modules/.cache/research-chart-timeseries-preview.png", chart.buffer);
+    }
+  }
 
   let stockFetches = 0;
   const stock = await fetchFrenchChartEvidence(
@@ -400,5 +446,257 @@ test("measure question, cancellation and result copy cover all supported languag
     assert.ok(researchChartMeasureCopy(language, "expired").length > 8);
     assert.ok(researchChartMeasureCopy(language, "completed").length > 8);
     assert.ok(createResearchChartMeasureRows("00000000-0000-4000-8000-000000000000", ["GDP", "Population"], language)[0]!.components.length === 3);
+  }
+});
+
+test("line chart axes increase upward and annual labels stay separated", () => {
+  assert.deepEqual(researchLineAxisTickValues(-1, 1), [1, 0.5, 0, -0.5, -1]);
+  const x = Array.from({ length: 20 }, (_, index) => index * (1_010 / 19));
+  const labels = researchLineLabelIndices(x, 2);
+  assert.equal(labels.at(-1), 19);
+  assert.ok(labels.every((index, position) => position === 0 || x[index]! - x[labels[position - 1]!]! >= 82));
+});
+
+test("user-entered data preserves zeroes and rejects ambiguous rows", async () => {
+  const input = "2020: 0\n2021: 0\n2022: 0\n2023: 0\n2024: 0";
+  const parsed = parseUserChartPoints(input);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.kind, "line");
+    assert.deepEqual(parsed.points.map((point) => point.value), [0, 0, 0, 0, 0]);
+  }
+  assert.deepEqual(parseUserChartPoints("2020: 0\n2021: 1\n2021: 2"), {
+    ok: false,
+    reason: "duplicate-label",
+  });
+  assert.deepEqual(parseUserChartPoints("2020: 0\nnot a data point"), {
+    ok: false,
+    reason: "invalid-row",
+  });
+
+  const chart = await buildUserProvidedChart("My relationships", "Number of relationships", input, "en");
+  assert.equal(chart.status, "ready");
+  if (chart.status === "ready") {
+    assert.equal(chart.chartType, "line");
+    assert.equal(chart.fileName, "graphique-personnalise.png");
+    assert.match(chart.altText, /2020: 0; 2021: 0; 2022: 0; 2023: 0; 2024: 0/);
+    const metadata = await sharp(chart.buffer).metadata();
+    assert.equal(metadata.format, "png");
+    assert.equal(metadata.width, 1_200);
+    if (process.env["DUMP_RESEARCH_CHART"] === "1") {
+      await writeFile("node_modules/.cache/custom-chart-preview.png", chart.buffer);
+    }
+  }
+});
+
+test("private custom-chart form is owner-bound, expires, and renders submitted values", async () => {
+  const before = chartInputPendingCount();
+  const now = Date.now();
+  const form = createResearchChartInputPrompt(
+    "requester",
+    "Fais-moi un graphique sur le nombre de mes relations",
+    "fr",
+    now,
+  );
+  assert.match(form.content, /resteront dans ce MP/);
+  assert.equal(form.components.length, 1);
+  const buttonId = form.components[0]!.components[0]!.data.custom_id!;
+  assert.match(buttonId, /^ai_chart_input_open:/);
+  assert.equal(chartInputPendingCount(), before + 1);
+
+  const forbidden = await openResearchChartInputModal({
+    customId: buttonId,
+    guildId: null,
+    user: { id: "another-member" },
+  } as never, now + 1);
+  assert.equal(forbidden, "forbidden");
+  assert.equal(await openResearchChartInputModal({
+    customId: buttonId,
+    guildId: null,
+    user: { id: "requester" },
+  } as never, now + 10 * 60_000), "expired");
+
+  const retryForm = createResearchChartInputPrompt("requester", "Fais-moi un graphique sur mes relations", "fr", now);
+  const retryButtonId = retryForm.components[0]!.components[0]!.data.custom_id!;
+  let modalId = "";
+  const opened = await openResearchChartInputModal({
+    customId: retryButtonId,
+    guildId: null,
+    user: { id: "requester" },
+    showModal: async (modal: { toJSON(): { custom_id?: string } }) => { modalId = modal.toJSON().custom_id ?? ""; },
+  } as never, now + 1);
+  assert.equal(opened, "opened");
+  assert.match(modalId, /^ai_chart_input_submit:/);
+
+  const fields: Record<string, string> = {
+    chart_title: "Mes relations",
+    chart_measure: "Nombre de relations",
+    chart_values: "2020: 0\n2021: 0\n2022: 0",
+  };
+  const submitted = await submitResearchChartInput({
+    customId: modalId,
+    guildId: null,
+    user: { id: "requester" },
+    fields: { getTextInputValue: (field: string) => fields[field]! },
+  } as never, now + 2);
+  assert.equal(submitted.status, "ready");
+  assert.match(submitted.copy, /pas été vérifiées par une source externe/);
+  assert.equal(submitted.result?.status, "ready");
+  assert.equal(chartInputPendingCount(), before);
+});
+
+test("ordinary chart requests search for sources before offering manual input", () => {
+  assert.equal(isUserProvidedChartRequest("Fais-moi un graphique sur la population française"), false);
+  assert.equal(isUserProvidedChartRequest("Fais-moi un graphique sur le PIB de la France"), false);
+  assert.equal(isUserProvidedChartRequest("Fais-moi un graphique sur le nombre de mes relations"), true);
+  assert.equal(isUserProvidedChartRequest("Create a custom chart with my values"), true);
+  assert.equal(chartInputFallbackCopy("fr", true), "Je n’ai pas trouvé de tableau fiable. Je t’ai envoyé un formulaire privé pour saisir tes valeurs si tu veux créer ce graphique.");
+  assert.match(chartInputFallbackCopy("fr", false), /active les MP/);
+});
+
+test("a supplied public HTML table can be graphed without calling it independently verified", async () => {
+  const html = `
+    <title>Population française annuelle</title>
+    <table>
+      <thead><tr><th>Année</th><th>Population (millions)</th></tr></thead>
+      <tbody>
+        <tr><td>2020</td><td>67,4</td></tr>
+        <tr><td>2021</td><td>67,7</td></tr>
+        <tr><td>2022</td><td>68,1</td></tr>
+      </tbody>
+    </table>`;
+  const evidence = await fetchUserChartUrlEvidence(
+    "Fais-moi un graphique de la population française",
+    "https://data.example.org/population",
+    new Date("2026-12-07T12:00:00Z"),
+    async (url) => ({
+      finalUrl: url,
+      response: {
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: Buffer.from(html),
+      },
+    }),
+  );
+  assert.equal(evidence.status, "ready");
+  if (evidence.status === "ready") {
+    const chart = await buildUserProvidedLinkChart(
+      evidence.chartPrompt,
+      evidence.source,
+      "fr",
+      new Date("2026-12-07T12:00:00Z"),
+    );
+    assert.equal(chart.status, "ready");
+    if (chart.status === "ready") {
+      assert.equal(chart.chartType, "line");
+      assert.match(chart.altText, /data\.example\.org/);
+      assert.match(chart.altText, /2022: 68,1/);
+    }
+  }
+});
+
+test("a supplied table can plot GDP and population together on separate axes", async () => {
+  const html = `
+    <title>France indicators by year</title>
+    <table>
+      <caption>France: GDP and population</caption>
+      <thead><tr><th>Year</th><th>GDP (EUR)</th><th>Population (people)</th></tr></thead>
+      <tbody>
+        <tr><td>2020</td><td>2300000000000</td><td>67390000</td></tr>
+        <tr><td>2021</td><td>2500000000000</td><td>67750000</td></tr>
+        <tr><td>2022</td><td>2650000000000</td><td>68100000</td></tr>
+      </tbody>
+    </table>`;
+  const prompt = "Make a chart of GDP and population in France";
+  const evidence = await fetchUserChartUrlEvidence(
+    `${prompt} https://data.example.org/indicators`,
+    "https://data.example.org/indicators",
+    new Date("2026-12-07T12:00:00Z"),
+    async (url) => ({
+      finalUrl: url,
+      response: {
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: Buffer.from(html),
+      },
+    }),
+  );
+  assert.equal(evidence.status, "ready");
+  if (evidence.status !== "ready") return;
+  const chart = await buildUserProvidedLinkChart(
+    evidence.chartPrompt,
+    evidence.source,
+    "en",
+    new Date("2026-12-07T12:00:00Z"),
+    "requester",
+    prompt,
+  );
+  assert.equal(chart.status, "ready");
+  if (chart.status === "ready") {
+    assert.equal(chart.chartType, "line");
+    assert.match(chart.altText, /GDP \(EUR\)/);
+    assert.match(chart.altText, /Population \(people\)/);
+    assert.match(chart.altText, /2022: 2650000000000/);
+    assert.match(chart.altText, /2022: 68100000/);
+    assert.match(chart.altText, /not independently verified/);
+  }
+});
+
+test("a supplied semicolon CSV keeps French decimal commas", async () => {
+  const csv = [
+    "Année;Population (millions)",
+    "2020;67,4",
+    "2021;67,7",
+    "2022;68,1",
+  ].join("\n");
+  const evidence = await fetchUserChartUrlEvidence(
+    "Fais-moi un graphique sur la population française",
+    "https://data.example.org/population.csv",
+    new Date("2026-12-07T12:00:00Z"),
+    async (url) => ({
+      finalUrl: url,
+      response: { status: 200, contentType: "text/csv; charset=utf-8", body: Buffer.from(csv) },
+    }),
+  );
+  assert.equal(evidence.status, "ready");
+  if (evidence.status === "ready") {
+    assert.deepEqual(evidence.source.tables?.[0]?.rows, [
+      ["2020", "67,4"],
+      ["2021", "67,7"],
+      ["2022", "68,1"],
+    ]);
+    const chart = await buildUserProvidedLinkChart(evidence.chartPrompt, evidence.source, "fr");
+    assert.equal(chart.status, "ready");
+    if (chart.status === "ready") {
+      assert.equal(chart.chartType, "line");
+      assert.match(chart.altText, /2020: 67,4/);
+    }
+  }
+});
+
+test("URL import rejects non-HTTPS and private literal links before any fetch", async () => {
+  assert.deepEqual(chartUrlsInText("Chart this https://data.example.org/table. Thanks!"), [
+    "https://data.example.org/table",
+  ]);
+  assert.deepEqual(chartUrlsInText("<https://data.example.org/table>"), [
+    "https://data.example.org/table",
+  ]);
+  let fetched = false;
+  const result = await fetchUserChartUrlEvidence("make a chart", "http://127.0.0.1/admin", new Date(), async () => {
+    fetched = true;
+    throw new Error("must not fetch");
+  });
+  assert.equal(result.status, "blocked");
+  assert.equal(fetched, false);
+  assert.equal(isAllowedChartImportUrl("https://127.0.0.1/admin"), false);
+  assert.equal(isAllowedChartImportUrl("https://user:pass@data.example.org/table"), false);
+  assert.equal(isAllowedChartImportUrl("https://data.example.org:8443/table"), false);
+  assert.equal(isAllowedChartImportUrl("https://data.example.org/table?api_key=redacted"), false);
+  assert.equal(isAllowedChartImportUrl("https://data.example.org/table?X-Amz-Signature=redacted"), false);
+  assert.equal(isAllowedChartImportUrl("https://data.example.org/table"), true);
+  assert.equal(isAllowedChartImportUrl("https://data.example.org/table?monkey=value"), true);
+  assert.equal(isPublicChartIPv4("8.8.8.8"), true);
+  for (const address of ["0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "224.0.0.1"]) {
+    assert.equal(isPublicChartIPv4(address), false, `${address} must not be routable for chart import`);
   }
 });

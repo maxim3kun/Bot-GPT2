@@ -89,9 +89,14 @@ import {
 } from "./discord/research-charts.js";
 import { chartUrlsInText, fetchUserChartUrlEvidence } from "./discord/chart-url-import.js";
 import {
-  createResearchChartInputPrompt, openResearchChartInputModal, submitResearchChartInput,
+  cancelResearchChartInputPrompt, chartInputFallbackCopy, createResearchChartInputPrompt, isUserProvidedChartRequest,
+  openResearchChartInputModal, submitResearchChartInput,
 } from "./discord/research-chart-input.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "./lib/research-chart-intent.js";
+import {
+  chartContextPrompt, getChartContextFromReply, getRecentChartFollowUpContext, registerChart, rememberChartMessage,
+  type ActiveChartContext,
+} from "./discord/ai-chart-context.js";
 import {
   RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
 } from "./discord/ai-research-policy.js";
@@ -568,9 +573,13 @@ async function replyWithAiAnswer(
     verifiedTextEvidence?: boolean;
   },
   explicitMentionUserId?: string,
+  chartContextToCarry?: ActiveChartContext,
 ): Promise<void> {
   const chartPrompt = detailsContext?.prompt ?? travelQuery ?? "";
   let chartAttachment: AttachmentBuilder | undefined;
+  let chartDataContext: import("./discord/research-charts.js").ResearchChartDataContext | undefined;
+  let chartInputPrompt: ReturnType<typeof createResearchChartInputPrompt> | null = null;
+  let chartInputSentToDm = false;
   let chartStatus: "market-data-unlicensed" | "no-verified-table" | "render-failed" | "needs-measure" | "ready" | "not-requested" = "not-requested";
   let chartMeasureRows: ReturnType<typeof createResearchChartMeasureRows> = [];
   if (chartPrompt) {
@@ -579,6 +588,7 @@ async function replyWithAiAnswer(
       const chart = await buildVerifiedResearchChart(chartPrompt, chartSources, language, new Date(), message.author.id);
       chartStatus = chart.status;
       if (chart.status === "ready") {
+        chartDataContext = chart.dataContext;
         chartAttachment = new AttachmentBuilder(chart.buffer, {
           name: chart.fileName,
           description: chart.altText,
@@ -591,13 +601,35 @@ async function replyWithAiAnswer(
       logger.warn({ err: error, messageId: message.id }, "Verified research chart could not be rendered");
     }
   }
-  const answerForDisplay = researchChartAnswer(
+  if (chartStatus === "no-verified-table" && isExplicitResearchChartRequest(chartPrompt)) {
+    const inputPrompt = createResearchChartInputPrompt(message.author.id, chartPrompt, language);
+    if (message.channel.type === ChannelType.DM) {
+      chartInputPrompt = inputPrompt;
+    } else {
+      try {
+        await message.author.send({
+          content: `${researchChartNotice(language, "no-verified-table")}\n\n${inputPrompt.content}`,
+          components: inputPrompt.components,
+          allowedMentions: { parse: [] },
+        });
+        chartInputSentToDm = true;
+      } catch (error) {
+        cancelResearchChartInputPrompt(inputPrompt.id);
+        logger.info({ err: error, userId: message.author.id }, "Chart data form could not be sent by DM");
+      }
+    }
+  }
+  let answerForDisplay = researchChartAnswer(
     answer,
     chartStatus,
     language,
     isExplicitlyUncertainAnswer(answer),
     detailsContext?.verifiedTextEvidence ?? false,
   );
+  if (chartInputPrompt) answerForDisplay = `${answerForDisplay}\n\n${chartInputPrompt.content}`;
+  else if (chartStatus === "no-verified-table" && isExplicitResearchChartRequest(chartPrompt)) {
+    answerForDisplay = `${answerForDisplay}\n\n${chartInputFallbackCopy(language, chartInputSentToDm)}`;
+  }
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
   const checkedOn = kind && webResults.length
     ? new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
@@ -625,6 +657,7 @@ async function replyWithAiAnswer(
     : { parse: [] as const };
   const replyRows = [
     ...chartMeasureRows,
+    ...(chartInputPrompt?.components ?? []),
     ...(detailsRow ? [detailsRow] : sourcesButton ? [sourcesButton] : []),
   ].slice(0, 5);
   const firstReply = replyRows.length
@@ -658,6 +691,11 @@ async function replyWithAiAnswer(
   if (!delivery.complete) {
     logger.warn({ messageId: message.id, deliveredChunks: replies.length, expectedChunks: payloads.length },
       "AI answer was only partially delivered; suppressing a duplicate fallback reply");
+  }
+  if (chartDataContext && replies.length) {
+    registerChart(replies.map((reply) => reply.id), chartDataContext, message.channelId, message.author.id);
+  } else if (chartContextToCarry && replies.length) {
+    for (const reply of replies) rememberChartMessage(reply.id, chartContextToCarry);
   }
   if (detailsCustomId && detailsRow) {
     try {
@@ -846,8 +884,8 @@ export function startBot(): void {
       if (evidence.status !== "ready") {
         const text = evidence.status === "blocked"
           ? language === "fr"
-            ? "Je peux lire uniquement un lien HTTPS public, sans connexion ni redirection vers une adresse privée."
-            : "I can only read a public HTTPS link, without sign-in or redirects to a private address."
+            ? "Je peux lire uniquement un lien HTTPS public, sans connexion, jeton d’accès ni redirection vers une adresse privée."
+            : "I can only read a public HTTPS link, without sign-in tokens or redirects to a private address."
           : evidence.status === "no-table"
             ? language === "fr"
               ? "Je n’ai pas trouvé de tableau numérique lisible sur ce lien. Essaie une page qui affiche le tableau directement."
@@ -864,25 +902,37 @@ export function startBot(): void {
         language,
         new Date(),
         message.author.id,
+        prompt,
       );
+      const safeSourceUrl = new URL(evidence.source.url);
+      safeSourceUrl.search = "";
+      safeSourceUrl.hash = "";
+      const sourceReference = safeSourceUrl.toString().length <= 1_200
+        ? safeSourceUrl.toString()
+        : safeSourceUrl.origin;
       if (chart.status === "ready") {
-        await message.reply({
+        const chartMessage = await message.reply({
           content: language === "fr"
-            ? "Voilà le graphique. Les valeurs sont reprises du tableau du lien fourni, sans vérification indépendante."
-            : "Here's the chart. Values are copied from the table at your link and have not been independently verified.",
+            ? `Voilà le graphique. Les valeurs sont reprises du tableau du lien fourni, sans vérification indépendante.\nSource : ${sourceReference}`
+            : `Here's the chart. Values are copied from your link and have not been independently verified.\nSource: ${sourceReference}`,
           files: [new AttachmentBuilder(chart.buffer, { name: chart.fileName, description: chart.altText })],
           allowedMentions: { parse: [] },
         });
+        registerChart([chartMessage.id], chart.dataContext, message.channelId, message.author.id);
       } else if (chart.status === "needs-measure") {
         await message.reply({
-          content: `${researchChartAvailableMeasureQuestion(language)}\n\n${language === "fr" ? "Les valeurs viennent du lien fourni et ne sont pas vérifiées indépendamment." : "Values come from your link and are not independently verified."}`,
+          content: `${researchChartAvailableMeasureQuestion(language)}\n\n${language === "fr" ? "Les valeurs viennent du lien fourni et ne sont pas vérifiées indépendamment." : "Values come from your link and are not independently verified."}\nSource: ${sourceReference}`,
           components: createResearchChartMeasureRows(chart.selectionId, chart.measures, language),
           allowedMentions: { parse: [] },
         });
       } else {
         await message.reply(language === "fr"
-          ? "Je n’ai pas pu repérer une série de périodes et de nombres suffisamment claire dans le tableau."
-          : "I couldn't identify a clear series of periods and numbers in that table.");
+          ? chart.status === "render-failed"
+            ? researchChartNotice(language, "render-failed")
+            : "Je n’ai pas pu repérer une série de périodes et de nombres suffisamment claire dans le tableau."
+          : chart.status === "render-failed"
+            ? researchChartNotice(language, "render-failed")
+            : "I couldn't identify a clear series of periods and numbers in that table.");
       }
       return true;
     }
@@ -902,13 +952,14 @@ export function startBot(): void {
         : language === "fr" ? "Valeur" : "Value";
       const chart = await buildUserProvidedChart(title, measure, rows.join("\n"), language);
       if (chart.status === "ready") {
-        await message.reply({
+        const chartMessage = await message.reply({
           content: language === "fr"
             ? "Voilà le graphique d’après les valeurs que tu as fournies. Elles n’ont pas été vérifiées par une source externe."
             : "Here's the chart from the values you supplied. They have not been externally verified.",
           files: [new AttachmentBuilder(chart.buffer, { name: chart.fileName, description: chart.altText })],
           allowedMentions: { parse: [] },
         });
+        registerChart([chartMessage.id], chart.dataContext, message.channelId, message.author.id);
       } else {
         await message.reply(language === "fr"
           ? "Je n’ai pas pu lire les lignes. Utilise le format `2022: 0`, une ligne par période, avec au moins deux lignes."
@@ -917,9 +968,7 @@ export function startBot(): void {
       return true;
     }
 
-    const normalized = prompt.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    const personal = /\b(?:mon|ma|mes|moi|mes propres|my|mine|our|ours|mi|mis|mio|mía|meine|mein|meiner|meines|nostro|nostra|私の|내)\b/.test(normalized);
-    if (!personal) return false;
+    if (!isUserProvidedChartRequest(prompt)) return false;
 
     const flow = createResearchChartInputPrompt(message.author.id, prompt, language);
     try {
@@ -996,9 +1045,11 @@ export function startBot(): void {
 
     if (await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
     if (await handleCustomResearchChart(message, prompt, aiResponseLang)) return;
-    let multiIntent = isExplicitResearchChartRequest(prompt) ? null : classifyMultiIntentQuestion(prompt);
+    const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
+      ?? getRecentChartFollowUpContext(message.channelId, message.author.id, prompt);
+    let multiIntent = chartContext || isExplicitResearchChartRequest(prompt) ? null : classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
-    if (openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
+    if (!chartContext && openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
       if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
@@ -1007,39 +1058,39 @@ export function startBot(): void {
       if (resolved.handled) return;
       multiIntent = resolved.plan;
     }
-    if (!multiIntent && await handleWeatherDialogue(message, prompt, aiResponseLang)) return;
+    if (!chartContext && !multiIntent && await handleWeatherDialogue(message, prompt, aiResponseLang)) return;
     if (multiIntent?.transportQuery) {
       transportHandledSeparately = await handleTransportDialogue(message, multiIntent.transportQuery, aiResponseLang);
-    } else if (await handleTransportDialogue(message, prompt, aiResponseLang)) return;
+    } else if (!chartContext && await handleTransportDialogue(message, prompt, aiResponseLang)) return;
     if (await handleAiActionRequest(message, prompt, openai, aiResponseLang, commandOptions)) return;
     const route = await measureAiRequestStage("routing", () => classifyAiMessage(prompt));
-    if (!multiIntent && route.intent === "greeting") {
+    if (!chartContext && !multiIntent && route.intent === "greeting") {
       const greeting = commandOptions.voiceInput && aiResponseLang === "fr"
         ? getRandomFrenchVoiceGreeting().text
         : directGreeting(message, aiResponseLang);
       await message.reply(greeting);
       return;
     }
-    if (!multiIntent && route.intent === "identity") {
+    if (!chartContext && !multiIntent && route.intent === "identity") {
       await message.reply(directIdentityAnswer(aiResponseLang));
       return;
     }
-    if (!multiIntent && route.intent === "creator") {
+    if (!chartContext && !multiIntent && route.intent === "creator") {
       await message.reply(
         creatorClaimAcknowledgementReply(prompt, aiResponseLang, isBotOwner(message.author.id))
           ?? directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)),
       );
       return;
     }
-    if (!multiIntent && route.intent === "creator_preference") {
+    if (!chartContext && !multiIntent && route.intent === "creator_preference") {
       await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
       return;
     }
-    if (!multiIntent && route.intent === "capabilities") {
+    if (!chartContext && !multiIntent && route.intent === "capabilities") {
       await message.reply(directCapabilitiesAnswer(aiResponseLang));
       return;
     }
-    if (!multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(prompt)) {
+    if (!chartContext && !multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(prompt)) {
       const explicitPlace = requestedTimePlace(prompt);
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
       if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
@@ -1069,16 +1120,20 @@ export function startBot(): void {
             : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
           transportHandledSeparately = true;
         }
-      } else if (!multiIntent && await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
-      const ownerKnowledge = await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang);
+      } else if (!chartContext && !multiIntent && await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
+      const ownerKnowledge = chartContext
+        ? { handled: false, preferenceGuidance: "" }
+        : await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang);
       if (ownerKnowledge.handled) return;
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       const history = getAiHistory(conversationKey(message));
-      const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
+      const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? prompt : undefined);
       const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
       const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-      const shouldSearch = isExplicitResearchChartRequest(prompt) || isTopListQuery(prompt) || route.needsResearch ||
-        Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
+      const shouldSearch = !chartContext && (
+        isExplicitResearchChartRequest(prompt) || isTopListQuery(prompt) || route.needsResearch ||
+        Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length)
+      );
       if (multiIntent?.weatherQuery && !await authorizeTransport(message, aiResponseLang)) return;
       const searchQuery = shouldSearch
         ? isLatestNewsRequest(prompt) ? prompt : buildMessageResearchQuery(message, prompt)
@@ -1105,7 +1160,7 @@ export function startBot(): void {
         await message.reply({ content: research.immediateReply, allowedMentions: { parse: [] } });
         return;
       }
-      if (!isExplicitResearchChartRequest(prompt) && !research.correction &&
+      if (!chartContext && !isExplicitResearchChartRequest(prompt) && !research.correction &&
         await replyWithLatestNews(message, prompt, webResults, aiResponseLang)) {
         rememberConversationTurn(message, prompt, openai);
         return;
@@ -1114,6 +1169,7 @@ export function startBot(): void {
         { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption, commandOptions.voiceInput) },
         { role: "system", content: speakerContext },
         { role: "system", content: research.guidance },
+        ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
         ...history,
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
@@ -1129,7 +1185,7 @@ export function startBot(): void {
       let rawReply = response.choices[0]?.message?.content
         ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
       let retriedWithResearch = false;
-      if (!isExplicitResearchChartRequest(prompt) && webResults.length === 0 && needsFallbackWebResearch(rawReply, route.intent)) {
+      if (!chartContext && !isExplicitResearchChartRequest(prompt) && webResults.length === 0 && needsFallbackWebResearch(rawReply, route.intent)) {
         retriedWithResearch = true;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         let fallbackResearch: Awaited<ReturnType<typeof researchForTurn>>;
@@ -1170,6 +1226,7 @@ export function startBot(): void {
           { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption, commandOptions.voiceInput) },
           { role: "system", content: await buildSpeakerContext(message, userText) },
           { role: "system", content: research.guidance },
+          ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
           ...getAiHistory(conversationKey(message)),
         ];
         response = await createAnswer(webResults, research.correction);
@@ -1196,7 +1253,7 @@ export function startBot(): void {
         verifiedCalculations: response.verifiedCalculations ?? [],
         verifiedFacts: timeContext ? [timeContext] : [],
         verifiedTextEvidence: Boolean(response.reviewedSources?.length),
-      });
+      }, undefined, chartContext ?? undefined);
       rememberConversationTurn(message, prompt, openai, false, reply);
     } catch (err) {
       logger.error({ err }, "Prefixed AI question error");
@@ -2167,6 +2224,12 @@ export function startBot(): void {
           })],
           allowedMentions: { parse: [] },
         });
+        if (interaction.channelId) {
+          const chartMessage = await interaction.fetchReply().catch(() => null);
+          if (chartMessage) {
+            registerChart([chartMessage.id], outcome.result.dataContext, interaction.channelId, interaction.user.id);
+          }
+        }
         return;
       }
       await interaction.reply({
@@ -2388,6 +2451,9 @@ export function startBot(): void {
             files: [new AttachmentBuilder(result.buffer, { name: result.fileName, description: result.altText })],
           } : {}),
         });
+        if (result.status === "ready" && interaction.channelId) {
+          registerChart([interaction.message.id], result.dataContext, interaction.channelId, interaction.user.id);
+        }
       } catch (error) {
         logger.warn({ err: error }, "Research chart measure selection failed");
         if (interaction.deferred) {
@@ -2780,6 +2846,7 @@ export function startBot(): void {
 
     const botId = client.user?.id ?? "";
     const content = message.content;
+    const chartReplyContext = getChartContextFromReply(message.reference?.messageId, message.channelId);
     const guildPrefix = getPrefix(message.guildId);
     const responseLang = getEffectiveLanguage(message.guildId, message.author.id);
 
@@ -2799,8 +2866,10 @@ export function startBot(): void {
 
     const isDm = message.channel.type === ChannelType.DM;
     if (!content.startsWith(guildPrefix) && !content.startsWith("/")) {
-      const addressedToBot = isDm || (botId.length > 0 && isBotMentioned(message, botId));
+      const addressedToBot = isDm || Boolean(chartReplyContext) || (botId.length > 0 && isBotMentioned(message, botId));
       const cleanedContent = stripMentions(content);
+      const chartRelatedContext = chartReplyContext
+        ?? (addressedToBot ? getRecentChartFollowUpContext(message.channelId, message.author.id, cleanedContent) : null);
       if (addressedToBot && shouldSkipConversation(cleanedContent)) return;
       if (addressedToBot && await handleExplicitMemberMention(message, botId, responseLang)) return;
       if (addressedToBot && !commandSafety(cleanedContent) &&
@@ -2829,7 +2898,7 @@ export function startBot(): void {
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang),
         botId,
       )) return;
-      if (await handleAiPersonaNaturalMessage(
+      if (!chartRelatedContext && await handleAiPersonaNaturalMessage(
         message,
         cleanedContent,
         openai,
@@ -2840,15 +2909,15 @@ export function startBot(): void {
       // In servers, weather and transport follow-ups are still explicit bot
       // interactions: ambient messages must not trigger consent checks or
       // Discord's "typing" indicator.
-      if (addressedToBot && !mixedCandidate && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
+      if (addressedToBot && !chartRelatedContext && !mixedCandidate && !classifyMultiIntentQuestion(cleanedContent) && await handleWeatherDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       if (addressedToBot && !mixedCandidate && await clarifyAmbiguousTransportRequest(message, cleanedContent, openai,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
-      if (addressedToBot && !mixedCandidate && await handleTransportDialogue(message, cleanedContent,
+      if (addressedToBot && !chartRelatedContext && !mixedCandidate && await handleTransportDialogue(message, cleanedContent,
         getAiResponseLanguage(message.author.id, cleanedContent, responseLang))) return;
       // Route follow-ups have their own isolated context and must not become
       // city answers to a previous clock/time-zone question.
-      const timeFollowUp = await consumeTimeFollowUp(message, cleanedContent);
+      const timeFollowUp = chartRelatedContext ? null : await consumeTimeFollowUp(message, cleanedContent);
       if (timeFollowUp) { await message.reply(timeFollowUp); return; }
       if ((addressedToBot || hasAiCommandParameterReply(message)) && await handleAiActionRequest(
         message, cleanedContent, openai,
@@ -2873,6 +2942,8 @@ export function startBot(): void {
       const userText = content.trim();
       if (!userText) { await message.reply("Hey! 👋 Send me a message and I'll do my best to help!"); return; }
       const aiResponseLang = getAiResponseLanguage(message.author.id, userText, responseLang);
+      const chartContext = getChartContextFromReply(message.reference?.messageId, message.channelId)
+        ?? getRecentChartFollowUpContext(message.channelId, message.author.id, userText);
       if (await handleNaturalServerAdminRequest(message, client, userText)) return;
       if (await handleNaturalCustomCommandRequest(message, userText)) return;
       if (await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return;
@@ -2893,9 +2964,9 @@ export function startBot(): void {
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
       if (await handleCustomResearchChart(message, userText, aiResponseLang)) return;
-      let multiIntent = isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
+      let multiIntent = chartContext || isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
+      if (!chartContext && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         const resolved = await measureAiRequestStage("routing", () =>
           resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent));
@@ -2903,30 +2974,30 @@ export function startBot(): void {
         multiIntent = resolved.plan;
       }
       const route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
-      if (!multiIntent && route.intent === "greeting") {
+      if (!chartContext && !multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "identity") {
+      if (!chartContext && !multiIntent && route.intent === "identity") {
         await message.reply(directIdentityAnswer(aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "creator") {
+      if (!chartContext && !multiIntent && route.intent === "creator") {
         await message.reply(
           creatorClaimAcknowledgementReply(userText, aiResponseLang, isBotOwner(message.author.id))
             ?? directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)),
         );
         return;
       }
-      if (!multiIntent && route.intent === "creator_preference") {
+      if (!chartContext && !multiIntent && route.intent === "creator_preference") {
         await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "capabilities") {
+      if (!chartContext && !multiIntent && route.intent === "capabilities") {
         await message.reply(directCapabilitiesAnswer(aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
+      if (!chartContext && !multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
         const explicitPlace = requestedTimePlace(userText);
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
         if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
@@ -2962,17 +3033,21 @@ export function startBot(): void {
               ? "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet."
               : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
           }
-        } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
-        const ownerKnowledge = await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
+        } else if (!chartContext && !multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
+        const ownerKnowledge = chartContext
+          ? { handled: false, preferenceGuidance: "" }
+          : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
         if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const history = getAiHistory(conversationKey(message));
-        const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
+        const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-        const shouldSearch = isTopListQuery(userText) || route.needsResearch ||
-          Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
+        const shouldSearch = !chartContext && (
+          isTopListQuery(userText) || route.needsResearch ||
+          Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length)
+        );
         const searchQuery = shouldSearch
           ? isLatestNewsRequest(userText) ? userText : buildMessageResearchQuery(message, userText)
           : userText;
@@ -2994,7 +3069,7 @@ export function startBot(): void {
           await message.reply({ content: research.immediateReply, allowedMentions: { parse: [] } });
           return;
         }
-        if (!research.correction && await replyWithLatestNews(message, userText, webResults, aiResponseLang)) {
+        if (!chartContext && !research.correction && await replyWithLatestNews(message, userText, webResults, aiResponseLang)) {
           rememberConversationTurn(message, userText, openai);
           return;
         }
@@ -3003,6 +3078,7 @@ export function startBot(): void {
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: speakerContext },
           { role: "system", content: research.guidance },
+          ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
           ...history,
         ];
         const response = await createReliableCompletion(openai, {
@@ -3025,7 +3101,7 @@ export function startBot(): void {
           openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
           verifiedCalculations: response.verifiedCalculations ?? [],
           verifiedFacts: timeContext ? [timeContext] : [],
-        });
+        }, undefined, chartContext ?? undefined);
         void offerConversationReminder(message, userText, aiResponseLang);
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);
@@ -3037,9 +3113,11 @@ export function startBot(): void {
     }
 
     // --- @mention AI chat ---
-    if (!isDm && botId && isBotMentioned(message, botId)) {
+    if (!isDm && botId && (isBotMentioned(message, botId) || Boolean(chartReplyContext))) {
       const userText = stripMentions(content);
       if (!userText) { await message.reply("Hey! 👋 Mention me with a message and I'll help!"); return; }
+      const chartContext = chartReplyContext
+        ?? getRecentChartFollowUpContext(message.channelId, message.author.id, userText);
       const reportedBotInsult = isReportedBotSexualizedInsult(userText);
       const reportedTargetId = reportedBotInsult
         ? uniqueReportedInsultMentionTarget([...message.mentions.users.values()], message.author.id, botId)
@@ -3077,9 +3155,9 @@ export function startBot(): void {
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
       if (await handleCustomResearchChart(message, userText, aiResponseLang)) return;
-      let multiIntent = isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
+      let multiIntent = chartContext || isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
+      if (!chartContext && openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
@@ -3089,30 +3167,30 @@ export function startBot(): void {
         multiIntent = resolved.plan;
       }
       const route = await measureAiRequestStage("routing", () => classifyAiMessage(userText));
-      if (!multiIntent && route.intent === "greeting") {
+      if (!chartContext && !multiIntent && route.intent === "greeting") {
         await message.reply(directGreeting(message, aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "identity") {
+      if (!chartContext && !multiIntent && route.intent === "identity") {
         await message.reply(directIdentityAnswer(aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "creator") {
+      if (!chartContext && !multiIntent && route.intent === "creator") {
         await message.reply(
           creatorClaimAcknowledgementReply(userText, aiResponseLang, isBotOwner(message.author.id))
             ?? directCreatorAnswer(aiResponseLang, isBotOwner(message.author.id)),
         );
         return;
       }
-      if (!multiIntent && route.intent === "creator_preference") {
+      if (!chartContext && !multiIntent && route.intent === "creator_preference") {
         await message.reply(directCreatorPreferenceAnswer(aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "capabilities") {
+      if (!chartContext && !multiIntent && route.intent === "capabilities") {
         await message.reply(directCapabilitiesAnswer(aiResponseLang));
         return;
       }
-      if (!multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
+      if (!chartContext && !multiIntent && route.intent === "time" && !route.needsResearch && !isWeatherRequest(userText)) {
         const explicitPlace = requestedTimePlace(userText);
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
         if (explicitPlace && timezone) await saveAiTimezone(message.author.id, explicitPlace, timezone);
@@ -3153,16 +3231,20 @@ export function startBot(): void {
               ? "Je n’ai pas réussi à traiter cette partie transport avec les modules officiels. Je réponds aux autres parties sans inventer de trajet."
               : "I couldn't handle the transport part with the official modules. I'll answer the other parts without inventing a route.");
           }
-        } else if (!multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
-        const ownerKnowledge = await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
+        } else if (!chartContext && !multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
+        const ownerKnowledge = chartContext
+          ? { handled: false, preferenceGuidance: "" }
+          : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
         if (ownerKnowledge.handled) return;
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const history = getAiHistory(conversationKey(message));
-        const timeQuery = multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
+        const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
         const explicitPlace = timeQuery ? requestedTimePlace(timeQuery) : null;
         const timezone = explicitPlace ? resolveTimeZone(explicitPlace) : null;
-        const shouldSearch = isTopListQuery(userText) || route.needsResearch ||
-          Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length);
+        const shouldSearch = !chartContext && (
+          isTopListQuery(userText) || route.needsResearch ||
+          Boolean(multiIntent?.weatherQuery || multiIntent?.footballQuery || multiIntent?.researchQueries?.length)
+        );
         const searchQuery = shouldSearch
           ? isLatestNewsRequest(userText) ? userText : buildMessageResearchQuery(message, userText)
           : userText;
@@ -3184,7 +3266,7 @@ export function startBot(): void {
           await message.reply({ content: research.immediateReply, allowedMentions: { parse: [] } });
           return;
         }
-        if (!research.correction && await replyWithLatestNews(message, userText, webResults, aiResponseLang)) {
+        if (!chartContext && !research.correction && await replyWithLatestNews(message, userText, webResults, aiResponseLang)) {
           void offerConversationReminder(message, userText, aiResponseLang);
           rememberConversationTurn(message, userText, openai);
           return;
@@ -3194,6 +3276,7 @@ export function startBot(): void {
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: speakerContext },
           { role: "system", content: research.guidance },
+          ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
           ...history,
         ];
         const response = await createReliableCompletion(openai, {
@@ -3218,7 +3301,7 @@ export function startBot(): void {
           openai, messages, prompt: userText, evidence: currentGameAnswer?.sources ?? webResults,
           verifiedCalculations: response.verifiedCalculations ?? [],
           verifiedFacts: timeContext ? [timeContext] : [],
-        }, reportedTargetId ?? undefined);
+        }, reportedTargetId ?? undefined, chartContext ?? undefined);
         void offerConversationReminder(message, userText, aiResponseLang);
         rememberConversationTurn(message, userText, openai, false, reply);
         void maybeAskMainAssistantCreatorPrivately(message, userText, reply, openai, aiResponseLang);

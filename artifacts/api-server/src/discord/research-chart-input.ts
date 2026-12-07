@@ -24,6 +24,8 @@ const pendingInputs = new Map<string, {
 const COPY: Record<string, {
   prompt: string;
   button: string;
+  noTableSent: string;
+  noTableDmUnavailable: string;
   title: string;
   measure: string;
   values: string;
@@ -40,6 +42,8 @@ const COPY: Record<string, {
   fr: {
     prompt: "Saisis chaque période et sa valeur sur une ligne. Exemple : `2022: 0` puis `2023: 0`. Les zéros sont conservés. Tes données et le graphique resteront dans ce MP.",
     button: "Saisir les données",
+    noTableSent: "Je n’ai pas trouvé de tableau fiable. Je t’ai envoyé un formulaire privé pour saisir tes valeurs si tu veux créer ce graphique.",
+    noTableDmUnavailable: "Je n’ai pas trouvé de tableau fiable. Je ne peux pas t’envoyer le formulaire privé; active les MP si tu veux saisir tes valeurs.",
     title: "Titre du graphique",
     measure: "Nom et unité de la valeur",
     values: "Période : valeur, une ligne par point",
@@ -56,6 +60,8 @@ const COPY: Record<string, {
   en: {
     prompt: "Enter one period and value per line, for example `2022: 0` and `2023: 0`. Zeros are kept. Your data and chart stay in this DM.",
     button: "Enter data",
+    noTableSent: "I couldn't find a reliable table. I sent you a private form in case you'd like to enter values for this chart.",
+    noTableDmUnavailable: "I couldn't find a reliable table or send you the private form. Enable DMs if you'd like to enter values.",
     title: "Chart title",
     measure: "Value name and unit",
     values: "Period: value, one point per line",
@@ -72,6 +78,8 @@ const COPY: Record<string, {
   es: {
     prompt: "Escribe un periodo y un valor por línea, por ejemplo `2022: 0` y `2023: 0`. Los ceros se conservan. Tus datos y el gráfico permanecerán en este mensaje privado.",
     button: "Introducir datos",
+    noTableSent: "No encontré una tabla fiable. Te envié un formulario privado por si quieres introducir los valores.",
+    noTableDmUnavailable: "No encontré una tabla fiable y no pude enviarte el formulario privado. Activa los mensajes privados si quieres introducir los valores.",
     title: "Título del gráfico",
     measure: "Nombre y unidad del valor",
     values: "Periodo: valor, un punto por línea",
@@ -88,6 +96,8 @@ const COPY: Record<string, {
   de: {
     prompt: "Gib pro Zeile einen Zeitraum und einen Wert ein, zum Beispiel `2022: 0` und `2023: 0`. Nullen bleiben erhalten. Deine Daten und das Diagramm bleiben in dieser Direktnachricht.",
     button: "Daten eingeben",
+    noTableSent: "Ich habe keine zuverlässige Tabelle gefunden und dir ein privates Formular zum Eingeben eigener Werte gesendet.",
+    noTableDmUnavailable: "Ich habe keine zuverlässige Tabelle gefunden und konnte dir kein privates Formular senden. Aktiviere Direktnachrichten, um eigene Werte einzugeben.",
     title: "Diagrammtitel",
     measure: "Wertname und Einheit",
     values: "Zeitraum: Wert, ein Punkt je Zeile",
@@ -104,6 +114,8 @@ const COPY: Record<string, {
   pt: {
     prompt: "Indica um período e um valor por linha, por exemplo `2022: 0` e `2023: 0`. Os zeros são mantidos. Os dados e o gráfico ficam nesta mensagem privada.",
     button: "Introduzir dados",
+    noTableSent: "Não encontrei uma tabela fiável. Enviei-te um formulário privado caso queiras inserir os valores.",
+    noTableDmUnavailable: "Não encontrei uma tabela fiável nem consegui enviar o formulário privado. Ativa as mensagens privadas para inserir valores.",
     title: "Título do gráfico",
     measure: "Nome e unidade do valor",
     values: "Período: valor, um ponto por linha",
@@ -120,6 +132,8 @@ const COPY: Record<string, {
   it: {
     prompt: "Inserisci un periodo e un valore per riga, ad esempio `2022: 0` e `2023: 0`. Gli zeri vengono mantenuti. I dati e il grafico resteranno in questo messaggio privato.",
     button: "Inserisci dati",
+    noTableSent: "Non ho trovato una tabella affidabile. Ti ho inviato un modulo privato per inserire i valori, se vuoi.",
+    noTableDmUnavailable: "Non ho trovato una tabella affidabile e non sono riuscito a inviarti il modulo privato. Attiva i messaggi privati per inserire i valori.",
     title: "Titolo del grafico",
     measure: "Nome e unità del valore",
     values: "Periodo: valore, un punto per riga",
@@ -136,6 +150,8 @@ const COPY: Record<string, {
   ja: {
     prompt: "1行に期間と値を1つずつ入力してください。例: `2022: 0`、`2023: 0`。ゼロもそのまま扱います。データとグラフはこのDM内にとどまります。",
     button: "データを入力",
+    noTableSent: "信頼できる表が見つからなかったため、値を入力できる非公開フォームをDMで送りました。",
+    noTableDmUnavailable: "信頼できる表が見つからず、非公開フォームも送れませんでした。値を入力するにはDMを有効にしてください。",
     title: "グラフのタイトル",
     measure: "値の名前と単位",
     values: "期間: 値（1行に1点）",
@@ -152,6 +168,8 @@ const COPY: Record<string, {
   nl: {
     prompt: "Vul één periode en waarde per regel in, bijvoorbeeld `2022: 0` en `2023: 0`. Nullen blijven behouden. Je gegevens en grafiek blijven in dit privébericht.",
     button: "Gegevens invoeren",
+    noTableSent: "Ik vond geen betrouwbare tabel. Ik heb je een privéformulier gestuurd om eventueel zelf waarden in te voeren.",
+    noTableDmUnavailable: "Ik vond geen betrouwbare tabel en kon het privéformulier niet sturen. Schakel privéberichten in om zelf waarden in te voeren.",
     title: "Grafiektitel",
     measure: "Naam en eenheid van de waarde",
     values: "Periode: waarde, één punt per regel",
@@ -168,6 +186,8 @@ const COPY: Record<string, {
   ru: {
     prompt: "Укажите период и значение в каждой строке, например `2022: 0` и `2023: 0`. Нули сохраняются. Данные и график останутся в личном сообщении.",
     button: "Ввести данные",
+    noTableSent: "Надёжная таблица не найдена. Я отправил личную форму, если вы хотите ввести значения самостоятельно.",
+    noTableDmUnavailable: "Надёжная таблица не найдена, и личную форму отправить не удалось. Включите личные сообщения, чтобы ввести значения.",
     title: "Название графика",
     measure: "Название и единица значения",
     values: "Период: значение, одна точка в строке",
@@ -184,6 +204,8 @@ const COPY: Record<string, {
   pl: {
     prompt: "Wpisz jeden okres i wartość w każdym wierszu, na przykład `2022: 0` i `2023: 0`. Zera pozostają bez zmian. Dane i wykres pozostaną w tej prywatnej wiadomości.",
     button: "Wpisz dane",
+    noTableSent: "Nie znalazłem wiarygodnej tabeli. Wysłałem prywatny formularz, jeśli chcesz samodzielnie wpisać wartości.",
+    noTableDmUnavailable: "Nie znalazłem wiarygodnej tabeli i nie mogłem wysłać prywatnego formularza. Włącz wiadomości prywatne, aby wpisać wartości.",
     title: "Tytuł wykresu",
     measure: "Nazwa i jednostka wartości",
     values: "Okres: wartość, jeden punkt w wierszu",
@@ -200,6 +222,8 @@ const COPY: Record<string, {
   tr: {
     prompt: "Her satıra bir dönem ve değer gir; örnek: `2022: 0`, `2023: 0`. Sıfırlar korunur. Verilerin ve grafik bu özel mesajda kalır.",
     button: "Verileri gir",
+    noTableSent: "Güvenilir bir tablo bulamadım. Değerleri girmek istersen diye sana özel bir form gönderdim.",
+    noTableDmUnavailable: "Güvenilir bir tablo bulamadım ve özel formu gönderemedim. Değerleri girmek için özel mesajları aç.",
     title: "Grafik başlığı",
     measure: "Değerin adı ve birimi",
     values: "Dönem: değer, her satırda bir nokta",
@@ -219,6 +243,26 @@ function copyFor(language: string) {
   return COPY[language] ?? COPY.en!;
 }
 
+export function isUserProvidedChartRequest(prompt: string): boolean {
+  const normalized = prompt.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  const withoutImperativeMe = normalized.replace(
+    /\b(fais|cree|montre|affiche|donne|make|create|show|give)-moi\b/g,
+    "$1",
+  );
+  const personalMetric = /\b(?:mon|ma|mes|moi|my|mine|our|ours|mi|mis|mio|mia|meine|mein|meiner|meines|nostro|nostra|私の|내)\b/.test(
+    withoutImperativeMe,
+  );
+  const explicitUserData = /\b(?:custom|customized|customised|personnalise|personnalisee|personnalises|personnalisees|mes donnees|mes valeurs|mes propres donnees|avec mes valeurs|my data|my values|own data|own values|user provided data)\b/.test(
+    normalized,
+  );
+  return personalMetric || explicitUserData;
+}
+
+export function chartInputFallbackCopy(language: string, sentToDm: boolean): string {
+  const copy = copyFor(language);
+  return sentToDm ? copy.noTableSent : copy.noTableDmUnavailable;
+}
+
 function shortText(value: string, limit: number): string {
   return value.replace(/\s+/g, " ").trim().slice(0, limit);
 }
@@ -232,8 +276,11 @@ export function createResearchChartInputPrompt(userId: string, prompt: string, l
     .replace(/\b(?:fais(?:-moi)?|cr[eé]e(?:-moi)?|montre(?:-moi)?|affiche(?:-moi)?|make|create|show)\b/gi, "")
     .replace(/\b(?:un|une|le|la|les|des|du|de|sur|graphique|graphe|courbe|diagramme|chart|graph|plot)\b/gi, "")
     .replace(/[?!]/g, " ");
-  const title = shortText(text, 80) || (language === "fr" ? "Mon graphique" : "My chart");
-  const relationTitle = /relation/i.test(title) ? "Nombre de relations" : title;
+  let title = shortText(text, 80) || (language === "fr" ? "Mon graphique" : "My chart");
+  if (/relation/i.test(title)) title = language === "fr" ? "Nombre de mes relations" : "My relationships";
+  const relationTitle = /relation/i.test(title)
+    ? language === "fr" ? "Nombre de relations" : "Number of relationships"
+    : title;
   const id = randomUUID();
   pendingInputs.set(id, {
     userId,
@@ -252,6 +299,10 @@ export function createResearchChartInputPrompt(userId: string, prompt: string, l
     content: copy.prompt,
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
   };
+}
+
+export function cancelResearchChartInputPrompt(id: string): void {
+  pendingInputs.delete(id);
 }
 
 export async function openResearchChartInputModal(

@@ -14,7 +14,7 @@ export type ChartUrlEvidence =
 
 export function chartUrlsInText(text: string): string[] {
   return [...text.matchAll(/https?:\/\/[^\s<>()]+/gi)]
-    .map((match) => match[0]!.replace(/[.,!?;:)\]}]+$/g, ""))
+    .map((match) => match[0]!.replace(/[.,!?;:)>}\]]+$/g, ""))
     .filter(Boolean);
 }
 
@@ -23,7 +23,7 @@ function inNetwork(address: string, network: number, prefix: number): boolean {
   return Math.floor(value / 2 ** (32 - prefix)) === Math.floor(network / 2 ** (32 - prefix));
 }
 
-function isPublicIPv4(address: string): boolean {
+export function isPublicChartIPv4(address: string): boolean {
   if (isIP(address) !== 4) return false;
   const blocked: Array<[number, number]> = [
     [0x00000000, 8], [0x0a000000, 8], [0x64400000, 10], [0x7f000000, 8],
@@ -35,16 +35,28 @@ function isPublicIPv4(address: string): boolean {
 }
 
 function validateUrl(url: URL): boolean {
+  const hasCredentialQuery = [...url.searchParams.keys()].some((key) =>
+    /(?:api[_-]?key|access[_-]?token|(?:^|[_-])(?:key|token|secret|signature|sig|auth|password|session|credential)(?:$|[_-]))/i.test(key),
+  );
   return url.protocol === "https:" &&
     !url.username && !url.password &&
     (!url.port || url.port === "443") &&
     isIP(url.hostname) === 0 &&
+    !hasCredentialQuery &&
     !/(?:^|\.)(?:localhost|local|internal|test|invalid)$/i.test(url.hostname);
+}
+
+export function isAllowedChartImportUrl(value: string | URL): boolean {
+  try {
+    return validateUrl(typeof value === "string" ? new URL(value) : value);
+  } catch {
+    return false;
+  }
 }
 
 async function resolvePublicAddress(hostname: string): Promise<string> {
   const addresses = await resolve4(hostname);
-  if (!addresses.length || addresses.some((address) => !isPublicIPv4(address))) {
+  if (!addresses.length || addresses.some((address) => !isPublicChartIPv4(address))) {
     throw new Error("URL host does not resolve only to public IPv4 addresses");
   }
   return addresses[0]!;
@@ -130,9 +142,24 @@ async function fetchPublicHttps(urlText: string): Promise<ChartUrlFetchResult> {
 
 function parseCsvTable(text: string): WebSearchTable | null {
   let records: string[][];
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+  let quoted = false;
+  const delimiterCounts = new Map([ [",", 0], [";", 0], ["\t", 0] ]);
+  for (let index = 0; index < firstLine.length; index += 1) {
+    const character = firstLine[index]!;
+    if (character === '"' && firstLine[index + 1] === '"') {
+      index += 1;
+    } else if (character === '"') {
+      quoted = !quoted;
+    } else if (!quoted && delimiterCounts.has(character)) {
+      delimiterCounts.set(character, delimiterCounts.get(character)! + 1);
+    }
+  }
+  const delimiter = [...delimiterCounts].sort((left, right) => right[1] - left[1])[0]![0];
   try {
     records = parseCsv(text, {
       bom: true,
+      delimiter,
       columns: false,
       skip_empty_lines: true,
       relax_column_count: false,
@@ -171,6 +198,7 @@ export async function fetchUserChartUrlEvidence(
 ): Promise<ChartUrlEvidence> {
   let fetched: ChartUrlFetchResult;
   try {
+    if (!validateUrl(new URL(url))) return { status: "blocked" };
     fetched = await fetcher(url);
     if (fetched.response.status < 200 || fetched.response.status >= 300) return { status: "unavailable" };
     if (!/^(?:text\/html|application\/xhtml\+xml|text\/csv|application\/csv|text\/plain)\b/.test(fetched.response.contentType)) {

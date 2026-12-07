@@ -10,7 +10,27 @@ export type ResearchChartOutcome =
   | { status: "no-verified-table" }
   | { status: "render-failed" }
   | { status: "needs-measure"; selectionId: string; measures: string[] }
-  | { status: "ready"; buffer: Buffer; fileName: string; altText: string; chartType: "bars" | "line" };
+  | {
+    status: "ready";
+    buffer: Buffer;
+    fileName: string;
+    altText: string;
+    chartType: "bars" | "line";
+    dataContext: ResearchChartDataContext;
+  };
+
+export interface ResearchChartDataContext {
+  title: string;
+  series: Array<{
+    measure: string;
+    points: Array<{ label: string; value: number; rawValue: string }>;
+  }>;
+  sourceTitle: string;
+  sourceHost: string;
+  origin: "verified-source" | "provided-link" | "provided-data";
+  publishedAt?: string;
+  checkedAt: string;
+}
 
 export type ResearchChartSelectionOutcome =
   | { status: "expired" | "invalid" }
@@ -24,11 +44,17 @@ interface ChartPoint {
   rawValue: string;
 }
 
+interface ChartSeries {
+  measure: string;
+  points: ChartPoint[];
+}
+
 interface ChartData {
   kind: "bars" | "line";
   title: string;
   measure: string;
   points: ChartPoint[];
+  series?: ChartSeries[];
   sourceTitle: string;
   sourceHost: string;
   origin: "verified-source" | "provided-link" | "provided-data";
@@ -51,77 +77,77 @@ const NOTICES: Record<string, { ready: string; noData: string; estimate: string;
     ready: "Voilà le graphique, tracé à partir des valeurs du tableau de la source.",
     noData: "Je n’ai pas trouvé de tableau fiable à tracer. Je préfère ne pas inventer les chiffres.",
     estimate: "Pas de tableau source fiable pour le graphique. Estimation IA non vérifiée :",
-    unlicensed: "Je ne peux pas fournir ni afficher de cours boursiers dans Discord sans licence de redistribution. Je peux tracer des chiffres de recherche vérifiés provenant d’un tableau de source.",
+    unlicensed: "Je ne peux pas fournir ni afficher de cours boursiers ou crypto dans Discord sans licence de redistribution. Je peux tracer des chiffres de recherche provenant d’un tableau de source.",
     renderFailed: "Les chiffres ont été vérifiés, mais je n’ai pas réussi à produire l’image du graphique. Consulte les sources avec le bouton 🔎.",
   },
   en: {
     ready: "Here’s the chart, drawn from the values in the source table.",
     noData: "I couldn’t find a reliable table to chart, so I won’t make up the figures.",
     estimate: "No reliable source table was available for a chart. Unverified AI estimate:",
-    unlicensed: "I can’t provide or display stock quotes in Discord without a redistribution licence. I can chart verified research figures from a source table.",
+    unlicensed: "I can’t provide or display stock or crypto prices in Discord without a redistribution licence. I can chart research figures from a source table.",
     renderFailed: "The figures were verified, but I couldn’t render the chart image. Open the sources with the 🔎 button.",
   },
   es: {
     ready: "Aquí tienes el gráfico, trazado con los valores de la tabla de la fuente.",
     noData: "No encontré una tabla fiable para crear el gráfico, así que no voy a inventar las cifras.",
     estimate: "No encontré una tabla fiable para el gráfico. Estimación de IA no verificada:",
-    unlicensed: "No puedo proporcionar ni mostrar cotizaciones bursátiles en Discord sin una licencia de redistribución. Sí puedo representar cifras de investigación verificadas.",
+    unlicensed: "No puedo proporcionar ni mostrar precios de acciones o criptomonedas en Discord sin licencia de redistribución. Sí puedo representar cifras de investigación.",
     renderFailed: "Las cifras se verificaron, pero no pude crear la imagen del gráfico. Consulta las fuentes con el botón 🔎.",
   },
   de: {
     ready: "Hier ist das Diagramm, erstellt aus den Werten der Quellentabelle.",
     noData: "Ich habe keine verlässliche Tabelle für das Diagramm gefunden und werde keine Zahlen erfinden.",
     estimate: "Keine verlässliche Quellentabelle für das Diagramm gefunden. Ungeprüfte KI-Schätzung:",
-    unlicensed: "Ohne Weiterverbreitungslizenz kann ich in Discord keine Aktienkurse bereitstellen oder anzeigen. Verifizierte Forschungsdaten aus einer Quellentabelle kann ich darstellen.",
+    unlicensed: "Ohne Weiterverbreitungslizenz kann ich in Discord keine Aktien- oder Kryptokurse bereitstellen oder anzeigen. Forschungsdaten aus einer Quellentabelle kann ich darstellen.",
     renderFailed: "Die Zahlen wurden geprüft, aber das Diagramm konnte nicht erstellt werden. Öffne die Quellen über die Schaltfläche 🔎.",
   },
   pt: {
     ready: "Aqui está o gráfico, criado com os valores da tabela da fonte.",
     noData: "Não encontrei uma tabela fiável para o gráfico, por isso não vou inventar os números.",
     estimate: "Não encontrei uma tabela de fonte fiável para o gráfico. Estimativa de IA não verificada:",
-    unlicensed: "Não posso fornecer nem mostrar cotações no Discord sem uma licença de redistribuição. Posso representar dados de pesquisa verificados.",
+    unlicensed: "Não posso fornecer nem mostrar cotações de ações ou criptomoedas no Discord sem licença de redistribuição. Posso representar dados de pesquisa.",
     renderFailed: "Os números foram verificados, mas não consegui criar a imagem do gráfico. Consulta as fontes pelo botão 🔎.",
   },
   it: {
     ready: "Ecco il grafico, tracciato usando i valori della tabella della fonte.",
     noData: "Non ho trovato una tabella attendibile per il grafico, quindi non inventerò i numeri.",
     estimate: "Non ho trovato una tabella attendibile per il grafico. Stima IA non verificata:",
-    unlicensed: "Non posso fornire o mostrare quotazioni azionarie su Discord senza una licenza di ridistribuzione. Posso rappresentare dati di ricerca verificati.",
+    unlicensed: "Non posso fornire o mostrare quotazioni azionarie o criptovalute su Discord senza una licenza di ridistribuzione. Posso rappresentare dati di ricerca.",
     renderFailed: "I dati sono stati verificati, ma non sono riuscito a creare l’immagine del grafico. Apri le fonti con il pulsante 🔎.",
   },
   ja: {
     ready: "出典の表にある数値からグラフを作成しました。",
     noData: "グラフに使える信頼できる表が見つからなかったため、数値を作り出すことはしません。",
     estimate: "グラフに使える信頼できる出典の表が見つかりませんでした。未検証のAI推定値：",
-    unlicensed: "再配布ライセンスがないため、Discordで株価を提供・表示できません。出典の数値表にある検証済みの調査データなら表示できます。",
+    unlicensed: "再配布ライセンスがないため、Discordで株価や暗号資産の価格を提供・表示できません。出典の数値表にある調査データなら表示できます。",
     renderFailed: "数値は確認できましたが、グラフ画像を作成できませんでした。🔎ボタンから出典を確認してください。",
   },
   nl: {
     ready: "Hier is de grafiek, gemaakt met de waarden uit de brontabel.",
     noData: "Ik vond geen betrouwbare tabel voor deze grafiek en ga daarom geen cijfers verzinnen.",
     estimate: "Geen betrouwbare brontabel voor de grafiek gevonden. Niet-geverifieerde AI-schatting:",
-    unlicensed: "Zonder herverdelingslicentie kan ik geen aandelenkoersen in Discord geven of tonen. Geverifieerde onderzoeksgegevens uit een brontabel kan ik wel weergeven.",
+    unlicensed: "Zonder herverdelingslicentie kan ik geen aandelen- of cryptoprijzen in Discord geven of tonen. Onderzoeksgegevens uit een brontabel kan ik wel weergeven.",
     renderFailed: "De cijfers zijn gecontroleerd, maar de grafiekafbeelding kon niet worden gemaakt. Bekijk de bronnen via de 🔎-knop.",
   },
   ru: {
     ready: "Вот график, построенный по значениям из таблицы источника.",
     noData: "Не удалось найти надёжную таблицу для графика, поэтому я не буду придумывать числа.",
     estimate: "Не удалось найти надёжную таблицу источника для графика. Непроверенная оценка ИИ:",
-    unlicensed: "Без лицензии на распространение я не могу предоставлять или показывать биржевые котировки в Discord. Проверенные исследовательские данные из таблицы источника показать можно.",
+    unlicensed: "Без лицензии на распространение я не могу показывать биржевые котировки или цены криптовалют в Discord. Данные исследований из таблицы источника показать можно.",
     renderFailed: "Данные проверены, но создать изображение графика не удалось. Откройте источники кнопкой 🔎.",
   },
   pl: {
     ready: "Oto wykres utworzony na podstawie wartości z tabeli źródłowej.",
     noData: "Nie znalazłem wiarygodnej tabeli do tego wykresu, więc nie będę wymyślać liczb.",
     estimate: "Nie znaleziono wiarygodnej tabeli źródłowej do wykresu. Niezweryfikowane oszacowanie AI:",
-    unlicensed: "Bez licencji na redystrybucję nie mogę podawać ani wyświetlać notowań akcji na Discordzie. Mogę przedstawić zweryfikowane dane z tabeli źródłowej.",
+    unlicensed: "Bez licencji na redystrybucję nie mogę podawać ani wyświetlać cen akcji lub kryptowalut na Discordzie. Mogę przedstawić dane badawcze z tabeli źródłowej.",
     renderFailed: "Dane zostały sprawdzone, ale nie udało się utworzyć obrazu wykresu. Otwórz źródła przyciskiem 🔎.",
   },
   tr: {
     ready: "İşte kaynak tablodaki değerlerle oluşturulan grafik.",
     noData: "Grafik için güvenilir bir tablo bulamadım; bu yüzden sayı uydurmayacağım.",
     estimate: "Grafik için güvenilir bir kaynak tablosu bulamadım. Doğrulanmamış yapay zekâ tahmini:",
-    unlicensed: "Yeniden dağıtım lisansı olmadan Discord'da hisse fiyatı veremem veya gösteremem. Kaynak tablodaki doğrulanmış araştırma verilerini görselleştirebilirim.",
+    unlicensed: "Yeniden dağıtım lisansı olmadan Discord'da hisse veya kripto fiyatı veremem ya da gösteremem. Kaynak tablodaki araştırma verilerini görselleştirebilirim.",
     renderFailed: "Veriler doğrulandı ancak grafik görseli oluşturulamadı. Kaynakları 🔎 düğmesiyle aç.",
   },
 };
@@ -225,6 +251,32 @@ const MEASURE_AVAILABLE_COPY: Record<string, string> = {
   pl: "Dostępnych jest kilka miar. Którą przedstawić na wykresie?",
   tr: "Birden fazla ölçüm mevcut. Hangisini grafiğe ekleyeyim?",
 };
+const DUAL_AXIS_MEASURE_COPY: Record<string, string> = {
+  fr: "Deux axes · une échelle par mesure",
+  en: "Two axes · one scale per measure",
+  es: "Dos ejes · una escala por medida",
+  de: "Zwei Achsen · je eine Skala pro Messwert",
+  pt: "Dois eixos · uma escala por medida",
+  it: "Due assi · una scala per misura",
+  ja: "2軸・指標ごとに別の目盛り",
+  nl: "Twee assen · per meetwaarde een eigen schaal",
+  ru: "Две оси · отдельная шкала для каждого показателя",
+  pl: "Dwie osie · osobna skala dla każdej miary",
+  tr: "İki eksen · her ölçüm için ayrı ölçek",
+};
+const DUAL_AXIS_TITLE_COPY: Record<string, { join: string; byYear: string }> = {
+  fr: { join: "et", byYear: "par année" },
+  en: { join: "and", byYear: "by year" },
+  es: { join: "y", byYear: "por año" },
+  de: { join: "und", byYear: "nach Jahr" },
+  pt: { join: "e", byYear: "por ano" },
+  it: { join: "e", byYear: "per anno" },
+  ja: { join: "・", byYear: "年次" },
+  nl: { join: "en", byYear: "per jaar" },
+  ru: { join: "и", byYear: "по годам" },
+  pl: { join: "i", byYear: "według roku" },
+  tr: { join: "ve", byYear: "yıllara göre" },
+};
 
 export function researchChartMeasureCopy(language: string, key: keyof (typeof MEASURE_CHOICE_COPY)["en"]): string {
   return (MEASURE_CHOICE_COPY[language] ?? MEASURE_CHOICE_COPY.en!)[key];
@@ -235,8 +287,12 @@ export function researchChartAvailableMeasureQuestion(language: string): string 
 }
 
 export function removeResearchChartMeasureQuestion(text: string): string {
-  return Object.values(MEASURE_CHOICE_COPY).reduce(
-    (value, copy) => value.replace(copy.question, ""),
+  const questions = [
+    ...Object.values(MEASURE_CHOICE_COPY).map((copy) => copy.question),
+    ...Object.values(MEASURE_AVAILABLE_COPY),
+  ];
+  return questions.reduce(
+    (value, question) => value.replace(question, ""),
     text,
   ).trim();
 }
@@ -400,6 +456,19 @@ function selectMeasureColumn(prompt: string, headers: string[], candidates: numb
   return matching.length === 1 ? matching[0]!.column : null;
 }
 
+function selectExplicitComparisonColumns(prompt: string, headers: string[], candidates: number[]): number[] | null {
+  if (candidates.length < 2 || candidates.length > 8) return null;
+  const value = normalize(prompt);
+  const connector = /,|&|\b(?:and|both|et|und|y|e|with|avec|con|och|и|oraz|ve|los dos|les deux|ambos)\b|両方|と/.test(value);
+  const singleOnly = /\b(?:only|just|seulement|uniquement|solo|nur|alleen|tylko|только)\b/.test(value);
+  if (!connector || singleOnly) return null;
+  const terms = queryTerms(prompt);
+  const matching = candidates.filter((column) =>
+    terms.some((term) => normalize(headers[column]!).includes(term)),
+  );
+  return matching.length === 2 ? matching : null;
+}
+
 function parseDateLabel(label: string): number | null {
   const value = label.trim();
   if (/^(?:19|20)\d{2}$/.test(value)) return Date.UTC(Number(value), 0, 1);
@@ -487,6 +556,25 @@ function parseTableMeasure(
       language,
       checkedAt: new Date(),
     },
+  };
+}
+
+function buildDualAxisChartData(measures: ChartData[]): ChartData | null {
+  if (measures.length !== 2 || measures.some((item) => item.kind !== "line" || item.points.length < 3)) return null;
+  const first = measures[0]!;
+  const second = measures[1]!;
+  if (
+    first.points.length !== second.points.length ||
+    first.points.some((point, index) => normalize(point.label) !== normalize(second.points[index]!.label))
+  ) return null;
+  const copy = DUAL_AXIS_TITLE_COPY[first.language] ?? DUAL_AXIS_TITLE_COPY.en!;
+  const location = first.title.match(/^(.{1,34}?)\s*[:：]/)?.[1]?.trim();
+  const shortName = (measure: string) => clip(measure.replace(/\s*\([^)]*\)/g, "").trim(), 24);
+  return {
+    ...first,
+    title: `${location ? `${location}: ` : ""}${shortName(first.measure)} ${copy.join} ${shortName(second.measure)} ${copy.byYear}`,
+    measure: DUAL_AXIS_MEASURE_COPY[first.language] ?? DUAL_AXIS_MEASURE_COPY.en!,
+    series: measures.map((item) => ({ measure: item.measure, points: item.points })),
   };
 }
 
@@ -589,7 +677,69 @@ function renderBars(data: ChartData, width: number, height: number, top: number)
   return [...axis, ...rows].join("\n");
 }
 
+function renderDualAxisLine(data: ChartData, width: number, height: number, top: number): string {
+  const series = data.series!;
+  const [first, second] = series;
+  const left = 125, right = 145, bottom = 150;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const dates = first!.points.map((point) => parseDateLabel(point.label)!);
+  const minDate = Math.min(...dates), maxDate = Math.max(...dates);
+  const bounds = (points: ChartPoint[]) => {
+    const minimum = Math.min(...points.map((point) => point.value));
+    const maximum = Math.max(...points.map((point) => point.value));
+    const span = maximum - minimum || Math.max(1, Math.abs(maximum) * 0.1);
+    return { low: minimum - span * 0.12, high: maximum + span * 0.12 };
+  };
+  const firstBounds = bounds(first!.points);
+  const secondBounds = bounds(second!.points);
+  const xAt = (date: number) => left + ((date - minDate) / (maxDate - minDate || 1)) * plotWidth;
+  const yAt = (value: number, limits: { low: number; high: number }) =>
+    top + ((limits.high - value) / (limits.high - limits.low)) * plotHeight;
+  const output: string[] = [
+    `<text x="${left}" y="${top - 12}" fill="#66d6d1" font-size="14" font-weight="700">${escapeXml(clip(first!.measure, 36))}</text>`,
+    `<text x="${width - right}" y="${top - 12}" fill="#dfa1ff" font-size="14" font-weight="700" text-anchor="end">${escapeXml(clip(second!.measure, 36))}</text>`,
+  ];
+  const firstTicks = researchLineAxisTickValues(firstBounds.low, firstBounds.high);
+  const secondTicks = researchLineAxisTickValues(secondBounds.low, secondBounds.high);
+  firstTicks.forEach((value, index) => {
+    const y = top + (plotHeight * index) / 4;
+    output.push(`<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="#414957" stroke-width="1"/>`);
+    output.push(`<text x="${left - 14}" y="${y + 5}" fill="#9ba8b7" font-size="14" text-anchor="end">${escapeXml(numberLabel(value, data.language))}</text>`);
+    output.push(`<text x="${width - right + 14}" y="${y + 5}" fill="#9ba8b7" font-size="14">${escapeXml(numberLabel(secondTicks[index]!, data.language))}</text>`);
+  });
+  output.push(
+    `<line x1="${left}" y1="${top}" x2="${left}" y2="${height - bottom}" stroke="#566170" stroke-width="1"/>`,
+    `<line x1="${width - right}" y1="${top}" x2="${width - right}" y2="${height - bottom}" stroke="#566170" stroke-width="1"/>`,
+  );
+  for (const [index, item] of series.entries()) {
+    const limits = index === 0 ? firstBounds : secondBounds;
+    const color = index === 0 ? "#66d6d1" : "#dfa1ff";
+    const path = item.points.map((point, pointIndex) =>
+      `${pointIndex ? "L" : "M"} ${xAt(dates[pointIndex]!)} ${yAt(point.value, limits)}`,
+    ).join(" ");
+    output.push(`<path d="${path}" fill="none" stroke="${index === 0 ? "url(#lineStroke)" : "url(#lineStrokeSecond)"}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
+    item.points.forEach((point, pointIndex) => {
+      output.push(`<circle cx="${xAt(dates[pointIndex]!)}" cy="${yAt(point.value, limits)}" r="${pointIndex === item.points.length - 1 ? 7 : 4}" fill="${color}" stroke="#1e2531" stroke-width="2"/>`);
+    });
+    const last = item.points.at(-1)!;
+    const lastY = yAt(last.value, limits);
+    const otherLastY = yAt(series[1 - index]!.points.at(-1)!.value, index === 0 ? secondBounds : firstBounds);
+    const overlapOffset = Math.abs(lastY - otherLastY) < 28 ? (index === 0 ? -15 : 18) : -15;
+    output.push(`<text x="${width - right - 8}" y="${lastY + overlapOffset}" fill="${color}" font-size="15" text-anchor="end" font-weight="700">${escapeXml(numberLabel(last.value, data.language))}</text>`);
+  }
+  const annual = first!.points.every((point) => /^(?:19|20)\d{2}$/.test(point.label));
+  const step = Math.max(1, Math.ceil(first!.points.length / (annual ? 10 : 8)));
+  const xCoordinates = first!.points.map((_, index) => xAt(dates[index]!));
+  for (const index of researchLineLabelIndices(xCoordinates, step)) {
+    const label = annual ? first!.points[index]!.label : timeLabel(dates[index]!, data.language);
+    output.push(`<text x="${xCoordinates[index]}" y="${height - bottom + 32}" fill="#b5c0ce" font-size="15" text-anchor="middle">${escapeXml(label)}</text>`);
+  }
+  return output.join("\n");
+}
+
 function renderLine(data: ChartData, width: number, height: number, top: number): string {
+  if (data.series?.length === 2) return renderDualAxisLine(data, width, height, top);
   const left = 100, right = 90, bottom = 150;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
@@ -634,8 +784,9 @@ function renderLine(data: ChartData, width: number, height: number, top: number)
 function chartSvg(data: ChartData): string {
   const width = 1_200;
   const title = data.title || data.sourceTitle;
-  const titleSize = title.length > 58 ? 27 : 31;
-  const top = 164;
+  const titleSize = title.length > 72 ? 22 : title.length > 58 ? 27 : 31;
+  const displayTitle = clip(title, title.length > 72 ? 74 : 82);
+  const top = data.series?.length === 2 ? 196 : 164;
   const height = data.kind === "bars" ? Math.min(1_500, Math.max(550, top + data.points.length * 40 + 250)) : 820;
   const copy = CHART_COPY[data.language] ?? CHART_COPY.en!;
   const checkedDate = new Intl.DateTimeFormat(localeFor(data.language), {
@@ -656,12 +807,13 @@ function chartSvg(data: ChartData): string {
       <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#171a22"/><stop offset="1" stop-color="#202532"/></linearGradient>
       <linearGradient id="barFill" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#50c6cd"/><stop offset="1" stop-color="#668cf4"/></linearGradient>
       <linearGradient id="lineStroke" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#64d7d2"/><stop offset="1" stop-color="#7d9dff"/></linearGradient>
+      <linearGradient id="lineStrokeSecond" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#dfa1ff"/><stop offset="1" stop-color="#f4ba75"/></linearGradient>
     </defs>
     <rect width="100%" height="100%" rx="28" fill="url(#background)"/>
     <rect x="32" y="30" width="${width - 64}" height="${height - 60}" rx="22" fill="#212632" stroke="#37404e" stroke-width="2"/>
     <rect x="64" y="60" width="7" height="57" rx="4" fill="#68d3d7"/>
     <text x="91" y="84" fill="#8fa0b3" font-size="15" font-weight="700" letter-spacing="2">${escapeXml(labels.badge)}</text>
-    <text x="91" y="124" fill="#f4f7fb" font-size="${titleSize}" font-weight="700">${escapeXml(clip(title, 82))}</text>
+    <text x="91" y="124" fill="#f4f7fb" font-size="${titleSize}" font-weight="700">${escapeXml(displayTitle)}</text>
     <text x="66" y="151" fill="#aab7c7" font-size="17">${escapeXml(data.measure.slice(0, 80))}</text>
     ${chart}
     <line x1="64" y1="${height - 88}" x2="${width - 64}" y2="${height - 88}" stroke="#3c4654" stroke-width="1"/>
@@ -677,6 +829,7 @@ async function buildChartFromTables(
   now = new Date(),
   userId?: string,
   origin: ChartData["origin"] = "verified-source",
+  measurePrompt = prompt,
 ): Promise<ResearchChartOutcome> {
   if (isUnlicensedMarketDataRequest(prompt)) return { status: "market-data-unlicensed" };
   if (!isExplicitResearchChartRequest(prompt)) return { status: "not-requested" };
@@ -688,11 +841,19 @@ async function buildChartFromTables(
     (source.tables ?? []).map((table) => {
       const structure = parseTableStructure(prompt, source, table);
       if (!structure) return null;
-      const preferred = selectMeasureColumn(prompt, table.headers, structure.columns);
-      const columns = preferred === null ? structure.columns : [preferred];
+      const comparison = selectExplicitComparisonColumns(measurePrompt, table.headers, structure.columns);
+      const preferred = comparison ? null : selectMeasureColumn(prompt, table.headers, structure.columns);
+      const columns = comparison ?? (preferred === null ? structure.columns : [preferred]);
       const measures = columns.map((column) => parseTableMeasure(prompt, source, table, column, structure.relevance, language, origin))
         .filter((candidate): candidate is { data: ChartData; relevance: number } => candidate !== null);
-      return measures.length ? { relevance: structure.relevance, qualityScore: source.qualityScore ?? 0, measures } : null;
+      return measures.length
+        ? {
+          relevance: structure.relevance,
+          qualityScore: source.qualityScore ?? 0,
+          measures,
+          dualAxisRequested: comparison !== null,
+        }
+        : null;
     }),
   ).filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
   if (!tableCandidates.length) return { status: "no-verified-table" };
@@ -712,7 +873,12 @@ async function buildChartFromTables(
   )) {
     return { status: "no-verified-table" };
   }
+  if (best.dualAxisRequested && best.measures.length !== 2) return { status: "no-verified-table" };
   if (best.measures.length > 1) {
+    const comparison = best.dualAxisRequested
+      ? buildDualAxisChartData(best.measures.map(({ data }) => data))
+      : null;
+    if (comparison) return renderResearchChart({ ...comparison, language, checkedAt: now });
     if (!userId) return { status: "no-verified-table" };
     const nowMs = now.getTime();
     for (const [key, pending] of pendingMeasureSelections) {
@@ -752,8 +918,9 @@ export function buildUserProvidedLinkChart(
   language: string,
   now = new Date(),
   userId?: string,
+  measurePrompt = prompt,
 ): Promise<ResearchChartOutcome> {
-  return buildChartFromTables(prompt, [source], language, now, userId, "provided-link");
+  return buildChartFromTables(prompt, [source], language, now, userId, "provided-link", measurePrompt);
 }
 
 export type UserChartParseResult =
@@ -822,10 +989,32 @@ export async function buildUserProvidedChart(
 function renderResearchChart(
   data: ChartData,
 ): Promise<Extract<ResearchChartOutcome, { status: "ready" | "render-failed" }>> {
-  const altText = `${data.title}. ${data.measure}. ${data.points.map((point) => `${point.label}: ${point.rawValue}`).join("; ")}. Source: ${data.sourceTitle} (${data.sourceHost}).`
+  const provenance = data.origin === "verified-source"
+    ? `Source: ${data.sourceTitle} (${data.sourceHost}).`
+    : `${data.origin === "provided-link" ? `Source link: ${data.sourceHost}.` : "Source: values entered by the requester."} ${(ORIGIN_COPY[data.language] ?? ORIGIN_COPY.en!)[data.origin].footer}.`;
+  const values = data.series
+    ? data.series.map((series) => `${series.measure}: ${series.points.map((point) => `${point.label}: ${point.rawValue}`).join("; ")}`).join(". ")
+    : data.points.map((point) => `${point.label}: ${point.rawValue}`).join("; ");
+  const altText = `${data.title}. ${data.measure}. ${values}. ${provenance}`
     .slice(0, 1_000);
+  const dataContext: ResearchChartDataContext = {
+    title: data.title,
+    series: data.series ?? [{ measure: data.measure, points: data.points }],
+    sourceTitle: data.sourceTitle,
+    sourceHost: data.sourceHost,
+    origin: data.origin,
+    ...(data.publishedAt ? { publishedAt: data.publishedAt } : {}),
+    checkedAt: data.checkedAt.toISOString(),
+  };
   return sharp(Buffer.from(chartSvg(data))).png({ compressionLevel: 9 }).toBuffer()
-    .then((buffer) => ({ status: "ready" as const, buffer, fileName: "graphique-recherche-verifie.png", altText, chartType: data.kind }))
+    .then((buffer) => ({
+      status: "ready" as const,
+      buffer,
+      fileName: data.origin === "verified-source" ? "graphique-recherche-verifie.png" : "graphique-personnalise.png",
+      altText,
+      chartType: data.kind,
+      dataContext,
+    }))
     .catch(() => ({ status: "render-failed" as const }));
 }
 
