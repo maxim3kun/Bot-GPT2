@@ -1,0 +1,490 @@
+import sharp from "sharp";
+import type { WebSearchResult, WebSearchTable } from "../lib/web-search.js";
+import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../lib/research-chart-intent.js";
+
+export type ResearchChartOutcome =
+  | { status: "not-requested" }
+  | { status: "market-data-unlicensed" }
+  | { status: "no-verified-table" }
+  | { status: "render-failed" }
+  | { status: "ready"; buffer: Buffer; fileName: string; altText: string; chartType: "bars" | "line" };
+
+interface ChartPoint {
+  label: string;
+  value: number;
+  rawValue: string;
+}
+
+interface ChartData {
+  kind: "bars" | "line";
+  title: string;
+  measure: string;
+  points: ChartPoint[];
+  sourceTitle: string;
+  sourceHost: string;
+  qualityScore: number;
+  publishedAt?: string;
+  language: string;
+  checkedAt: Date;
+}
+
+const STOP_WORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "by", "can", "chart", "compare", "create", "data", "de", "des", "du", "en",
+  "et", "for", "from", "graph", "how", "i", "in", "la", "le", "les", "make", "me", "of", "on", "or", "par", "please",
+  "pour", "show", "the", "to", "un", "une", "vers", "what", "with", "year", "years", "sur", "dans", "donne", "fais",
+  "montre", "affiche", "graphe", "graphique", "courbe", "diagramme", "histogramme", "grafico", "grafica", "grafik",
+  "wykres", "график", "グラフ", "チャート",
+]);
+
+const NOTICES: Record<string, { noData: string; unlicensed: string; renderFailed: string }> = {
+  fr: {
+    noData: "Je n’ai pas trouvé de tableau numérique vérifiable dans les sources retenues, donc je n’ai pas généré de graphique.",
+    unlicensed: "Je ne peux pas fournir ni afficher de cours boursiers dans Discord sans licence de redistribution. Je peux tracer des chiffres de recherche vérifiés provenant d’un tableau de source.",
+    renderFailed: "Les chiffres ont été vérifiés, mais je n’ai pas réussi à produire l’image du graphique. Consulte les sources avec le bouton 🔎.",
+  },
+  en: {
+    noData: "The verified sources did not contain a usable numeric table, so I did not generate a chart.",
+    unlicensed: "I can’t provide or display stock quotes in Discord without a redistribution licence. I can chart verified research figures from a source table.",
+    renderFailed: "The figures were verified, but I couldn’t render the chart image. Open the sources with the 🔎 button.",
+  },
+  es: {
+    noData: "Las fuentes verificadas no contenían una tabla numérica utilizable, así que no generé un gráfico.",
+    unlicensed: "No puedo proporcionar ni mostrar cotizaciones bursátiles en Discord sin una licencia de redistribución. Sí puedo representar cifras de investigación verificadas.",
+    renderFailed: "Las cifras se verificaron, pero no pude crear la imagen del gráfico. Consulta las fuentes con el botón 🔎.",
+  },
+  de: {
+    noData: "Die geprüften Quellen enthielten keine verwendbare Zahlentabelle. Daher wurde kein Diagramm erstellt.",
+    unlicensed: "Ohne Weiterverbreitungslizenz kann ich in Discord keine Aktienkurse bereitstellen oder anzeigen. Verifizierte Forschungsdaten aus einer Quellentabelle kann ich darstellen.",
+    renderFailed: "Die Zahlen wurden geprüft, aber das Diagramm konnte nicht erstellt werden. Öffne die Quellen über die Schaltfläche 🔎.",
+  },
+  pt: {
+    noData: "As fontes verificadas não continham uma tabela numérica utilizável, por isso não criei um gráfico.",
+    unlicensed: "Não posso fornecer nem mostrar cotações no Discord sem uma licença de redistribuição. Posso representar dados de pesquisa verificados.",
+    renderFailed: "Os números foram verificados, mas não consegui criar a imagem do gráfico. Consulta as fontes pelo botão 🔎.",
+  },
+  it: {
+    noData: "Le fonti verificate non contenevano una tabella numerica utilizzabile, quindi non ho creato un grafico.",
+    unlicensed: "Non posso fornire o mostrare quotazioni azionarie su Discord senza una licenza di ridistribuzione. Posso rappresentare dati di ricerca verificati.",
+    renderFailed: "I dati sono stati verificati, ma non sono riuscito a creare l’immagine del grafico. Apri le fonti con il pulsante 🔎.",
+  },
+  ja: {
+    noData: "確認済みの情報源に利用できる数値表がなかったため、グラフは作成しませんでした。",
+    unlicensed: "再配布ライセンスがないため、Discordで株価を提供・表示できません。出典の数値表にある検証済みの調査データなら表示できます。",
+    renderFailed: "数値は確認できましたが、グラフ画像を作成できませんでした。🔎ボタンから出典を確認してください。",
+  },
+  nl: {
+    noData: "De gecontroleerde bronnen bevatten geen bruikbare gegevenstabel, dus ik heb geen grafiek gemaakt.",
+    unlicensed: "Zonder herverdelingslicentie kan ik geen aandelenkoersen in Discord geven of tonen. Geverifieerde onderzoeksgegevens uit een brontabel kan ik wel weergeven.",
+    renderFailed: "De cijfers zijn gecontroleerd, maar de grafiekafbeelding kon niet worden gemaakt. Bekijk de bronnen via de 🔎-knop.",
+  },
+  ru: {
+    noData: "В проверенных источниках не нашлось подходящей таблицы с числами, поэтому график не создан.",
+    unlicensed: "Без лицензии на распространение я не могу предоставлять или показывать биржевые котировки в Discord. Проверенные исследовательские данные из таблицы источника показать можно.",
+    renderFailed: "Данные проверены, но создать изображение графика не удалось. Откройте источники кнопкой 🔎.",
+  },
+  pl: {
+    noData: "Sprawdzone źródła nie zawierały użytecznej tabeli liczbowej, więc wykres nie został utworzony.",
+    unlicensed: "Bez licencji na redystrybucję nie mogę podawać ani wyświetlać notowań akcji na Discordzie. Mogę przedstawić zweryfikowane dane z tabeli źródłowej.",
+    renderFailed: "Dane zostały sprawdzone, ale nie udało się utworzyć obrazu wykresu. Otwórz źródła przyciskiem 🔎.",
+  },
+  tr: {
+    noData: "Doğrulanmış kaynaklarda kullanılabilir bir sayısal tablo bulunmadığı için grafik oluşturmadım.",
+    unlicensed: "Yeniden dağıtım lisansı olmadan Discord'da hisse fiyatı veremem veya gösteremem. Kaynak tablodaki doğrulanmış araştırma verilerini görselleştirebilirim.",
+    renderFailed: "Veriler doğrulandı ancak grafik görseli oluşturulamadı. Kaynakları 🔎 düğmesiyle aç.",
+  },
+};
+
+const CHART_COPY: Record<string, { badge: string; footer: string; published: string; checked: string }> = {
+  fr: { badge: "RECHERCHE VÉRIFIÉE", footer: "Valeurs reprises du tableau de la source, sans extrapolation", published: "page publiée", checked: "page consultée" },
+  en: { badge: "VERIFIED RESEARCH", footer: "Values copied from the source table, without extrapolation", published: "page published", checked: "page checked" },
+  es: { badge: "INVESTIGACIÓN VERIFICADA", footer: "Valores copiados de la tabla de origen, sin extrapolación", published: "página publicada", checked: "página consultada" },
+  de: { badge: "GEPRÜFTE RECHERCHE", footer: "Werte unverändert aus der Quellentabelle übernommen", published: "Seite veröffentlicht", checked: "Seite abgerufen" },
+  pt: { badge: "PESQUISA VERIFICADA", footer: "Valores copiados da tabela da fonte, sem extrapolação", published: "página publicada", checked: "página consultada" },
+  it: { badge: "RICERCA VERIFICATA", footer: "Valori copiati dalla tabella della fonte, senza estrapolazioni", published: "pagina pubblicata", checked: "pagina consultata" },
+  ja: { badge: "確認済みの調査", footer: "出典の表から数値を転記。外挿なし", published: "ページ公開日", checked: "ページ確認" },
+  nl: { badge: "GECONTROLEERD ONDERZOEK", footer: "Waarden rechtstreeks overgenomen uit de brontabel", published: "pagina gepubliceerd", checked: "pagina geraadpleegd" },
+  ru: { badge: "ПРОВЕРЕННЫЕ ДАННЫЕ", footer: "Значения перенесены из таблицы источника без экстраполяции", published: "страница опубликована", checked: "страница проверена" },
+  pl: { badge: "ZWERYFIKOWANE DANE", footer: "Wartości przepisano z tabeli źródłowej bez ekstrapolacji", published: "strona opublikowana", checked: "strona sprawdzona" },
+  tr: { badge: "DOĞRULANMIŞ ARAŞTIRMA", footer: "Değerler kaynak tablodan aktarıldı, ekstrapolasyon yapılmadı", published: "sayfa yayın tarihi", checked: "sayfa kontrol tarihi" },
+};
+
+export function researchChartNotice(
+  language: string,
+  status: "no-verified-table" | "market-data-unlicensed" | "render-failed",
+): string {
+  const copy = NOTICES[language] ?? NOTICES.en!;
+  if (status === "market-data-unlicensed") return copy.unlicensed;
+  return status === "render-failed" ? copy.renderFailed : copy.noData;
+}
+
+function normalize(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function queryTerms(query: string): string[] {
+  return [...new Set(normalize(query).match(/[\p{L}\p{N}]{3,}/gu) ?? [])]
+    .filter((term) => !STOP_WORDS.has(term) && !/^(?:19|20)\d{2}$/.test(term))
+    .slice(0, 24);
+}
+
+function tableEvidenceIsPresent(source: WebSearchResult, table: WebSearchTable): boolean {
+  const content = source.content ?? "";
+  return content.includes(table.headers.join(" | ")) &&
+    table.rows.every((row) => content.includes(row.join(" | ")));
+}
+
+function tableMatchesQuery(query: string, source: WebSearchResult, table: WebSearchTable): number {
+  const terms = queryTerms(query);
+  const context = normalize([
+    source.title,
+    source.snippet,
+    table.caption,
+    ...table.headers,
+    ...table.rows.slice(0, 5).map((row) => row[0] ?? ""),
+  ].join(" "));
+  return terms.filter((term) => context.includes(term)).length;
+}
+
+function unitTokens(text: string): string[] {
+  const value = normalize(text);
+  const units = new Set<string>();
+  if (/%|\bpercent(?:age)?\b/.test(value)) units.add("%");
+  for (const currency of ["usd", "eur", "gbp", "cad", "aud", "jpy", "cny", "krw", "chf"]) {
+    if (new RegExp(`\\b${currency}\\b`, "i").test(value)) units.add(currency.toUpperCase());
+  }
+  if (value.includes("€")) units.add("€");
+  if (value.includes("£")) units.add("£");
+  if (value.includes("$")) units.add("$");
+  if (/[¥￥]/.test(text)) units.add("¥");
+  if (value.includes("₩")) units.add("₩");
+  if (/\b(?:billion|billions|bn)\b/.test(value)) units.add("billion");
+  if (/\b(?:million|millions)\b/.test(value)) units.add("million");
+  if (/\b(?:thousand|thousands)\b/.test(value)) units.add("thousand");
+  if (/\b(?:km|kilometers?|kilometres?)\b/.test(value)) units.add("km");
+  if (/\b(?:kg|kilograms?)\b/.test(value)) units.add("kg");
+  if (/\b(?:°c|celsius)\b/.test(value)) units.add("°C");
+  if (/\b(?:°f|fahrenheit)\b/.test(value)) units.add("°F");
+  return [...units];
+}
+
+function parseNumberText(input: string): { value: number; units: string[] } | null {
+  let text = input.normalize("NFKC").replace(/[−–]/g, "-").replace(/\[[^\]]*\]|\(\s*(?:est\.?|approx\.?|estimated|provisional)\s*\)/gi, "").trim();
+  const negativeParens = /^\(.*\)$/.test(text);
+  if (negativeParens) text = text.slice(1, -1).trim();
+  const units = unitTokens(text);
+  text = text
+    .replace(/(?:USD|EUR|GBP|CAD|AUD|JPY|CNY|KRW|CHF)\b/gi, " ")
+    .replace(/[%€£$¥￥₩]/g, " ")
+    .replace(/\b(?:percent(?:age)?|billion|billions|bn|million|millions|thousand|thousands|km|kilometers?|kilometres?|kg|kilograms?|celsius|fahrenheit)\b/gi, " ")
+    .trim();
+  if (!/^[+-]?\d[\d\s\u00a0\u202f'’.,]*$/.test(text)) return null;
+  text = text.replace(/[\s\u00a0\u202f'’]/g, "");
+  const commas = [...text.matchAll(/,/g)].length;
+  const dots = [...text.matchAll(/\./g)].length;
+  if (commas && dots) {
+    const decimal = text.lastIndexOf(",") > text.lastIndexOf(".") ? "," : ".";
+    const grouping = decimal === "," ? /\./g : /,/g;
+    text = text.replace(grouping, "").replace(decimal, ".");
+  } else if (commas || dots) {
+    const separator = commas ? "," : ".";
+    const parts = text.split(separator);
+    if (parts.length > 2) {
+      if (parts.slice(1).every((part) => part.length === 3)) {
+        text = parts.join("");
+      } else {
+        const fraction = parts.pop()!;
+        if (fraction.length === 3 && parts[0]!.length <= 3) return null;
+        text = `${parts.join("")}.${fraction}`;
+      }
+    } else {
+      const [whole, fraction] = parts;
+      if (fraction!.length === 3 && whole!.length <= 3) return null;
+      text = `${whole}.${fraction}`;
+    }
+  }
+  let value = Number(text);
+  if (negativeParens) value = -Math.abs(value);
+  return Number.isFinite(value) ? { value, units } : null;
+}
+
+function selectMeasureColumn(prompt: string, headers: string[], rows: string[][]): number | null {
+  const candidates: number[] = [];
+  for (let column = 1; column < headers.length; column++) {
+    if (rows.every((row) => !!parseNumberText(row[column] ?? ""))) candidates.push(column);
+  }
+  if (!candidates.length) return null;
+  const requestedYears = [...new Set(normalize(prompt).match(/\b(?:19|20)\d{2}\b/g) ?? [])];
+  if (requestedYears.length) {
+    const matching = candidates.filter((column) => requestedYears.some((year) => headers[column]!.includes(year)));
+    return matching.length === 1 ? matching[0]! : null;
+  }
+  if (candidates.length === 1) return candidates[0]!;
+  const allYearColumns = candidates.every((column) => /(?:19|20)\d{2}/.test(headers[column]!));
+  if (allYearColumns) {
+    return candidates.sort((a, b) =>
+      Number(headers[b]!.match(/(?:19|20)\d{2}/)?.[0]) - Number(headers[a]!.match(/(?:19|20)\d{2}/)?.[0]),
+    )[0]!;
+  }
+  const terms = queryTerms(prompt);
+  const scores = candidates.map((column) => ({
+    column,
+    score: terms.filter((term) => normalize(headers[column]!).includes(term)).length,
+  }));
+  const maximum = Math.max(...scores.map((item) => item.score));
+  const matching = scores.filter((item) => item.score === maximum && maximum > 0);
+  return matching.length === 1 ? matching[0]!.column : null;
+}
+
+function parseDateLabel(label: string): number | null {
+  const value = label.trim();
+  if (/^(?:19|20)\d{2}$/.test(value)) return Date.UTC(Number(value), 0, 1);
+  if (/^(?:19|20)\d{2}[-/]\d{1,2}(?:[-/]\d{1,2})?$/.test(value)) {
+    const timestamp = Date.parse(value.replace(/\//g, "-"));
+    return Number.isFinite(timestamp) ? timestamp : null;
+  }
+  if (/^(?:q[1-4]\s*(?:19|20)\d{2}|(?:19|20)\d{2}\s*q[1-4])$/i.test(value)) {
+    const match = value.match(/(q[1-4])?\s*((?:19|20)\d{2})/i)!;
+    const quarter = Number(match[1]?.[1] ?? value.match(/q([1-4])/i)?.[1] ?? "1");
+    return Date.UTC(Number(match[2]), (quarter - 1) * 3, 1);
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && /\b(?:19|20)\d{2}\b/.test(value) ? parsed : null;
+}
+
+function parseTable(prompt: string, source: WebSearchResult, table: WebSearchTable): { data: ChartData; relevance: number } | null {
+  if (!tableEvidenceIsPresent(source, table) || table.headers.length < 2 || table.rows.length < 2 || table.rows.length > 20) return null;
+  const relevance = tableMatchesQuery(prompt, source, table);
+  if (relevance === 0) return null;
+  if (table.rows.some((row) => row.length !== table.headers.length || !row[0]?.trim())) return null;
+  const labels = table.rows.map((row) => row[0]!.trim());
+  if (new Set(labels.map(normalize)).size !== labels.length) return null;
+  const column = selectMeasureColumn(prompt, table.headers, table.rows);
+  if (column === null) return null;
+  const measure = table.headers[column]!.trim();
+  const headerUnits = unitTokens(measure);
+  const parsed: { value: number; units: string[] }[] = [];
+  for (const row of table.rows) {
+    const cell = parseNumberText(row[column]!);
+    if (!cell) return null;
+    if (headerUnits.length && cell.units.length && cell.units.some((unit) => !headerUnits.includes(unit))) return null;
+    parsed.push(cell);
+  }
+  const unitSignature = parsed.map((item) => item.units.filter((unit) => !headerUnits.includes(unit)).join("|"));
+  if (new Set(unitSignature).size > 1) return null;
+  const points = table.rows.map((row, index) => ({
+    label: row[0]!.trim(),
+    value: parsed[index]!.value,
+    rawValue: row[column]!.trim(),
+  }));
+  const datePoints = points.map((point) => ({ ...point, timestamp: parseDateLabel(point.label) }));
+  const kind = datePoints.length >= 3 && datePoints.every((point) => point.timestamp !== null) ? "line" : "bars";
+  let chartPoints = points;
+  if (kind === "line") {
+    datePoints.sort((left, right) => left.timestamp! - right.timestamp!);
+    if (datePoints.some((point, index) => index > 0 && point.timestamp === datePoints[index - 1]!.timestamp)) return null;
+    chartPoints = datePoints.map(({ label, value, rawValue }) => ({ label, value, rawValue }));
+  }
+  let sourceHost = "";
+  try {
+    const url = new URL(source.url);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    sourceHost = url.hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  return {
+    relevance,
+    data: {
+      kind,
+      title: (table.caption || source.title).replace(/\s+/g, " ").trim().slice(0, 100),
+      measure,
+      points: chartPoints,
+      sourceTitle: source.title.slice(0, 120),
+      sourceHost,
+      qualityScore: source.qualityScore ?? 0,
+      publishedAt: source.publishedAt,
+      language: "en",
+      checkedAt: new Date(),
+    },
+  };
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+
+function localeFor(language: string): string {
+  return ({
+    fr: "fr-FR", en: "en-GB", es: "es-ES", de: "de-DE", pt: "pt-PT", it: "it-IT", ja: "ja-JP",
+    nl: "nl-NL", ru: "ru-RU", pl: "pl-PL", tr: "tr-TR",
+  } as Record<string, string>)[language] ?? "en-GB";
+}
+
+function numberLabel(value: number, language: string): string {
+  return new Intl.NumberFormat(localeFor(language), { maximumFractionDigits: 2 }).format(value);
+}
+
+function clip(value: string, limit: number): string {
+  return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
+}
+
+function timeLabel(value: number, language: string): string {
+  return new Intl.DateTimeFormat(localeFor(language), { timeZone: "UTC", year: "numeric", month: "short" }).format(new Date(value));
+}
+
+function sourceDate(data: ChartData): string {
+  const locale = localeFor(data.language);
+  if (!data.publishedAt || !Number.isFinite(Date.parse(data.publishedAt))) {
+    return ({
+      fr: "non indiquée", en: "not stated", es: "no indicada", de: "nicht angegeben", pt: "não indicada",
+      it: "non indicata", ja: "記載なし", nl: "niet vermeld", ru: "не указана", pl: "nie podano", tr: "belirtilmedi",
+    } as Record<string, string>)[data.language] ?? "not stated";
+  }
+  return new Intl.DateTimeFormat(locale, { timeZone: "Europe/Paris", dateStyle: "medium" }).format(new Date(data.publishedAt));
+}
+
+function renderBars(data: ChartData, width: number, height: number, top: number): string {
+  const left = 300, right = 120, bottom = 150;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const rowHeight = plotHeight / data.points.length;
+  const minimum = Math.min(0, ...data.points.map((point) => point.value));
+  const maximum = Math.max(0, ...data.points.map((point) => point.value));
+  const spread = maximum - minimum || 1;
+  const zeroX = left + ((0 - minimum) / spread) * plotWidth;
+  const axis: string[] = [];
+  for (let index = 0; index <= 4; index++) {
+    const value = minimum + (spread * index) / 4;
+    const x = left + (plotWidth * index) / 4;
+    axis.push(`<line x1="${x}" y1="${top}" x2="${x}" y2="${height - bottom}" stroke="#414957" stroke-width="1"/>`);
+    axis.push(`<text x="${x}" y="${height - bottom + 28}" fill="#9ba8b7" font-size="15" text-anchor="middle">${escapeXml(numberLabel(value, data.language))}</text>`);
+  }
+  axis.push(`<line x1="${zeroX}" y1="${top}" x2="${zeroX}" y2="${height - bottom}" stroke="#bac6d3" stroke-width="2" opacity=".75"/>`);
+  const rows = data.points.map((point, index) => {
+    const y = top + rowHeight * index + rowHeight / 2;
+    const valueX = left + ((point.value - minimum) / spread) * plotWidth;
+    const x = Math.min(zeroX, valueX);
+    const barWidth = Math.max(3, Math.abs(valueX - zeroX));
+    const label = escapeXml(clip(point.label, 34));
+    const value = escapeXml(clip(point.rawValue, 30));
+    const valueLabelX = point.value >= 0 ? Math.min(width - 12, valueX + 12) : Math.max(left + 4, valueX - 12);
+    const anchor = point.value >= 0 ? "start" : "end";
+    return `<text x="${left - 18}" y="${y + 6}" fill="#dbe5ef" font-size="17" text-anchor="end">${label}</text>
+      <rect x="${x}" y="${y - Math.min(13, rowHeight * .25)}" width="${barWidth}" height="${Math.min(26, rowHeight * .5)}" rx="7" fill="url(#barFill)"/>
+      <text x="${valueLabelX}" y="${y + 6}" fill="#f2f6fa" font-size="16" text-anchor="${anchor}" font-weight="600">${value}</text>`;
+  });
+  return [...axis, ...rows].join("\n");
+}
+
+function renderLine(data: ChartData, width: number, height: number, top: number): string {
+  const left = 100, right = 90, bottom = 150;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const dates = data.points.map((point) => parseDateLabel(point.label)!);
+  const minDate = Math.min(...dates), maxDate = Math.max(...dates);
+  const minValue = Math.min(...data.points.map((point) => point.value));
+  const maxValue = Math.max(...data.points.map((point) => point.value));
+  const span = maxValue - minValue || Math.max(1, Math.abs(maxValue) * 0.1);
+  const low = minValue - span * 0.12;
+  const high = maxValue + span * 0.12;
+  const xAt = (date: number) => left + ((date - minDate) / (maxDate - minDate || 1)) * plotWidth;
+  const yAt = (value: number) => top + ((high - value) / (high - low)) * plotHeight;
+  const output: string[] = [];
+  for (let index = 0; index <= 4; index++) {
+    const value = low + ((high - low) * index) / 4;
+    const y = top + (plotHeight * index) / 4;
+    output.push(`<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="#414957" stroke-width="1"/>`);
+    output.push(`<text x="${left - 18}" y="${y + 5}" fill="#9ba8b7" font-size="15" text-anchor="end">${escapeXml(numberLabel(value, data.language))}</text>`);
+  }
+  const path = data.points.map((point, index) =>
+    `${index ? "L" : "M"} ${xAt(dates[index]!)} ${yAt(point.value)}`,
+  ).join(" ");
+  output.push(`<path d="${path}" fill="none" stroke="url(#lineStroke)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
+  const step = Math.max(1, Math.ceil(data.points.length / 10));
+  data.points.forEach((point, index) => {
+    const x = xAt(dates[index]!);
+    const y = yAt(point.value);
+    output.push(`<circle cx="${x}" cy="${y}" r="${index === data.points.length - 1 ? 7 : 4}" fill="#72d2dc" stroke="#1e2531" stroke-width="2"/>`);
+    if (index % step === 0 || index === data.points.length - 1) {
+      output.push(`<text x="${x}" y="${height - bottom + 32}" fill="#b5c0ce" font-size="15" text-anchor="middle">${escapeXml(timeLabel(dates[index]!, data.language))}</text>`);
+    }
+  });
+  const last = data.points.at(-1)!;
+  output.push(`<text x="${width - right}" y="${yAt(last.value) - 16}" fill="#f4f8fc" font-size="16" text-anchor="end" font-weight="700">${escapeXml(last.rawValue.slice(0, 30))}</text>`);
+  return output.join("\n");
+}
+
+function chartSvg(data: ChartData): string {
+  const width = 1_200;
+  const title = data.title || data.sourceTitle;
+  const titleSize = title.length > 58 ? 27 : 31;
+  const top = 164;
+  const height = data.kind === "bars" ? Math.min(1_500, Math.max(550, top + data.points.length * 40 + 250)) : 820;
+  const copy = CHART_COPY[data.language] ?? CHART_COPY.en!;
+  const sourceLine = `${data.sourceHost} · ${copy.published}: ${sourceDate(data)} · ${copy.checked}: ${new Intl.DateTimeFormat(localeFor(data.language), {
+    timeZone: "Europe/Paris", dateStyle: "medium", timeStyle: "short",
+  }).format(data.checkedAt)}`;
+  const bottomNote = copy.footer;
+  const chart = data.kind === "line"
+    ? renderLine(data, width, height, top)
+    : renderBars(data, width, height, top);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Inter, ui-sans-serif, system-ui, sans-serif">
+    <defs>
+      <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#171a22"/><stop offset="1" stop-color="#202532"/></linearGradient>
+      <linearGradient id="barFill" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#50c6cd"/><stop offset="1" stop-color="#668cf4"/></linearGradient>
+      <linearGradient id="lineStroke" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#64d7d2"/><stop offset="1" stop-color="#7d9dff"/></linearGradient>
+    </defs>
+    <rect width="100%" height="100%" rx="28" fill="url(#background)"/>
+    <rect x="32" y="30" width="${width - 64}" height="${height - 60}" rx="22" fill="#212632" stroke="#37404e" stroke-width="2"/>
+    <rect x="64" y="60" width="7" height="57" rx="4" fill="#68d3d7"/>
+    <text x="91" y="84" fill="#8fa0b3" font-size="15" font-weight="700" letter-spacing="2">${escapeXml(copy.badge)}</text>
+    <text x="91" y="124" fill="#f4f7fb" font-size="${titleSize}" font-weight="700">${escapeXml(clip(title, 82))}</text>
+    <text x="66" y="151" fill="#aab7c7" font-size="17">${escapeXml(data.measure.slice(0, 80))}</text>
+    ${chart}
+    <line x1="64" y1="${height - 88}" x2="${width - 64}" y2="${height - 88}" stroke="#3c4654" stroke-width="1"/>
+    <text x="66" y="${height - 62}" fill="#d0d9e3" font-size="13">${escapeXml(bottomNote)}</text>
+    <text x="66" y="${height - 38}" fill="#8d9aaa" font-size="12">${escapeXml(clip(sourceLine, 150))}</text>
+  </svg>`;
+}
+
+export async function buildVerifiedResearchChart(
+  prompt: string,
+  reviewedSources: WebSearchResult[],
+  language: string,
+  now = new Date(),
+): Promise<ResearchChartOutcome> {
+  if (isUnlicensedMarketDataRequest(prompt)) return { status: "market-data-unlicensed" };
+  if (!isExplicitResearchChartRequest(prompt)) return { status: "not-requested" };
+
+  const candidates = reviewedSources.flatMap((source) =>
+    (source.tables ?? []).map((table) => parseTable(prompt, source, table)).filter(
+      (candidate): candidate is { data: ChartData; relevance: number } => candidate !== null,
+    ),
+  );
+  if (!candidates.length) return { status: "no-verified-table" };
+  candidates.sort((left, right) =>
+    right.relevance - left.relevance ||
+    right.data.qualityScore - left.data.qualityScore,
+  );
+  const best = candidates[0]!;
+  const equivalent = (candidate: ChartData) =>
+    candidate.measure === best.data.measure &&
+    candidate.points.length === best.data.points.length &&
+    candidate.points.every((point, index) =>
+      normalize(point.label) === normalize(best.data.points[index]!.label) &&
+      point.value === best.data.points[index]!.value,
+    );
+  if (candidates.slice(1).some((candidate) => candidate.relevance === best.relevance && !equivalent(candidate.data))) {
+    return { status: "no-verified-table" };
+  }
+  const data = { ...best.data, language, checkedAt: now };
+  const altText = `${data.title}. ${data.measure}. ${data.points.map((point) => `${point.label}: ${point.rawValue}`).join("; ")}. Source: ${data.sourceTitle} (${data.sourceHost}).`
+    .slice(0, 1_000);
+  let buffer: Buffer;
+  try {
+    buffer = await sharp(Buffer.from(chartSvg(data))).png({ compressionLevel: 9 }).toBuffer();
+  } catch {
+    return { status: "render-failed" };
+  }
+  return { status: "ready", buffer, fileName: "graphique-recherche-verifie.png", altText, chartType: data.kind };
+}

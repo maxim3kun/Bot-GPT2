@@ -5,6 +5,7 @@ import { isFactualCorrection } from "./ai-correction-policy.js";
 import { travelResearchKind } from "./ai-travel-research.js";
 import { liveServiceKind } from "./ai-live-services.js";
 import { classifyMultiIntentQuestion } from "./ai-multi-intent.js";
+import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "../lib/research-chart-intent.js";
 
 export type AiIntent =
   | "greeting"
@@ -194,6 +195,8 @@ function isConspiracyEvidenceQuestion(text: string): boolean {
 export function classifyAiMessage(text: string): AiRoute {
   const normalized = normalize(text);
   if (isFactualCorrection(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
+  if (isUnlicensedMarketDataRequest(text)) return { intent: "research", needsResearch: false, needsConfirmation: false };
+  if (isExplicitResearchChartRequest(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isConspiracyEvidenceQuestion(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isGtaRatingRequest(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
 

@@ -105,7 +105,7 @@ export function prepareEvidence(results: WebSearchResult[], now = Date.now(), qu
   let remaining = 6_000;
   const accepted: WebSearchResult[] = [];
   for (const result of [...results].sort((a, b) => (b.qualityScore ?? 0) - (a.qualityScore ?? 0))) {
-    if (result.duplicateOf || !result.content || result.content.trim().length < 100) continue;
+    if (result.duplicateOf || (!result.content || result.content.trim().length < 100) && !result.tables?.length) continue;
     let url: URL;
     try { url = new URL(result.url); } catch { continue; }
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
@@ -113,12 +113,42 @@ export function prepareEvidence(results: WebSearchResult[], now = Date.now(), qu
     const canonical = new URL(url);
     canonical.hash = "";
     for (const key of [...canonical.searchParams.keys()]) if (/^utm_|^(?:fbclid|gclid)$/i.test(key)) canonical.searchParams.delete(key);
-    const fingerprint = normalized(result.content);
+    const fingerprint = normalized([
+      result.content ?? "",
+      ...(result.tables ?? []).flatMap((table) => [table.caption, ...table.headers, ...table.rows.flat()]),
+    ].join(" "));
     if (urls.has(canonical.href) || texts.has(fingerprint)) continue;
-    if (/^(?:access denied|just a moment|verify (?:you are|you're) human|enable javascript|checking your browser)/i.test(result.content.trim())) continue;
+    if (/^(?:access denied|just a moment|verify (?:you are|you're) human|enable javascript|checking your browser)/i.test(result.content?.trim() ?? "")) continue;
     if (remaining < 100) break;
-    const content = relevantPageText(result.content, query, Math.min(1_500, remaining));
-    accepted.push({ ...result, title: result.title.slice(0, 180), snippet: result.snippet.slice(0, 160), content });
+    const tables: NonNullable<WebSearchResult["tables"]> = [];
+    const tableLines: string[] = [];
+    let tableLength = 0;
+    const tableBudget = Math.min(1_200, Math.max(0, remaining - 150));
+    for (const table of result.tables ?? []) {
+      const serialized = [
+        table.caption ? `Source table: ${table.caption}` : "Source table",
+        table.headers.join(" | "),
+        ...table.rows.map((row) => row.join(" | ")),
+      ].join("\n");
+      if (tableLength + serialized.length > tableBudget) break;
+      tables.push(table);
+      tableLines.push(serialized);
+      tableLength += serialized.length + 1;
+    }
+    const tableEvidence = tableLines.join("\n\n");
+    const proseBudget = Math.max(100, Math.min(1_000, remaining - tableEvidence.length));
+    const relevantText = result.content
+      ? relevantPageText(result.content, query, proseBudget)
+      : "";
+    const content = [relevantText, tableEvidence].filter(Boolean).join("\n");
+    if (content.trim().length < 100) continue;
+    accepted.push({
+      ...result,
+      title: result.title.slice(0, 180),
+      snippet: result.snippet.slice(0, 160),
+      content,
+      tables,
+    });
     urls.add(canonical.href); texts.add(fingerprint);
     remaining -= content.length;
     if (accepted.length >= 6) break;

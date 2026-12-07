@@ -1,5 +1,12 @@
 import { logger } from "./logger.js";
+import { isExplicitResearchChartRequest } from "./research-chart-intent.js";
 import { relevantPageText } from "../discord/ai-research-policy.js";
+
+export interface WebSearchTable {
+  caption: string;
+  headers: string[];
+  rows: string[][];
+}
 
 export interface WebSearchResult {
   title: string;
@@ -7,6 +14,7 @@ export interface WebSearchResult {
   snippet: string;
   content?: string;
   publishedAt?: string;
+  tables?: WebSearchTable[];
   qualityScore?: number;
   duplicateOf?: string;
 }
@@ -71,6 +79,53 @@ function extractPageDescriptions(html: string): string {
   return [...descriptions].join("\n");
 }
 
+export function extractHtmlDataTables(html: string): WebSearchTable[] {
+  const tables: WebSearchTable[] = [];
+  for (const tableMatch of html.matchAll(/<table\b([^>]*)>([\s\S]*?)<\/table>/gi)) {
+    if (/\b(?:role\s*=\s*["']presentation|aria-hidden\s*=\s*["']true|display\s*:\s*none)\b/i.test(tableMatch[1] ?? "")) continue;
+    const body = tableMatch[2]!;
+    const rowMatches = [...body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
+    if (rowMatches.length < 3 || rowMatches.length > 21) continue;
+    const parsedRows: string[][] = [];
+    let hasHeader = false;
+    let malformedSpan = false;
+    for (const [rowIndex, rowMatch] of rowMatches.entries()) {
+      const rowHtml = rowMatch[1]!;
+      if (/<(?:th|td)\b[^>]*\b(?:rowspan|colspan)\s*=\s*["']?(?:[2-9]|\d{2,})/i.test(rowHtml)) {
+        malformedSpan = true;
+        break;
+      }
+      const cellMatches = [...rowHtml.matchAll(/<(th|td)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi)];
+      if (cellMatches.length < 2 || cellMatches.length > 8) {
+        malformedSpan = true;
+        break;
+      }
+      if (rowIndex === 0) hasHeader = cellMatches.every((cell) => cell[1]!.toLowerCase() === "th");
+      const cells = cellMatches.map((cell) => stripHtml(cell[3]!).replace(/\s+/g, " ").trim().slice(0, 120));
+      if (cells.some((cell) => !cell || cell.includes("|"))) {
+        malformedSpan = true;
+        break;
+      }
+      if (parsedRows.length && cells.length !== parsedRows[0]!.length) {
+        malformedSpan = true;
+        break;
+      }
+      parsedRows.push(cells);
+    }
+    if (malformedSpan || !hasHeader || parsedRows.length < 3) continue;
+    const headers = parsedRows[0]!;
+    const rows = parsedRows.slice(1);
+    if (!headers[0] || rows.some((row) => !row[0])) continue;
+    const caption = stripHtml(body.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i)?.[1] ?? "").slice(0, 180);
+    const table: WebSearchTable = { caption, headers, rows };
+    const serializedLength = [caption, headers, ...rows.flat()].join(" ").length;
+    if (serializedLength > 5_000) continue;
+    tables.push(table);
+    if (tables.length >= 4) break;
+  }
+  return tables;
+}
+
 function isSafeUrl(value: string): boolean {
   try {
     const url = new URL(value);
@@ -130,6 +185,7 @@ async function readPage(result: WebSearchResult, query: string): Promise<boolean
     const text = stripHtml(main);
     const description = extractPageDescriptions(html).slice(0, 500);
     if (!text && !description) return false;
+    if (isExplicitResearchChartRequest(query)) result.tables = extractHtmlDataTables(main);
     const contentBudget = Math.max(200, MAX_PAGE_CHARS - description.length - (text ? 1 : 0));
     const pageText = text ? relevantPageText(text, query, contentBudget) : "";
     result.content = [description, pageText].filter(Boolean).join("\n").slice(0, MAX_PAGE_CHARS);
@@ -163,6 +219,7 @@ interface ResearchPlan {
 
 function getResearchPlan(query: string): ResearchPlan {
   const normalized = normalizedQuery(query);
+  if (isExplicitResearchChartRequest(query)) return { initialPages: 4, maxPages: 6, topic: "statistics" };
   const explicitConflict = /\b(?:contradictoire?s?|contredisent|desaccord|verifie|recoupe|conflicting|disagree)\b/.test(normalized);
   const flight = /\b(?:flight status|flight number|track(?:ing)? (?:my )?flight|my flight|statut du vol|suivi du vol|mon vol|horaires? de vol|vol\s+(?:[a-z]{2,3}\s?\d{1,4}|n\s?\d)|vols?\s+(?:de|entre|vers|pour)|flights?\s+(?:from|between|to))\b/.test(normalized);
   const jobs = /\b(?:offres? d emploi|emploi|job search|job opening|job vacancy|vacanc(?:y|ies)|recruit(?:ment)?|hiring)\b/.test(normalized);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ChannelType, Client, GatewayIntentBits, Partials, Message, EmbedBuilder, ActivityType, GuildMember, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type User } from "discord.js";
+import { AttachmentBuilder, ChannelType, Client, GatewayIntentBits, Partials, Message, EmbedBuilder, ActivityType, GuildMember, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type User } from "discord.js";
 import os from "os";
 import OpenAI from "openai";
 import { logger } from "./lib/logger";
@@ -81,6 +81,8 @@ import {
 } from "./discord/ai-personas.js";
 import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
+import { buildVerifiedResearchChart, researchChartNotice } from "./discord/research-charts.js";
+import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "./lib/research-chart-intent.js";
 import {
   RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
 } from "./discord/ai-research-policy.js";
@@ -555,13 +557,38 @@ async function replyWithAiAnswer(
   },
   explicitMentionUserId?: string,
 ): Promise<void> {
+  const chartPrompt = detailsContext?.prompt ?? travelQuery ?? "";
+  let chartAttachment: AttachmentBuilder | undefined;
+  let chartStatus: "market-data-unlicensed" | "no-verified-table" | "render-failed" | "ready" | "not-requested" = "not-requested";
+  if (chartPrompt) {
+    try {
+      const chart = await buildVerifiedResearchChart(chartPrompt, webResults, language);
+      chartStatus = chart.status;
+      if (chart.status === "ready") {
+        chartAttachment = new AttachmentBuilder(chart.buffer, {
+          name: chart.fileName,
+          description: chart.altText,
+        });
+      }
+    } catch (error) {
+      chartStatus = "render-failed";
+      logger.warn({ err: error, messageId: message.id }, "Verified research chart could not be rendered");
+    }
+  }
+  const answerForDisplay = chartStatus === "market-data-unlicensed"
+    ? researchChartNotice(language, "market-data-unlicensed")
+    : chartStatus === "no-verified-table"
+      ? `${answer.trim()}\n\n${researchChartNotice(language, "no-verified-table")}`.trim()
+      : chartStatus === "render-failed"
+        ? `${answer.trim()}\n\n${researchChartNotice(language, "render-failed")}`.trim()
+      : answer;
   const kind = travelQuery ? travelResearchKind(travelQuery) : null;
   const checkedOn = kind && webResults.length
     ? new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
       timeZone: "Europe/Paris", dateStyle: "long",
     }).format(new Date())
     : "";
-  const casualAnswer = webResults.length ? answer : removeCasualEmDashes(answer);
+  const casualAnswer = webResults.length ? answerForDisplay : removeCasualEmDashes(answerForDisplay);
   const displayAnswer = explicitMentionUserId
     ? prependReportedInsultPing(casualAnswer, explicitMentionUserId, language)
     : casualAnswer;
@@ -569,9 +596,11 @@ async function replyWithAiAnswer(
     ? `${displayAnswer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
     : displayAnswer;
   const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
-  const sourceResults = sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
+  const sourceResults = chartStatus === "market-data-unlicensed"
+    ? []
+    : sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
   const sourcesButton = createSearchSourceButton(sourceResults, message.author.id, language);
-  const detailsCustomId = detailsContext && shouldOfferAnswerDetails(detailsContext.prompt, answer, detailsContext.evidence.some(result => !!result.content?.trim()))
+  const detailsCustomId = chartStatus !== "market-data-unlicensed" && detailsContext && shouldOfferAnswerDetails(detailsContext.prompt, answerForDisplay, detailsContext.evidence.some(result => !!result.content?.trim()))
     ? `ai_details:${randomUUID()}`
     : null;
   const detailsRow = detailsCustomId ? buildAnswerDetailsRow(detailsCustomId, language, sourcesButton) : null;
@@ -579,15 +608,23 @@ async function replyWithAiAnswer(
     ? { users: [explicitMentionUserId], parse: [] as const }
     : { parse: [] as const };
   const firstReply = detailsRow
-    ? { content: chunks[0]!, components: [detailsRow], flags: ["SuppressEmbeds" as const] }
+    ? { content: chunks[0]!, components: [detailsRow], ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
     : sourcesButton
-    ? { content: chunks[0]!, components: [sourcesButton], flags: ["SuppressEmbeds" as const] }
+    ? { content: chunks[0]!, components: [sourcesButton], ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
     : chunks[0]!;
 
   const payloads: Parameters<typeof message.reply>[0][] = [
     typeof firstReply === "string"
-      ? { content: firstReply, allowedMentions: firstAllowedMentions }
-      : { ...firstReply, allowedMentions: firstAllowedMentions },
+      ? {
+          content: firstReply,
+          ...(chartAttachment ? { files: [chartAttachment] } : {}),
+          allowedMentions: firstAllowedMentions,
+        }
+      : {
+          ...firstReply,
+          ...(chartAttachment ? { files: [chartAttachment] } : {}),
+          allowedMentions: firstAllowedMentions,
+        },
     ...chunks.slice(1).map((chunk) => ({
       content: chunk,
       ...(webResults.length ? { flags: ["SuppressEmbeds" as const] } : {}),
@@ -625,6 +662,15 @@ async function replyWithAiAnswer(
   await trackAiReplies(replies, "bot", message.content).catch((error) => {
     logger.warn({ messageId: message.id, error }, "AI answer delivery could not be recorded");
   });
+}
+
+async function replyIfMarketDataIsUnlicensed(message: Message, prompt: string, language: UserLang): Promise<boolean> {
+  if (!isUnlicensedMarketDataRequest(prompt)) return false;
+  await message.reply({
+    content: researchChartNotice(language, "market-data-unlicensed"),
+    allowedMentions: { parse: [] },
+  });
+  return true;
 }
 
 async function reportAiQuestionFailure(
@@ -814,9 +860,10 @@ export function startBot(): void {
       return;
     }
 
-    let multiIntent = classifyMultiIntentQuestion(prompt);
+    if (await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
+    let multiIntent = isExplicitResearchChartRequest(prompt) ? null : classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
-    if (openai && isPotentialMixedRequest(prompt)) {
+    if (openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
       if (isSendable(message.channel)) await message.channel.sendTyping();
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
@@ -2576,9 +2623,10 @@ export function startBot(): void {
         return;
       }
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
-      let multiIntent = classifyMultiIntentQuestion(userText);
+      if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
+      let multiIntent = isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (openai && isPotentialMixedRequest(userText)) {
+      if (openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         const resolved = await measureAiRequestStage("routing", () =>
           resolveMixedRequestWithGemini(message, userText, aiResponseLang, multiIntent));
@@ -2758,9 +2806,10 @@ export function startBot(): void {
         return;
       }
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
-      let multiIntent = classifyMultiIntentQuestion(userText);
+      if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
+      let multiIntent = isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
-      if (openai && isPotentialMixedRequest(userText)) {
+      if (openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
         if (isSendable(message.channel)) await message.channel.sendTyping();
         if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
         alreadyModerated = true;
