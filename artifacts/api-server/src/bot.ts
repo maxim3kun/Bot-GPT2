@@ -82,9 +82,15 @@ import {
 import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
 import {
-  buildVerifiedResearchChart, cancelResearchChartMeasureSelection, completeResearchChartMeasureSelection,
-  removeResearchChartMeasureQuestion, researchChartAnswer, researchChartMeasureCopy, researchChartNotice,
+  buildVerifiedResearchChart, buildUserProvidedChart, buildUserProvidedLinkChart,
+  cancelResearchChartMeasureSelection, completeResearchChartMeasureSelection,
+  removeResearchChartMeasureQuestion, researchChartAnswer, researchChartMeasureCopy,
+  researchChartAvailableMeasureQuestion, researchChartNotice,
 } from "./discord/research-charts.js";
+import { chartUrlsInText, fetchUserChartUrlEvidence } from "./discord/chart-url-import.js";
+import {
+  createResearchChartInputPrompt, openResearchChartInputModal, submitResearchChartInput,
+} from "./discord/research-chart-input.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "./lib/research-chart-intent.js";
 import {
   RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
@@ -817,6 +823,122 @@ export function startBot(): void {
     await pending.promise;
   };
 
+  const handleCustomResearchChart = async (
+    message: Message,
+    prompt: string,
+    language: Parameters<typeof botText>[0],
+  ): Promise<boolean> => {
+    if (!isExplicitResearchChartRequest(prompt)) return false;
+    if (isUnlicensedMarketDataRequest(prompt)) {
+      await message.reply(researchChartNotice(language, "market-data-unlicensed"));
+      return true;
+    }
+
+    const urls = chartUrlsInText(prompt);
+    if (urls.length > 1) {
+      await message.reply(language === "fr"
+        ? "Envoie un seul lien HTTPS avec ta demande pour que je sache quel tableau lire."
+        : "Send one HTTPS link with your request so I know which table to read.");
+      return true;
+    }
+    if (urls.length === 1) {
+      const evidence = await fetchUserChartUrlEvidence(prompt, urls[0]!);
+      if (evidence.status !== "ready") {
+        const text = evidence.status === "blocked"
+          ? language === "fr"
+            ? "Je peux lire uniquement un lien HTTPS public, sans connexion ni redirection vers une adresse privée."
+            : "I can only read a public HTTPS link, without sign-in or redirects to a private address."
+          : evidence.status === "no-table"
+            ? language === "fr"
+              ? "Je n’ai pas trouvé de tableau numérique lisible sur ce lien. Essaie une page qui affiche le tableau directement."
+              : "I couldn't find a readable numeric table at that link. Try a page that displays the table directly."
+            : language === "fr"
+              ? "Je n’ai pas pu lire ce lien cette fois. Vérifie qu’il est public et réessaie."
+              : "I couldn't read that link this time. Check that it is public and try again.";
+        await message.reply(text);
+        return true;
+      }
+      const chart = await buildUserProvidedLinkChart(
+        evidence.chartPrompt,
+        evidence.source,
+        language,
+        new Date(),
+        message.author.id,
+      );
+      if (chart.status === "ready") {
+        await message.reply({
+          content: language === "fr"
+            ? "Voilà le graphique. Les valeurs sont reprises du tableau du lien fourni, sans vérification indépendante."
+            : "Here's the chart. Values are copied from the table at your link and have not been independently verified.",
+          files: [new AttachmentBuilder(chart.buffer, { name: chart.fileName, description: chart.altText })],
+          allowedMentions: { parse: [] },
+        });
+      } else if (chart.status === "needs-measure") {
+        await message.reply({
+          content: `${researchChartAvailableMeasureQuestion(language)}\n\n${language === "fr" ? "Les valeurs viennent du lien fourni et ne sont pas vérifiées indépendamment." : "Values come from your link and are not independently verified."}`,
+          components: createResearchChartMeasureRows(chart.selectionId, chart.measures, language),
+          allowedMentions: { parse: [] },
+        });
+      } else {
+        await message.reply(language === "fr"
+          ? "Je n’ai pas pu repérer une série de périodes et de nombres suffisamment claire dans le tableau."
+          : "I couldn't identify a clear series of periods and numbers in that table.");
+      }
+      return true;
+    }
+
+    const rows = prompt.split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^.{1,64}?\s*[:|,]\s*[+-]?\d[\d\s,.'’]*$/.test(line));
+    if (rows.length >= 2) {
+      const title = prompt
+        .replace(/<@!?\d+>/g, "")
+        .replace(/\b(?:fais(?:-moi)?|cr[eé]e(?:-moi)?|montre(?:-moi)?|affiche(?:-moi)?|make|create|show)\b/gi, "")
+        .replace(/\b(?:un|une|le|la|les|des|du|de|sur|graphique|graphe|courbe|diagramme|chart|graph|plot)\b/gi, "")
+        .replace(/^\s*[:\- ]+/, "")
+        .trim();
+      const measure = /relation/i.test(title)
+        ? language === "fr" ? "Nombre de relations" : "Number of relationships"
+        : language === "fr" ? "Valeur" : "Value";
+      const chart = await buildUserProvidedChart(title, measure, rows.join("\n"), language);
+      if (chart.status === "ready") {
+        await message.reply({
+          content: language === "fr"
+            ? "Voilà le graphique d’après les valeurs que tu as fournies. Elles n’ont pas été vérifiées par une source externe."
+            : "Here's the chart from the values you supplied. They have not been externally verified.",
+          files: [new AttachmentBuilder(chart.buffer, { name: chart.fileName, description: chart.altText })],
+          allowedMentions: { parse: [] },
+        });
+      } else {
+        await message.reply(language === "fr"
+          ? "Je n’ai pas pu lire les lignes. Utilise le format `2022: 0`, une ligne par période, avec au moins deux lignes."
+          : "I couldn't read those rows. Use `2022: 0`, one line per period, with at least two lines.");
+      }
+      return true;
+    }
+
+    const normalized = prompt.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const personal = /\b(?:mon|ma|mes|moi|mes propres|my|mine|our|ours|mi|mis|mio|mía|meine|mein|meiner|meines|nostro|nostra|私の|내)\b/.test(normalized);
+    if (!personal) return false;
+
+    const flow = createResearchChartInputPrompt(message.author.id, prompt, language);
+    try {
+      if (message.channel.type === ChannelType.DM) {
+        await message.reply({ content: flow.content, components: flow.components, allowedMentions: { parse: [] } });
+      } else {
+        await message.author.send({ content: flow.content, components: flow.components, allowedMentions: { parse: [] } });
+        await message.reply(language === "fr"
+          ? "Je t’ai envoyé en message privé un formulaire pour saisir tes valeurs; le graphique y restera aussi."
+          : "I sent you a private form for the values; the chart will stay there too.");
+      }
+    } catch {
+      await message.reply(language === "fr"
+        ? "Je ne peux pas t’envoyer le formulaire privé. Active les messages privés de ce serveur et renvoie ta demande."
+        : "I couldn't send you the private form. Enable this server's direct messages and send your request again.");
+    }
+    return true;
+  };
+
   const answerAiQuestionInner = async (
     message: Message,
     userText: string,
@@ -873,6 +995,7 @@ export function startBot(): void {
     }
 
     if (await replyIfMarketDataIsUnlicensed(message, prompt, aiResponseLang)) return;
+    if (await handleCustomResearchChart(message, prompt, aiResponseLang)) return;
     let multiIntent = isExplicitResearchChartRequest(prompt) ? null : classifyMultiIntentQuestion(prompt);
     let transportHandledSeparately = false;
     if (openai && !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
@@ -2032,7 +2155,68 @@ export function startBot(): void {
   // ── Button interaction handler ───────────────────────────────────────────────
 
   client.on("interactionCreate", async (interaction) => {
+    if (!interaction.isModalSubmit() || !interaction.customId.startsWith("ai_chart_input_submit:")) return;
+    try {
+      const outcome = await submitResearchChartInput(interaction);
+      if (outcome.status === "ready" && outcome.result?.status === "ready") {
+        await interaction.reply({
+          content: outcome.copy,
+          files: [new AttachmentBuilder(outcome.result.buffer, {
+            name: outcome.result.fileName,
+            description: outcome.result.altText,
+          })],
+          allowedMentions: { parse: [] },
+        });
+        return;
+      }
+      await interaction.reply({
+        content: outcome.copy,
+        ...(interaction.guildId ? { ephemeral: true } : {}),
+        allowedMentions: { parse: [] },
+      });
+    } catch (error) {
+      logger.warn({ err: error }, "Custom research chart input failed");
+      await interaction.reply({
+        content: getEffectiveLanguage(null, interaction.user.id) === "fr"
+          ? "Je n’ai pas pu créer le graphique. Vérifie les valeurs et réessaie."
+          : "I couldn't create that chart. Check the values and try again.",
+        ...(interaction.guildId ? { ephemeral: true } : {}),
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+    }
+  });
+
+  client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
+
+    if (interaction.customId.startsWith("ai_chart_input_open:")) {
+      try {
+        const result = await openResearchChartInputModal(interaction);
+        if (result === "opened") return;
+        const language = getEffectiveLanguage(interaction.guildId, interaction.user.id);
+        const content = result === "expired"
+          ? language === "fr" ? "Ce formulaire a expiré. Renvoie ta demande de graphique."
+            : "This form expired. Send your chart request again."
+          : result === "forbidden"
+            ? language === "fr" ? "Seule la personne qui a demandé ce graphique peut le remplir."
+              : "Only the person who requested this chart can fill it in."
+            : language === "fr" ? "Ce formulaire n’est plus valide."
+              : "This form is no longer valid.";
+        await interaction.reply({
+          content,
+          ...(interaction.guildId ? { ephemeral: true } : {}),
+          allowedMentions: { parse: [] },
+        }).catch(() => null);
+      } catch (error) {
+        logger.warn({ err: error }, "Custom research chart form failed to open");
+        await interaction.reply({
+          content: "Je n’ai pas pu ouvrir le formulaire. / I couldn't open the form.",
+          ...(interaction.guildId ? { ephemeral: true } : {}),
+          allowedMentions: { parse: [] },
+        }).catch(() => null);
+      }
+      return;
+    }
 
     if (await handleBotReplyDeletionButton(interaction)) return;
     if (await handlePrivateAgendaDeletionButton(interaction)) return;
@@ -2708,6 +2892,7 @@ export function startBot(): void {
       }
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
+      if (await handleCustomResearchChart(message, userText, aiResponseLang)) return;
       let multiIntent = isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
       if (openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
@@ -2891,6 +3076,7 @@ export function startBot(): void {
       }
       if (await handleAiActionRequest(message, userText, openai, aiResponseLang)) return;
       if (await replyIfMarketDataIsUnlicensed(message, userText, aiResponseLang)) return;
+      if (await handleCustomResearchChart(message, userText, aiResponseLang)) return;
       let multiIntent = isExplicitResearchChartRequest(userText) ? null : classifyMultiIntentQuestion(userText);
       let transportHandledSeparately = false;
       if (openai && !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {

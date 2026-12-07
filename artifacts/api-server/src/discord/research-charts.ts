@@ -31,6 +31,7 @@ interface ChartData {
   points: ChartPoint[];
   sourceTitle: string;
   sourceHost: string;
+  origin: "verified-source" | "provided-link" | "provided-data";
   qualityScore: number;
   publishedAt?: string;
   language: string;
@@ -139,6 +140,56 @@ const CHART_COPY: Record<string, { badge: string; footer: string; published: str
   tr: { badge: "DOĞRULANMIŞ ARAŞTIRMA", footer: "Değerler kaynak tablodan aktarıldı, ekstrapolasyon yapılmadı", published: "sayfa yayın tarihi", checked: "sayfa kontrol tarihi" },
 };
 
+const ORIGIN_COPY: Record<string, {
+  "provided-link": { badge: string; footer: string; source: string };
+  "provided-data": { badge: string; footer: string; source: string };
+}> = {
+  fr: {
+    "provided-link": { badge: "LIEN FOURNI", footer: "Tableau extrait du lien transmis, sans vérification indépendante", source: "lien consulté" },
+    "provided-data": { badge: "DONNÉES SAISIES", footer: "Valeurs fournies par le demandeur, sans vérification externe", source: "saisie privée" },
+  },
+  en: {
+    "provided-link": { badge: "PROVIDED LINK", footer: "Table extracted from the supplied link; not independently verified", source: "link checked" },
+    "provided-data": { badge: "USER-ENTERED DATA", footer: "Values entered by the requester; not externally verified", source: "private entry" },
+  },
+  es: {
+    "provided-link": { badge: "ENLACE APORTADO", footer: "Tabla extraída del enlace; sin verificación independiente", source: "enlace consultado" },
+    "provided-data": { badge: "DATOS INTRODUCIDOS", footer: "Valores aportados por quien lo pidió; sin verificación externa", source: "entrada privada" },
+  },
+  de: {
+    "provided-link": { badge: "BEREITGESTELLTER LINK", footer: "Tabelle aus dem angegebenen Link; nicht unabhängig geprüft", source: "Link abgerufen" },
+    "provided-data": { badge: "EINGEGEBENE DATEN", footer: "Vom Anfragenden eingegebene Werte; nicht extern geprüft", source: "private Eingabe" },
+  },
+  pt: {
+    "provided-link": { badge: "LINK FORNECIDO", footer: "Tabela extraída do link indicado; sem verificação independente", source: "link consultado" },
+    "provided-data": { badge: "DADOS INTRODUZIDOS", footer: "Valores fornecidos pelo utilizador; sem verificação externa", source: "entrada privada" },
+  },
+  it: {
+    "provided-link": { badge: "LINK FORNITO", footer: "Tabella estratta dal link indicato; non verificata in modo indipendente", source: "link consultato" },
+    "provided-data": { badge: "DATI INSERITI", footer: "Valori forniti da chi ha fatto la richiesta; non verificati esternamente", source: "inserimento privato" },
+  },
+  ja: {
+    "provided-link": { badge: "提供されたリンク", footer: "指定されたリンクの表を使用。独立した検証は未実施", source: "リンク確認" },
+    "provided-data": { badge: "入力データ", footer: "依頼者が入力した値。外部検証は未実施", source: "非公開入力" },
+  },
+  nl: {
+    "provided-link": { badge: "AANGELEVERDE LINK", footer: "Tabel uit de opgegeven link; niet onafhankelijk gecontroleerd", source: "link geraadpleegd" },
+    "provided-data": { badge: "INGEVOERDE GEGEVENS", footer: "Waarden van de aanvrager; niet extern gecontroleerd", source: "privé-invoer" },
+  },
+  ru: {
+    "provided-link": { badge: "ПРЕДОСТАВЛЕННАЯ ССЫЛКА", footer: "Таблица из указанной ссылки; независимая проверка не проводилась", source: "ссылка проверена" },
+    "provided-data": { badge: "ВВЕДЁННЫЕ ДАННЫЕ", footer: "Значения указаны автором запроса; внешней проверки не было", source: "личный ввод" },
+  },
+  pl: {
+    "provided-link": { badge: "PODANY LINK", footer: "Tabela z podanego linku; bez niezależnej weryfikacji", source: "link sprawdzono" },
+    "provided-data": { badge: "WPROWADZONE DANE", footer: "Wartości podane przez autora; bez weryfikacji zewnętrznej", source: "dane prywatne" },
+  },
+  tr: {
+    "provided-link": { badge: "VERİLEN BAĞLANTI", footer: "Tablo verilen bağlantıdan alındı; bağımsız olarak doğrulanmadı", source: "bağlantı kontrol edildi" },
+    "provided-data": { badge: "GİRİLEN VERİLER", footer: "Değerler isteği yapan kişi tarafından girildi; haricen doğrulanmadı", source: "özel giriş" },
+  },
+};
+
 const MEASURE_CHOICE_COPY: Record<string, {
   question: string;
   cancelled: string;
@@ -161,9 +212,26 @@ const MEASURE_CHOICE_COPY: Record<string, {
 
 const MEASURE_SELECTION_TTL_MS = 5 * 60_000;
 const pendingMeasureSelections = new Map<string, { userId: string; data: ChartData[]; expiresAt: number }>();
+const MEASURE_AVAILABLE_COPY: Record<string, string> = {
+  fr: "Plusieurs mesures sont disponibles. Laquelle veux-tu tracer ?",
+  en: "Several measures are available. Which one should I chart?",
+  es: "Hay varias medidas disponibles. ¿Cuál quieres representar?",
+  de: "Mehrere Messwerte sind verfügbar. Welchen soll ich darstellen?",
+  pt: "Há várias medidas disponíveis. Qual queres representar?",
+  it: "Sono disponibili più misure. Quale vuoi rappresentare?",
+  ja: "利用できる指標が複数あります。どれをグラフにしますか？",
+  nl: "Er zijn meerdere meetwaarden beschikbaar. Welke wil je in de grafiek?",
+  ru: "Доступно несколько показателей. Какой показать на графике?",
+  pl: "Dostępnych jest kilka miar. Którą przedstawić na wykresie?",
+  tr: "Birden fazla ölçüm mevcut. Hangisini grafiğe ekleyeyim?",
+};
 
 export function researchChartMeasureCopy(language: string, key: keyof (typeof MEASURE_CHOICE_COPY)["en"]): string {
   return (MEASURE_CHOICE_COPY[language] ?? MEASURE_CHOICE_COPY.en!)[key];
+}
+
+export function researchChartAvailableMeasureQuestion(language: string): string {
+  return MEASURE_AVAILABLE_COPY[language] ?? MEASURE_AVAILABLE_COPY.en!;
 }
 
 export function removeResearchChartMeasureQuestion(text: string): string {
@@ -370,6 +438,7 @@ function parseTableMeasure(
   column: number,
   relevance: number,
   language: string,
+  origin: ChartData["origin"] = "verified-source",
 ): { data: ChartData; relevance: number } | null {
   const measure = table.headers[column]!.trim();
   const headerUnits = unitTokens(measure);
@@ -412,6 +481,7 @@ function parseTableMeasure(
       points: chartPoints,
       sourceTitle: source.title.slice(0, 120),
       sourceHost,
+      origin,
       qualityScore: source.qualityScore ?? 0,
       publishedAt: source.publishedAt,
       language,
@@ -443,6 +513,36 @@ function clip(value: string, limit: number): string {
 
 function timeLabel(value: number, language: string): string {
   return new Intl.DateTimeFormat(localeFor(language), { timeZone: "UTC", year: "numeric", month: "short" }).format(new Date(value));
+}
+
+export function researchLineAxisTickValues(low: number, high: number): number[] {
+  return Array.from({ length: 5 }, (_, index) => high - ((high - low) * index) / 4);
+}
+
+export function researchLineLabelIndices(xCoordinates: number[], step: number, minimumGap = 82): number[] {
+  const indices: number[] = [];
+  let lastLabelX = Number.NEGATIVE_INFINITY;
+  xCoordinates.forEach((x, index) => {
+    if ((index % step === 0 || index === xCoordinates.length - 1) && x - lastLabelX >= minimumGap) {
+      indices.push(index);
+      lastLabelX = x;
+    }
+  });
+  const finalIndex = xCoordinates.length - 1;
+  if (finalIndex >= 0 && indices.at(-1) !== finalIndex) {
+    if (indices.length > 0 && xCoordinates[finalIndex]! - xCoordinates[indices.at(-1)!]! < minimumGap) {
+      indices[indices.length - 1] = finalIndex;
+    } else {
+      indices.push(finalIndex);
+    }
+  }
+  return indices;
+}
+
+function chartPeriod(points: ChartPoint[]): string {
+  const first = points[0]?.label ?? "";
+  const last = points.at(-1)?.label ?? first;
+  return first === last ? first : `${first}–${last}`;
 }
 
 function sourceDate(data: ChartData): string {
@@ -503,8 +603,7 @@ function renderLine(data: ChartData, width: number, height: number, top: number)
   const xAt = (date: number) => left + ((date - minDate) / (maxDate - minDate || 1)) * plotWidth;
   const yAt = (value: number) => top + ((high - value) / (high - low)) * plotHeight;
   const output: string[] = [];
-  for (let index = 0; index <= 4; index++) {
-    const value = low + ((high - low) * index) / 4;
+  for (const [index, value] of researchLineAxisTickValues(low, high).entries()) {
     const y = top + (plotHeight * index) / 4;
     output.push(`<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="#414957" stroke-width="1"/>`);
     output.push(`<text x="${left - 18}" y="${y + 5}" fill="#9ba8b7" font-size="15" text-anchor="end">${escapeXml(numberLabel(value, data.language))}</text>`);
@@ -513,15 +612,20 @@ function renderLine(data: ChartData, width: number, height: number, top: number)
     `${index ? "L" : "M"} ${xAt(dates[index]!)} ${yAt(point.value)}`,
   ).join(" ");
   output.push(`<path d="${path}" fill="none" stroke="url(#lineStroke)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
-  const step = Math.max(1, Math.ceil(data.points.length / 10));
+  const annual = data.points.every((point) => /^(?:19|20)\d{2}$/.test(point.label));
+  const step = Math.max(1, Math.ceil(data.points.length / (annual ? 10 : 8)));
+  const xCoordinates: number[] = [];
   data.points.forEach((point, index) => {
     const x = xAt(dates[index]!);
     const y = yAt(point.value);
+    xCoordinates.push(x);
     output.push(`<circle cx="${x}" cy="${y}" r="${index === data.points.length - 1 ? 7 : 4}" fill="#72d2dc" stroke="#1e2531" stroke-width="2"/>`);
-    if (index % step === 0 || index === data.points.length - 1) {
-      output.push(`<text x="${x}" y="${height - bottom + 32}" fill="#b5c0ce" font-size="15" text-anchor="middle">${escapeXml(timeLabel(dates[index]!, data.language))}</text>`);
-    }
   });
+  const labelIndices = researchLineLabelIndices(xCoordinates, step);
+  for (const index of labelIndices) {
+    const label = annual ? data.points[index]!.label : timeLabel(dates[index]!, data.language);
+    output.push(`<text x="${xAt(dates[index]!)}" y="${height - bottom + 32}" fill="#b5c0ce" font-size="15" text-anchor="middle">${escapeXml(label)}</text>`);
+  }
   const last = data.points.at(-1)!;
   output.push(`<text x="${width - right}" y="${yAt(last.value) - 16}" fill="#f4f8fc" font-size="16" text-anchor="end" font-weight="700">${escapeXml(numberLabel(last.value, data.language))}</text>`);
   return output.join("\n");
@@ -534,10 +638,16 @@ function chartSvg(data: ChartData): string {
   const top = 164;
   const height = data.kind === "bars" ? Math.min(1_500, Math.max(550, top + data.points.length * 40 + 250)) : 820;
   const copy = CHART_COPY[data.language] ?? CHART_COPY.en!;
-  const sourceLine = `${data.sourceHost} · ${copy.published}: ${sourceDate(data)} · ${copy.checked}: ${new Intl.DateTimeFormat(localeFor(data.language), {
+  const checkedDate = new Intl.DateTimeFormat(localeFor(data.language), {
     timeZone: "Europe/Paris", dateStyle: "medium", timeStyle: "short",
-  }).format(data.checkedAt)}`;
-  const bottomNote = copy.footer;
+  }).format(data.checkedAt);
+  const labels = data.origin === "verified-source"
+    ? { badge: copy.badge, footer: copy.footer, source: `${copy.published}: ${sourceDate(data)} · ${copy.checked}: ${checkedDate}` }
+    : (ORIGIN_COPY[data.language] ?? ORIGIN_COPY.en!)[data.origin];
+  const sourceLine = data.origin === "provided-data"
+    ? labels.source
+    : `${data.sourceHost} · ${labels.source}${data.origin === "provided-link" ? `: ${checkedDate}` : ""}`;
+  const bottomNote = `${chartPeriod(data.points)} · ${labels.footer}`;
   const chart = data.kind === "line"
     ? renderLine(data, width, height, top)
     : renderBars(data, width, height, top);
@@ -550,7 +660,7 @@ function chartSvg(data: ChartData): string {
     <rect width="100%" height="100%" rx="28" fill="url(#background)"/>
     <rect x="32" y="30" width="${width - 64}" height="${height - 60}" rx="22" fill="#212632" stroke="#37404e" stroke-width="2"/>
     <rect x="64" y="60" width="7" height="57" rx="4" fill="#68d3d7"/>
-    <text x="91" y="84" fill="#8fa0b3" font-size="15" font-weight="700" letter-spacing="2">${escapeXml(copy.badge)}</text>
+    <text x="91" y="84" fill="#8fa0b3" font-size="15" font-weight="700" letter-spacing="2">${escapeXml(labels.badge)}</text>
     <text x="91" y="124" fill="#f4f7fb" font-size="${titleSize}" font-weight="700">${escapeXml(clip(title, 82))}</text>
     <text x="66" y="151" fill="#aab7c7" font-size="17">${escapeXml(data.measure.slice(0, 80))}</text>
     ${chart}
@@ -560,12 +670,13 @@ function chartSvg(data: ChartData): string {
   </svg>`;
 }
 
-export async function buildVerifiedResearchChart(
+async function buildChartFromTables(
   prompt: string,
   reviewedSources: WebSearchResult[],
   language: string,
   now = new Date(),
   userId?: string,
+  origin: ChartData["origin"] = "verified-source",
 ): Promise<ResearchChartOutcome> {
   if (isUnlicensedMarketDataRequest(prompt)) return { status: "market-data-unlicensed" };
   if (!isExplicitResearchChartRequest(prompt)) return { status: "not-requested" };
@@ -579,7 +690,7 @@ export async function buildVerifiedResearchChart(
       if (!structure) return null;
       const preferred = selectMeasureColumn(prompt, table.headers, structure.columns);
       const columns = preferred === null ? structure.columns : [preferred];
-      const measures = columns.map((column) => parseTableMeasure(prompt, source, table, column, structure.relevance, language))
+      const measures = columns.map((column) => parseTableMeasure(prompt, source, table, column, structure.relevance, language, origin))
         .filter((candidate): candidate is { data: ChartData; relevance: number } => candidate !== null);
       return measures.length ? { relevance: structure.relevance, qualityScore: source.qualityScore ?? 0, measures } : null;
     }),
@@ -623,6 +734,89 @@ export async function buildVerifiedResearchChart(
     };
   }
   return renderResearchChart({ ...bestData, language, checkedAt: now });
+}
+
+export function buildVerifiedResearchChart(
+  prompt: string,
+  reviewedSources: WebSearchResult[],
+  language: string,
+  now = new Date(),
+  userId?: string,
+): Promise<ResearchChartOutcome> {
+  return buildChartFromTables(prompt, reviewedSources, language, now, userId);
+}
+
+export function buildUserProvidedLinkChart(
+  prompt: string,
+  source: WebSearchResult,
+  language: string,
+  now = new Date(),
+  userId?: string,
+): Promise<ResearchChartOutcome> {
+  return buildChartFromTables(prompt, [source], language, now, userId, "provided-link");
+}
+
+export type UserChartParseResult =
+  | { ok: true; points: ChartPoint[]; kind: "bars" | "line" }
+  | { ok: false; reason: "too-few-points" | "too-many-points" | "invalid-row" | "duplicate-label" };
+
+export function parseUserChartPoints(input: string): UserChartParseResult {
+  if (input.length > 3_000) return { ok: false, reason: "too-many-points" };
+  const lines = input.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) return { ok: false, reason: "too-few-points" };
+  if (lines.length > 20) return { ok: false, reason: "too-many-points" };
+  const points: ChartPoint[] = [];
+  for (const line of lines) {
+    const match = line.match(/^(.+?)\s*(?::|\||\t|;)\s*(.+)$/) ??
+      line.match(/^([^,]+),\s*(.+)$/) ??
+      line.match(/^(.+?)\s{2,}(.+)$/);
+    if (!match) return { ok: false, reason: "invalid-row" };
+    const label = match[1]!.trim();
+    const rawValue = match[2]!.trim();
+    const parsed = parseNumberText(rawValue);
+    if (!label || label.length > 64 || !parsed) return { ok: false, reason: "invalid-row" };
+    points.push({ label, value: parsed.value, rawValue });
+  }
+  if (new Set(points.map((point) => normalize(point.label))).size !== points.length) {
+    return { ok: false, reason: "duplicate-label" };
+  }
+  const datePoints = points.map((point) => ({ ...point, timestamp: parseDateLabel(point.label) }));
+  const kind = datePoints.length >= 3 && datePoints.every((point) => point.timestamp !== null) ? "line" : "bars";
+  if (kind === "line") {
+    datePoints.sort((a, b) => a.timestamp! - b.timestamp!);
+    return { ok: true, points: datePoints.map(({ label, value, rawValue }) => ({ label, value, rawValue })), kind };
+  }
+  return { ok: true, points, kind };
+}
+
+export type UserChartOutcome =
+  | Extract<ResearchChartOutcome, { status: "ready" | "render-failed" }>
+  | { status: "invalid-user-data"; reason: Extract<UserChartParseResult, { ok: false }>["reason"] };
+
+export async function buildUserProvidedChart(
+  title: string,
+  measure: string,
+  input: string,
+  language: string,
+  now = new Date(),
+): Promise<UserChartOutcome> {
+  const parsed = parseUserChartPoints(input);
+  if (!parsed.ok) return { status: "invalid-user-data", reason: parsed.reason };
+  const cleanTitle = title.replace(/\s+/g, " ").trim().slice(0, 100);
+  const cleanMeasure = measure.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!cleanTitle || !cleanMeasure) return { status: "invalid-user-data", reason: "invalid-row" };
+  return renderResearchChart({
+    kind: parsed.kind,
+    title: cleanTitle,
+    measure: cleanMeasure,
+    points: parsed.points,
+    sourceTitle: "User-entered data",
+    sourceHost: "",
+    origin: "provided-data",
+    qualityScore: 0,
+    language,
+    checkedAt: now,
+  });
 }
 
 function renderResearchChart(
