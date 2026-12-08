@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseDirectMessagePlan } from "../src/discord/direct-message-request.js";
+import { handleVoiceDirectMessageRequest, parseDirectMessagePlan } from "../src/discord/direct-message-request.js";
 
 const shared = {
   requesterId: "100",
@@ -81,4 +81,122 @@ test("Request requires a non-empty message within Discord size bounds", () => {
   });
   assert.deepEqual(empty, { kind: "invalid", reason: "empty" });
   assert.deepEqual(tooLong, { kind: "invalid", reason: "too-long" });
+});
+
+test("Voice DMs require an exact member match and a private confirmation", async () => {
+  const targetMessages: string[] = [];
+  const requester = {
+    id: "requester",
+    username: "Maxime",
+    send: async (payload: any) => {
+      previewPayload = payload;
+      return preview;
+    },
+  };
+  const target = {
+    id: "target",
+    displayName: "Alice",
+    user: {
+      id: "target",
+      username: "alice",
+      globalName: null,
+      bot: false,
+      send: async (payload: any) => { targetMessages.push(payload.content); },
+    },
+  };
+  let previewPayload: any;
+  let collectHandler: ((interaction: any) => Promise<void>) | undefined;
+  let endHandler: ((collected: { size: number }) => Promise<void>) | undefined;
+  const preview: any = {
+    createMessageComponentCollector: () => ({
+      on: (event: string, handler: any) => {
+        if (event === "collect") collectHandler = handler;
+        if (event === "end") endHandler = handler;
+      },
+    }),
+    edit: async () => {},
+  };
+  const replies: any[] = [];
+  const message: any = {
+    guildId: "voice-dm-guild",
+    guild: {
+      id: "voice-dm-guild",
+      members: {
+        cache: new Map([[target.id, target]]),
+        fetch: async () => target,
+      },
+    },
+    member: { displayName: "Maxime" },
+    author: requester,
+    channel: {
+      id: "text",
+      isDMBased: () => false,
+      isTextBased: () => true,
+      isSendable: () => true,
+    },
+    mentions: { users: new Map() },
+    reply: async (payload: any) => { replies.push(payload); },
+  };
+
+  await handleVoiceDirectMessageRequest(
+    message,
+    { kind: "member-dm", targetName: "Alice", content: "Je suis en retard." },
+    "!",
+    "bot",
+    "fr",
+    async () => false,
+  );
+  assert.equal(targetMessages.length, 0, "the voice request itself must never send the member DM");
+  assert.match(previewPayload.content, /Aperçu du MP destiné à \*\*Alice\*\*/);
+  assert.match(previewPayload.content, /Je suis en retard/);
+  assert.ok(collectHandler, "the private preview must have a confirmation handler");
+
+  const confirmId = previewPayload.components[0].components[0].data.custom_id;
+  const updates: any[] = [];
+  await collectHandler!({
+    customId: confirmId,
+    user: { id: requester.id },
+    update: async (payload: any) => { updates.push(payload); },
+  });
+  assert.equal(targetMessages.length, 0, "changed voice consent must prevent sending");
+  assert.match(updates[0].content, /consentement.*salon vocal/i);
+  await endHandler?.({ size: 1 });
+});
+
+test("Voice recipient resolution rejects ambiguous names without a private preview", async () => {
+  let previewSent = false;
+  const member = (id: string) => ({
+    id,
+    displayName: "Alex",
+    user: { id, username: "alex", globalName: null, bot: false },
+  });
+  const requester = { id: "requester", username: "Maxime", send: async () => { previewSent = true; } };
+  const message: any = {
+    guildId: "ambiguous-voice-dm",
+    guild: {
+      id: "ambiguous-voice-dm",
+      members: {
+        cache: new Map([["one", member("one")], ["two", member("two")]]),
+        fetch: async () => null,
+      },
+    },
+    member: { displayName: "Maxime" },
+    author: requester,
+    channel: {
+      id: "text",
+      isDMBased: () => false,
+      isTextBased: () => true,
+      isSendable: () => true,
+    },
+    mentions: { users: new Map() },
+    reply: async () => {},
+  };
+  await handleVoiceDirectMessageRequest(
+    message,
+    { kind: "member-dm", targetName: "Alex", content: "Salut." },
+    "!",
+    "bot",
+    "fr",
+  );
+  assert.equal(previewSent, false);
 });

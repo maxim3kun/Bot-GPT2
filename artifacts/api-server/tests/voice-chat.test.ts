@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { disableVoiceChat, enableVoiceChat, isInVoice, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, speakText, toggleSubtitles, voiceSubtitlesEnabled } from "../src/discord/voice.js";
+import { disableVoiceChat, enableVoiceChat, isInVoice, isVoiceChatEnabledForUser, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, shouldShowVoiceReplyText, speakText, toggleSubtitles, voiceSubtitlesEnabled } from "../src/discord/voice.js";
 import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
 import { parseWhisperVerboseTranscript, voiceWhisperPrompt } from "../src/discord/voice-transcription-policy.js";
 import { frenchMultiplicationSpeech, multiplicationTableReply, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
@@ -62,9 +62,17 @@ test("Voice chat joins the member's channel directly when the bot is not connect
   assert.equal(fixture.connection.joinConfig.channelId, "voice");
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1);
   assert.equal(fixture.playerPlayCount, 0, "idle voice chat stays silent");
+  assert.equal(isVoiceChatEnabledForUser(x.message.guildId, x.message.author.id), true);
   assert.match(x.replies[0], /Chat vocal activé dans Test Voice/);
   assert.match(x.replies[0], /MaximeGPT/);
   await disableVoiceChat(x.message);
+  assert.equal(isVoiceChatEnabledForUser(x.message.guildId, x.message.author.id), false);
+});
+
+test("Voice replies show source and action buttons even when subtitles are off", () => {
+  assert.equal(shouldShowVoiceReplyText(false, false), false);
+  assert.equal(shouldShowVoiceReplyText(false, true), true);
+  assert.equal(shouldShowVoiceReplyText(true, false), true);
 });
 
 test("Voice-chat opt-in reuses an active radio connection without stopping playback", async () => {
@@ -224,6 +232,8 @@ test("Voice input needs a wake phrase or clear direct request", () => {
   assert.equal(prepareVoiceInput("Hey bot, réponds-moi").shouldProcess, true);
   assert.equal(prepareVoiceInput("Tu peux me dire l'heure ?").shouldProcess, true);
   assert.equal(prepareVoiceInput("Can you help me?").shouldProcess, true);
+  assert.equal(prepareVoiceInput("Lance un minuteur de 20 minutes").shouldProcess, true);
+  assert.equal(prepareVoiceInput("Envoie un message dans le salon vocal : Le test commence").shouldProcess, true);
   assert.equal(prepareVoiceInput("On parlait du match hier").shouldProcess, false);
   assert.equal(prepareVoiceInput("On parlait de MaximeGPT hier").shouldProcess, false);
   assert.equal(prepareVoiceInput("On parlait de MaximeGPD hier").shouldProcess, false);

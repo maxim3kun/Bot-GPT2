@@ -4,7 +4,7 @@ import os from "os";
 import OpenAI from "openai";
 import { logger } from "./lib/logger";
 import { playMinesweeper, playGeoguessr, playTrivia, playGuessNumber, playConnect4, playGuessLogo, stopGuessLogo, isLogoActive, startLogoGameFromButton } from "./games";
-import { joinVoice, leaveVoice, speakText, isInVoice, toggleSubtitles, setVoiceChatTurnHandler, sendVoiceChatResponse, voiceSubtitlesEnabled, interruptVoiceReply } from "./discord/voice";
+import { joinVoice, leaveVoice, speakText, isInVoice, toggleSubtitles, setVoiceChatTurnHandler, sendVoiceChatResponse, voiceSubtitlesEnabled, shouldShowVoiceReplyText, isVoiceChatEnabledForUser, interruptVoiceReply } from "./discord/voice";
 import { isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, sanitizeSpeechText, spokenRadioStationCommand } from "./discord/voice-audio-policy.js";
 import { playRadio, stopRadio, buildRadioListEmbed, langToPage, playYoutube, nowPlaying, RADIO_STATIONS, searchAndQueue, skipYoutube, getQueueEmbed, startVoteSkip, consumePendingVoiceCmd, pauseToggle, skipCurrentTrack, stopForGuild, buildNpButtonRows, buildRadioNpButtonRows, radioStates, consumePendingSearch, navigateSearch, setActivityCallback, setChannelNameCallback, playLive, nextRadioStation, execSwitchRadioStation, addCustomRadio, removeCustomRadio, customStations } from "./discord/radio";
 import { addLike, getLikes, removeLike, isLiked } from "./discord/likes-store";
@@ -57,8 +57,8 @@ import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/perso
 import { extractNaturalHelpCommand, extractPokemonQuery, isTopListQuery } from "./lib/ai-functions.js";
 import { handleWelcomeCommand } from "./discord/welcome.js";
 import { handleScheduleCommand, startScheduler } from "./discord/schedule.js";
-import { cancelPrivateAgendaReminder, handlePrivateAgendaCommand, handlePrivateTimerCommand, handlePrivateAgendaDeletionButton, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler, undoRecentPrivateAgendaEvent } from "./discord/private-agenda.js";
-import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderClarification, handlePendingConversationReminderManagement, offerConversationReminder } from "./discord/ai-conversation-reminders.js";
+import { cancelPrivateAgendaReminder, getPrivateAgendaTimezone, handlePrivateAgendaCommand, handlePrivateTimerCommand, handlePrivateAgendaDeletionButton, snoozePrivateAgendaReminder, startPrivateAgendaReminderScheduler, undoRecentPrivateAgendaEvent } from "./discord/private-agenda.js";
+import { handleExplicitConversationReminder, handlePendingConversationAgendaClarification, handlePendingConversationReminderClarification, handlePendingConversationReminderManagement, offerConversationReminder, parseConversationAgendaEvent, parseConversationAgendaManagement, parseConversationReminder, parseConversationReminderManagement } from "./discord/ai-conversation-reminders.js";
 import { handleBotReplyDeletionButton, handleBotReplyDeletionRequest } from "./discord/ai-bot-message-deletion.js";
 import { handleExplicitMemberMention } from "./discord/ai-member-mention.js";
 import { openDjConsole, handleDjButton, hasDjPendingAdd, consumeDjPendingAdd } from "./discord/dj.js";
@@ -170,7 +170,9 @@ import { handleCasinoButton, handleCasinoCommand } from "./discord/casino.js";
 import { getVirtualTipPromptContext } from "./discord/casino-tip-memory.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
 import { handleMessageLookupConsentReply, handleMessageLookupRequest } from "./discord/ai-message-retrieval.js";
-import { handleDirectMessageRequest } from "./discord/direct-message-request.js";
+import { handleDirectMessageRequest, handleVoiceDirectMessageRequest } from "./discord/direct-message-request.js";
+import { parseVoiceMessageIntent, parseVoiceTimerIntent } from "./discord/voice-action-intent.js";
+import { handleVoiceMessageAction } from "./discord/voice-message-actions.js";
 import { handleChannelRecallRequest } from "./discord/ai-channel-recall.js";
 import { handlePollCommand } from "./discord/poll.js";
 import { registerVoiceStateEvents } from "./discord/voice-events.js";
@@ -222,6 +224,7 @@ type ChatMessage = {
 const conversationHistory = new Map<string, ChatMessage[]>();
 const lastResearchQueries = new Map<string, { query: string; timestamp: number }>();
 const voiceConversationLastTurn = new Map<string, number>();
+const pendingVoiceAgendaClarifications = new Map<string, { requestText: string; expiresAt: number }>();
 const MAX_HISTORY = 40;
 const MAX_AI_HISTORY_CHARS = 16_000;
 const RESEARCH_FOLLOW_UP_TTL_MS = 5 * 60 * 1000;
@@ -1493,13 +1496,6 @@ export function startBot(): void {
       await playRadio(contextMessage, requestedStation);
       return true;
     }
-    if (!openai) {
-      await (contextMessage.channel as import("discord.js").TextChannel).send(
-        "Les réponses IA ne sont pas configurées. Ta voix ne sera plus écoutée.",
-      ).catch(() => null);
-      return false;
-    }
-
     const base = contextMessage;
     const textChannel = base.channel as import("discord.js").TextChannel;
     const voiceRepliesEnabled = isFeatureEnabled("voice")
@@ -1530,7 +1526,10 @@ export function startBot(): void {
               text && voiceRepliesEnabled && !isVoiceOperationalError(text)
                 ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false, undefined, true, recordFirstAudible)
                 : null,
-              voiceSubtitlesEnabled(guildId),
+              shouldShowVoiceReplyText(
+                voiceSubtitlesEnabled(guildId),
+                typeof payload !== "string" && Array.isArray(payload.components) && payload.components.length > 0,
+              ),
             );
             rememberVoiceConversationTurn(voiceConversationKey);
             return result;
@@ -1539,12 +1538,129 @@ export function startBot(): void {
         return Reflect.get(target, property, receiver);
       },
     });
+    const voiceActionMessage = new Proxy(voiceMessage, {
+      get(target, property, receiver) {
+        if (property !== "reply") return Reflect.get(target, property, receiver);
+        return async (payload: string | Record<string, unknown>) => {
+          const outgoing = typeof payload === "string"
+            ? { content: payload, allowedMentions: { parse: [] } }
+            : { ...payload, allowedMentions: { parse: [] } };
+          const text = typeof payload === "string"
+            ? payload
+            : typeof payload.content === "string" ? payload.content : "";
+          const result = await sendVoiceChatResponse(
+            () => textChannel.send(outgoing as Parameters<typeof textChannel.send>[0]),
+            text && voiceRepliesEnabled && !isVoiceOperationalError(text)
+              ? () => speakText(guildId, text, voiceResponseLanguage, client.user?.username, false, undefined, true, recordFirstAudible)
+              : null,
+            true,
+          );
+          rememberVoiceConversationTurn(voiceConversationKey);
+          return result;
+        };
+      },
+    });
 
     if (voiceInput.wakeWordDetected && !voicePrompt) {
       await voiceMessage.reply(voiceResponseLanguage === "fr" ? "Oui, je t’écoute." : "Yes, I'm listening.");
       return true;
     }
     if (await handleTransportVoiceInput(voiceMessage, voicePrompt)) return true;
+
+    const timerIntent = parseVoiceTimerIntent(voicePrompt);
+    if (timerIntent) {
+      if (timerIntent.kind === "create") {
+        await handlePrivateTimerCommand(voiceActionMessage, [timerIntent.duration, timerIntent.title], await getPrefix(guildId));
+      } else if (timerIntent.kind === "cancel") {
+        await handlePrivateTimerCommand(voiceActionMessage, ["cancel", timerIntent.id], await getPrefix(guildId));
+      } else {
+        await voiceActionMessage.reply(voiceResponseLanguage === "fr"
+          ? "Je n’ai rien changé. Dis par exemple « lance un minuteur de 20 minutes pour le four » ou donne l’ID du minuteur à annuler."
+          : "I didn't change anything. Say, for example, “start a 20-minute timer for the oven,” or give the timer ID to cancel.");
+      }
+      return true;
+    }
+
+    const messageIntent = parseVoiceMessageIntent(voicePrompt);
+    if (messageIntent) {
+      if (messageIntent.kind === "member-dm") {
+        const authorizedVoiceChannelId = contextMessage.member?.voice.channelId ?? null;
+        const authorizeVoiceDm = async () => {
+          try {
+            if (await getConsent(userId) !== "accepted" || !isFeatureEnabled("ai") || !isFeatureEnabled("voice")
+              || !isVoiceChatEnabledForUser(guildId, userId) || checkCommandBlock(userId).blocked) return false;
+            const features = await getGuildFeatures(guildId, { failClosed: true });
+            if (features.find(feature => feature.name === "ai_chat")?.enabled !== true) return false;
+            const currentMember = await contextMessage.guild?.members.fetch({ user: userId, force: true });
+            return Boolean(currentMember && authorizedVoiceChannelId
+              && currentMember.voice.channelId === authorizedVoiceChannelId);
+          } catch { return false; }
+        };
+        await handleVoiceDirectMessageRequest(
+          voiceActionMessage,
+          messageIntent,
+          await getPrefix(guildId),
+          client.user?.id ?? "",
+          voiceResponseLanguage,
+          authorizeVoiceDm,
+        );
+      } else {
+        await handleVoiceMessageAction(voiceActionMessage, messageIntent, voiceResponseLanguage);
+      }
+      return true;
+    }
+
+    const agendaParse = async (text: string) => {
+      const timezone = await getPrivateAgendaTimezone(userId).catch(() => "Europe/Paris");
+      const now = Date.now();
+      const results = [
+        parseConversationAgendaManagement(text, now, timezone),
+        parseConversationReminderManagement(text, now, timezone),
+        parseConversationAgendaEvent(text, now, timezone),
+        parseConversationReminder(text, now, timezone, "explicit"),
+      ];
+      return {
+        handled: results.some(result => result.kind !== "none"),
+        needsClarification: results.some(result => result.kind === "clarify"),
+      };
+    };
+    const voiceAgendaKey = `${guildId}:${voiceConversationKey}`;
+    const pendingVoiceAgenda = pendingVoiceAgendaClarifications.get(voiceAgendaKey);
+    for (const [key, pending] of pendingVoiceAgendaClarifications) {
+      if (pending.expiresAt <= Date.now()) pendingVoiceAgendaClarifications.delete(key);
+    }
+    let agendaText = voicePrompt;
+    const startsNewAgendaAction = /\b(?:rappels?|rappelle|reminders?|remind|agenda|calendrier|timer|minuteur)\b/i.test(voicePrompt)
+      || /\b(?:annule|annuler|supprime|supprimer|decale|decaler|reporte|repousser|modifie|modifier|cancel|delete|reschedule)\b/i.test(voicePrompt);
+    let agendaState = startsNewAgendaAction
+      ? await agendaParse(agendaText)
+      : { handled: false, needsClarification: false };
+    if (!agendaState.handled && pendingVoiceAgenda && pendingVoiceAgenda.expiresAt > Date.now()
+      && recentFollowUp && !startsNewAgendaAction && !isVoiceQuestion(voicePrompt)) {
+      const combined = `${pendingVoiceAgenda.requestText} ${voicePrompt}`.trim();
+      const combinedState = await agendaParse(combined);
+      if (combinedState.handled) {
+        agendaText = combined;
+        agendaState = combinedState;
+      }
+    }
+    if (agendaState.handled) {
+      if (agendaState.needsClarification) {
+        pendingVoiceAgendaClarifications.set(voiceAgendaKey, {
+          requestText: agendaText,
+          expiresAt: Date.now() + 5 * 60_000,
+        });
+      } else {
+        pendingVoiceAgendaClarifications.delete(voiceAgendaKey);
+      }
+      await handleExplicitConversationReminder(voiceActionMessage, agendaText, voiceResponseLanguage);
+      return true;
+    }
+
+    if (!openai) {
+      await voiceMessage.reply("Les réponses IA ne sont pas configurées. Ta voix ne sera plus écoutée.");
+      return false;
+    }
     const commandOptions: CommandOptions = { voiceInput: true, voiceInterruption: interruptOnly };
     if (voiceRepliesEnabled) {
       commandOptions.voiceReply = async text => {

@@ -7,6 +7,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { logger } from "../lib/logger.js";
 import type { UserLang } from "./user-lang-store.js";
+import type { VoiceMessageIntent } from "./voice-action-intent.js";
 
 const MAX_MESSAGE_LENGTH = 1_500;
 const APPROVAL_TTL_MS = 2 * 60_000;
@@ -123,6 +124,7 @@ export async function handleDirectMessageRequest(
   prefix: string,
   botId: string,
   language: UserLang,
+  authorizeSend?: () => Promise<boolean>,
 ): Promise<boolean> {
   const plan = parseDirectMessagePlan({
     content: message.content,
@@ -252,6 +254,14 @@ export async function handleDirectMessageRequest(
       }).catch(() => null);
       return;
     }
+    if (authorizeSend && !await authorizeSend().catch(() => false)) {
+      await interaction.update({
+        content: localized(language, "Le consentement, les permissions ou le salon vocal ont changé. Aucun MP n’a été envoyé.", "Consent, permissions, or the voice channel changed. No DM was sent."),
+        components: [],
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+      return;
+    }
     requesterCooldowns.set(requesterKey, now + REQUESTER_COOLDOWN_MS);
     targetCooldowns.set(targetKey, now + TARGET_COOLDOWN_MS);
 
@@ -283,4 +293,75 @@ export async function handleDirectMessageRequest(
     }
   });
   return true;
+}
+
+function normalizedMemberName(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
+}
+
+/**
+ * Spoken recipients must resolve to one exact visible member before reusing the
+ * existing private preview and one-click send confirmation flow.
+ */
+export async function handleVoiceDirectMessageRequest(
+  message: Message,
+  intent: Extract<VoiceMessageIntent, { kind: "member-dm" }>,
+  prefix: string,
+  botId: string,
+  language: UserLang,
+  authorizeSend?: () => Promise<boolean>,
+): Promise<boolean> {
+  if (!message.guild || !message.member) {
+    await message.reply({
+      content: localized(language, "Un MP à un autre membre doit être demandé depuis son serveur.", "A DM to another member must be requested from their server."),
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+  const name = normalizedMemberName(intent.targetName);
+  if (!name || name.length > 80) {
+    await message.reply({
+      content: localized(language, "Précise un seul nom Discord.", "Specify one Discord name."),
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+
+  let candidates = [...message.guild.members.cache.values()];
+  if (!candidates.some(member => [member.displayName, member.user.username, member.user.globalName]
+    .some(value => value && normalizedMemberName(value) === name))) {
+    const searched = await message.guild.members.search({ query: intent.targetName.slice(0, 80), limit: 10 }).catch(() => null);
+    if (searched) candidates = [...searched.values()];
+  }
+  const exact = candidates.filter(member => !member.user.bot
+    && member.id !== message.author.id
+    && [member.displayName, member.user.username, member.user.globalName]
+      .some(value => value && normalizedMemberName(value) === name));
+  if (exact.length !== 1) {
+    await message.reply({
+      content: exact.length > 1
+        ? localized(language, "Plusieurs membres ont ce nom. Précise leur nom Discord exact pour éviter un mauvais envoi.", "Several members have that name. Give the exact Discord name to avoid sending it to the wrong person.")
+        : localized(language, "Je ne trouve pas ce membre avec ce nom exact dans le serveur.", "I can't find a member with that exact name in this server."),
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+
+  const recipient = exact[0]!;
+  const commandMessage = new Proxy(message, {
+    get(target, property, receiver) {
+      if (property === "content") return `${prefix}dm <@${recipient.id}> ${intent.content}`;
+      if (property === "mentions") {
+        const mentions = Reflect.get(target, property, receiver) as unknown as Record<string, unknown>;
+        return new Proxy(mentions, {
+          get(mentionTarget, mentionProperty, mentionReceiver) {
+            if (mentionProperty === "users") return new Map([[recipient.id, recipient.user]]);
+            return Reflect.get(mentionTarget, mentionProperty, mentionReceiver);
+          },
+        });
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  return handleDirectMessageRequest(commandMessage, prefix, botId, language, authorizeSend);
 }

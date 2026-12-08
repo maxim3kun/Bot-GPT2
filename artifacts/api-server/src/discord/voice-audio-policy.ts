@@ -101,7 +101,8 @@ export function prepareVoiceInput(text: string): PreparedVoiceInput {
   const normalized = normalizeVoiceCommand(transcript);
   const directAddress = /^(?:(?:hey|hi|he|eh|salut|yo)\s+)?(?:bot|assistant)\b/.test(normalized);
   const directRequest = /^(?:tu peux|peux tu|tu pourrais|pourrais tu|tu sais|dis moi|explique moi|raconte moi|aide moi|donne moi|cherche moi|can you|could you|would you|will you|do you know|tell me|help me|explain|show me|find me|puedes|podrias|sabes|dime|explicame|ayudame|dame|kannst du|konntest du|weisst du|sag mir|erklar mir|hilf mir|puoi|potresti|sai|dimmi|aiutami|dammi|voce pode|podes|poderia|sabe|diga me|me diga)\b/.test(normalized);
-  const directlyAddressed = wakeWordDetected || directAddress || directRequest;
+  const directVoiceAction = /^(?:(?:lance|demarre|mets|cree|programme|start|set)\s+(?:moi\s+)?(?:un\s+)?(?:minuteur|timer)\b|(?:annule|supprime|arrete|cancel|delete)\b.{0,50}\b(?:minuteur|timer)\b|(?:envoie|envoyer|poste|publie|ecris|ecrire|send|post)\b.{0,70}\b(?:message|texte|annonce|mp|dm)\b|(?:rappelle(?:\s+moi)?|remind\s+me|ajoute\s+(?:dans|a)\s+(?:mon\s+)?agenda)\b)/.test(normalized);
+  const directlyAddressed = wakeWordDetected || directAddress || directRequest || directVoiceAction;
   return {
     transcript,
     wakeWordDetected,

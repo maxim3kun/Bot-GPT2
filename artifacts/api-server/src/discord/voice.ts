@@ -929,6 +929,14 @@ export function voiceSubtitlesEnabled(guildId: string): boolean {
   return guildStates.get(guildId)?.subtitles ?? false;
 }
 
+export function isVoiceChatEnabledForUser(guildId: string, userId: string): boolean {
+  return guildStates.get(guildId)?.chatUsers.has(userId) ?? false;
+}
+
+export function shouldShowVoiceReplyText(subtitlesEnabled: boolean, hasInteractiveComponents: boolean): boolean {
+  return subtitlesEnabled || hasInteractiveComponents;
+}
+
 export function resubscribeVoicePlayer(guildId: string): void {
   const state = guildStates.get(guildId);
   const connection = getVoiceConnection(guildId);
