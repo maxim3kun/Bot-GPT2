@@ -14,7 +14,7 @@ The user described this list as the full set of capabilities they want for their
 - Add point-to-point route planning later.
 - Add games such as hangman.
 - Test the existing music feature and bring Shazam back.
-- Add voice-chat features with AI.
+- Add voice-chat features with AI: identify the person who opted in, use only that person's consented memory, and support safe Discord messages, personal reminders/timers, and web research by voice.
 - Add a private calendar, timer and reminders.
 - Improve quest goals and visual design.
 - Revise `!help`.
@@ -33,6 +33,6 @@ The user described this list as the full set of capabilities they want for their
 - Add country and visa information.
 - Add TV schedules.
 
-**Why:** The user said this is everything they want on the bot.
+**Why:** The user said this is everything they want on the bot and later specified that voice interactions should be speaker-aware and support these actions without granting unrestricted Discord access.
 
 **How to apply:** Treat this as long-term product scope for this Discord bot. These are separate deliverables; implement only after the user chooses a priority or approves a grouped roadmap. Preserve the existing consent, privacy, permission, source-verification and no-paid-voice constraints.
