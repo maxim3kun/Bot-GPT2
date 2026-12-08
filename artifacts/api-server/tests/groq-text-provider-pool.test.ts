@@ -69,6 +69,51 @@ async function test429CoolsAKeyAndUsesOneAlternate() {
   assert.deepEqual(calls, ["private-one", "private-two"]);
 }
 
+async function test429UsesAllAvailableIndependentKeys() {
+  const ids = Array.from({ length: 20 }, (_, index) => `key-${index + 1}`);
+  const calls: string[] = [];
+  const pool = new GroqTextProviderPool(credentials(...ids), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      calls.push(apiKey);
+      if (!apiKey.endsWith("key-20")) throw rateLimitError("2");
+      return "recovered";
+    }),
+  });
+
+  assert.equal(await pool.client.chat.completions.create({ model: "test", messages: [] }), "recovered");
+  assert.equal(calls.length, 20);
+  assert.deepEqual(calls, ids.map((id) => `private-${id}`));
+}
+
+async function testAllRateLimitedKeysReturnEarliestRetryTimeWithoutMoreCalls() {
+  let now = 10_000;
+  const ids = Array.from({ length: 20 }, (_, index) => `key-${index + 1}`);
+  const calls: string[] = [];
+  const limits: Array<{ keyId: string; cooldownMs: number }> = [];
+  const pool = new GroqTextProviderPool(credentials(...ids), {
+    now: () => now,
+    onRateLimit: (keyId, cooldownMs) => limits.push({ keyId, cooldownMs }),
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      calls.push(apiKey);
+      throw rateLimitError(apiKey.endsWith("key-2") ? "2" : "15");
+    }),
+  });
+
+  await assert.rejects(
+    pool.client.chat.completions.create({ model: "test", messages: [] }),
+    (error) => error instanceof GroqPoolUnavailableError && error.status === 429 && error.retryAfterMs === 2_000,
+  );
+  assert.equal(calls.length, 20);
+  assert.equal(limits.length, 20);
+  assert.doesNotMatch(JSON.stringify(limits), /private-key/);
+  await assert.rejects(
+    pool.client.chat.completions.create({ model: "test", messages: [] }),
+    (error) => error instanceof GroqPoolUnavailableError && error.retryAfterMs === 2_000,
+  );
+  assert.equal(calls.length, 20);
+  now += 2_001;
+}
+
 async function testAttemptsStayBoundedForProviderOutages() {
   const calls: string[] = [];
   const pool = new GroqTextProviderPool(credentials("one", "two", "three", "four"), {
@@ -142,6 +187,24 @@ async function testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled()
   authCalls.length = 0;
   assert.equal(await authPool.client.chat.completions.create({ model: "test", messages: [] }), "ok");
   assert.deepEqual(authCalls, ["private-two"]);
+
+  const invalidAllCalls: string[] = [];
+  const invalidAllPool = new GroqTextProviderPool(credentials("one", "two", "three"), {
+    clientFactory: (apiKey) => fakeClient(apiKey, async () => {
+      invalidAllCalls.push(apiKey);
+      throw Object.assign(new Error("invalid credential"), { status: apiKey.endsWith("one") ? 401 : 403 });
+    }),
+  });
+  await assert.rejects(
+    invalidAllPool.client.chat.completions.create({ model: "test", messages: [] }),
+    (error) => error instanceof GroqPoolUnavailableError && error.status === 503,
+  );
+  assert.deepEqual(invalidAllCalls, ["private-one", "private-two", "private-three"]);
+  await assert.rejects(
+    invalidAllPool.client.chat.completions.create({ model: "test", messages: [] }),
+    (error) => error instanceof GroqPoolUnavailableError && error.status === 503,
+  );
+  assert.equal(invalidAllCalls.length, 3);
 }
 
 async function testCooldownsAndIntentParsing() {
@@ -173,6 +236,8 @@ async function testCooldownsAndIntentParsing() {
 
 await testCredentialDiscoveryIsBoundedAndDeduplicated();
 await test429CoolsAKeyAndUsesOneAlternate();
+await test429UsesAllAvailableIndependentKeys();
+await testAllRateLimitedKeysReturnEarliestRetryTimeWithoutMoreCalls();
 await testAttemptsStayBoundedForProviderOutages();
 await testSuccessfulRequestsLoadBalanceAcrossConfiguredKeys();
 await testConcurrentRequestsSpreadAcrossLeastBusyKeys();

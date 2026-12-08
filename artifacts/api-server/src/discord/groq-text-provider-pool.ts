@@ -3,7 +3,7 @@ import OpenAI from "openai";
 export const MAX_GROQ_TEXT_KEYS = 20;
 const FALLBACK_COOLDOWN_MS = 5 * 60_000;
 const MAX_COOLDOWN_MS = 24 * 60 * 60_000;
-const MAX_ATTEMPTS_PER_REQUEST = 2;
+const MAX_TRANSIENT_ATTEMPTS_PER_REQUEST = 2;
 
 export type GroqCredential = { id: string; apiKey: string };
 export type GroqPoolCallbacks = {
@@ -174,16 +174,12 @@ export class GroqTextProviderPool {
     const preferredStartIndex = this.activeIndex;
     this.activeIndex = (this.activeIndex + 1) % this.slots.length;
     const firstSlot = this.selectAvailableSlot(currentTime, new Set(), preferredStartIndex);
-    if (!firstSlot) {
-      const notDisabled = this.slots.filter((slot) => !slot.disabled);
-      if (!notDisabled.length) throw new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS, 503);
-      const nextReadyAt = Math.min(...notDisabled.map((slot) => slot.cooldownUntil));
-      throw new GroqPoolUnavailableError(Math.max(1_000, nextReadyAt - currentTime));
-    }
+    if (!firstSlot) throw this.unavailableError(currentTime);
 
     let lastError: unknown;
     const attempted = new Set<ProviderSlot>();
-    for (let attempt = 0; attempt < MAX_ATTEMPTS_PER_REQUEST; attempt++) {
+    let attemptLimit = Math.min(MAX_TRANSIENT_ATTEMPTS_PER_REQUEST, this.slots.length);
+    for (let attempt = 0; attempt < attemptLimit; attempt++) {
       const slot = attempt === 0
         ? firstSlot
         : this.selectAvailableSlot(this.now(), attempted, (this.slots.indexOf(firstSlot) + 1) % this.slots.length);
@@ -198,15 +194,30 @@ export class GroqTextProviderPool {
         if (status === 429) {
           const cooldownMs = groqCooldownMs(error, this.now());
           slot.cooldownUntil = this.now() + cooldownMs;
+          attemptLimit = this.slots.length;
           try { this.callbacks.onRateLimit?.(slot.id, cooldownMs); } catch { /* Telemetry cannot block failover. */ }
         }
-        if (status === 401 || status === 403) slot.disabled = true;
+        if (status === 401 || status === 403) {
+          slot.disabled = true;
+          attemptLimit = this.slots.length;
+        }
         if (!canFailOver(error)) throw error;
+        if (attempt > 0 && status !== 429 && status !== 401 && status !== 403) break;
       } finally {
         slot.inFlight--;
       }
     }
+    if (!this.selectAvailableSlot(this.now(), new Set(), this.activeIndex)) {
+      throw this.unavailableError(this.now());
+    }
     throw lastError ?? new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS);
+  }
+
+  private unavailableError(currentTime: number): GroqPoolUnavailableError {
+    const notDisabled = this.slots.filter((slot) => !slot.disabled);
+    if (!notDisabled.length) return new GroqPoolUnavailableError(FALLBACK_COOLDOWN_MS, 503);
+    const nextReadyAt = Math.min(...notDisabled.map((slot) => slot.cooldownUntil));
+    return new GroqPoolUnavailableError(Math.max(1_000, nextReadyAt - currentTime));
   }
 
   private selectAvailableSlot(

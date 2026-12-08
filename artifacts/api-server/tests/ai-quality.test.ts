@@ -15,6 +15,7 @@ import {
   buildAiRequestTraceMetadata, createOrderedEventQueue, createSerializedFlush, deliverDiagnosticOnce,
   diagnosticCategory, dueDiagnosticSlot, feedbackSummaryPipeline, formatAiRequestTraceSummary, reactionVote,
 } from "../src/discord/ai-observability-policy.js";
+import { sendReplySequence } from "../src/discord/ai-reply-sequence.js";
 import {
   currentAiRequestTraceId, measureAiRequestStage, setAiRequestTraceRecorder, withAiRequestTrace,
 } from "../src/discord/ai-request-tracing.js";
@@ -528,6 +529,29 @@ test("AI request traces keep only opaque stage metadata and summarize failures",
   assert.match(summary, /Premier message Discord : p95 20 ms/);
   assert.match(summary, /Messages Discord suivants : p95 15 ms/);
   assert.doesNotMatch(summary, /member id|private prompt|12345/);
+
+  const summaryWithoutBreakdown = formatAiRequestTraceSummary([
+    { eventType: "request_trace", traceId, mode: "mention", stage: "delivery", outcome: "ok", durationMs: 18_455, at },
+  ]);
+  assert.match(summaryWithoutBreakdown, /Envoi Discord : p95 18455 ms/);
+  assert.match(summaryWithoutBreakdown, /Premier message Discord : aucune mesure/);
+  assert.match(summaryWithoutBreakdown, /Messages Discord suivants : aucune mesure/);
+});
+
+test("Partial Discord delivery stops after the first failed follow-up", async () => {
+  const attempted: string[] = [];
+  const firstReply = { id: "first-message" };
+  const result = await sendReplySequence(
+    ["first", "second", "third"],
+    async (payload) => {
+      attempted.push(payload);
+      if (payload === "second") throw new Error("Discord unavailable");
+      return firstReply;
+    },
+  );
+
+  assert.deepEqual(attempted, ["first", "second"]);
+  assert.deepEqual(result, { sent: [firstReply], complete: false });
 });
 
 test("AI request trace context follows async stages and stays request-local", async () => {

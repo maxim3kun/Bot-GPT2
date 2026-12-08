@@ -128,9 +128,15 @@ export function formatAiRequestTraceSummary(
   const stageOrder: AiRequestTraceStage[] = [
     "routing", "research", "action", "provider", "delivery", "delivery_initial", "delivery_followup",
   ];
+  const hasDeliverySamples = measuredStages.has("delivery");
   const lines = stageOrder.flatMap(stage => {
     const samples = measuredStages.get(stage);
-    if (!samples?.length) return [];
+    if (!samples?.length) {
+      if (hasDeliverySamples && (stage === "delivery_initial" || stage === "delivery_followup")) {
+        return [`• ${stageLabels[stage]} : aucune mesure`];
+      }
+      return [];
+    }
     const durations = samples.map(sample => sample.durationMs).sort((a, b) => a - b);
     const p95 = durations[Math.max(0, Math.ceil(durations.length * 0.95) - 1)] ?? 0;
     const failures = samples.filter(sample => sample.outcome === "error").length;
