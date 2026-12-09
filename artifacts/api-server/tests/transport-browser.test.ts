@@ -461,7 +461,6 @@ test("Discord menus distinguish the city, protect ownership and skip a single de
   await until(() => !!ui.prompt.embeds[0]?.footer?.text.includes("Horaires théoriques"));
   assert.equal(ui.prompt.content, "");
   assert.match(ui.prompt.embeds[0].description, /Amiens Gare/);
-  await ui.click("options");
   await ui.click("modify");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.equal(ui.prompt.embeds.length, 0, "returning to a menu must clear the previous card");
@@ -471,7 +470,7 @@ test("Discord menus distinguish the city, protect ownership and skip a single de
   assert.match(ui.prompt.content, /expiré/);
 });
 
-test("leaving Options does not lock the menu and Arrêts toggles verified intermediate stops", async () => {
+test("Arrêts and modifier remain directly available from the result", async () => {
   const feed = connectionZip({ mode: 2, extra: {
     "routes.txt": "route_id,route_short_name,route_long_name,route_type\nB,C17,Train C17,2\nM,K10,Train K10,2\n",
   } });
@@ -496,23 +495,18 @@ test("leaving Options does not lock the menu and Arrêts toggles verified interm
   await ui.click("choose", destination.value);
   await until(() => !!ui.prompt.embeds[0]?.title);
 
-  ui.setHoldModalSubmit(true);
-  await ui.click("options");
-  await until(() => !!ui.find("time"));
-  await ui.click("time");
+  assert.ok(ui.find("options"));
+  assert.ok(ui.find("stops"));
   await ui.click("stops");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
   const stopField = ui.prompt.embeds[0].fields.find((field: any) => field.name === "Arrêts intermédiaires");
   assert.match(stopField.value, /Gare/);
   assert.doesNotMatch(stopField.value, /Breteuil Centre|Jean Jaurès/);
   assert.doesNotMatch(ui.prompt.content, /La recherche est en cours/);
-  assert.equal(ui.find("stops"), undefined, "stop details are toggled from Options, not kept on the result card");
-  await ui.click("options");
   assert.equal(ui.find("stops").label, "Masquer les arrêts");
   await ui.click("stops");
   await until(() => !JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
 
-  await ui.click("options");
   await ui.click("modify");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.doesNotMatch(ui.prompt.content, /La recherche est en cours/);
@@ -565,12 +559,13 @@ test("more-times toggling reuses the result, refresh reloads, and closing retain
   await until(() => !!ui.find("more"));
   assert.equal(ui.prompt.embeds[0].fields[0].value.split("\n").length, 3);
   await ui.click("more");
-  await until(() => ui.find("more")?.label === "Réduire");
+  await until(() => ui.find("more")?.label === "Réduire les départs");
   assert.equal(ui.prompt.embeds[0].fields[0].value.split("\n").length, 6);
   assert.equal(lookups, 1);
-  await ui.click("options");
+  await delay(1_100);
   await ui.click("refresh");
-  await until(() => lookups === 2 && !!ui.find("more"));
+  await until(() => lookups === 2);
+  assert.ok(ui.find("more"), "more departures remain available after refresh");
   assert.equal(ui.prompt.embeds[0].fields[0].value.split("\n").length, 3);
   await ui.click("cancel");
   assert.equal(ui.prompt.embeds.length, 1);
@@ -592,7 +587,6 @@ test("a server without embed permissions receives readable compact text instead 
   await until(() => ui.prompt.content.includes("Horaires théoriques"));
   assert.equal(ui.prompt.embeds.length, 0);
   assert.match(ui.prompt.content, /Aujourd’hui/);
-  await ui.click("options");
   assert.ok(ui.find("refresh"));
   assert.ok(ui.find("modify"));
   await ui.click("cancel");
@@ -870,10 +864,8 @@ test("Discord can select an arrival on a second line and refresh the complete it
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Option 1"));
   assert.match(JSON.stringify(ui.prompt.embeds), /Oise/);
   assert.match(JSON.stringify(ui.prompt.embeds), /Métro A/);
-  await ui.click("options");
   await ui.click("refresh");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Option 1"));
-  await ui.click("options");
   await ui.click("modify");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   ui.collector.stop("cancelled");
@@ -894,18 +886,15 @@ test("journey options filter start time, second-train time and requested transfe
 
   ui.setModalValues({ departure: "08:11", connection: "", wait: "" });
   await ui.click("options");
-  await ui.click("time");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Aucune correspondance vérifiable"));
   assert.doesNotMatch(JSON.stringify(ui.prompt.embeds), /Option 1/);
 
   ui.setModalValues({ departure: "08:05", connection: "08:26", wait: "" });
   await ui.click("options");
-  await ui.click("time");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Aucune correspondance vérifiable"));
 
   ui.setModalValues({ departure: "08:05", connection: "08:24", wait: "6" });
   await ui.click("options");
-  await ui.click("time");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Aucune correspondance vérifiable"));
   ui.collector.stop("cancelled");
 });

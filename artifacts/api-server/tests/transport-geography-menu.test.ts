@@ -80,18 +80,12 @@ test("France, Québec or Angleterre is selected once and the redundant new-searc
   assert.equal(card.last.embeds.length, 1); assert.equal(card.custom("restart"), undefined);
   assert.equal(JSON.stringify(card.last.components).includes("France / Québec"), false);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Favori"], ["Fermer"]]);
-  assert.equal(card.last.components[0]!.components[2]!.emoji?.name, "⭐");
+    [["Retour", "Options", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Fermer"]]);
+  assert.equal(card.last.components[0]!.components[4]!.emoji?.name, "⭐");
   assert.doesNotMatch(card.last.content ?? "", /60000|code postal/i);
   assert.equal(card.last.components.flatMap(row => row.components)
     .some(component => component.label === "Voir la source"), false);
-  await click(card, "options");
-  assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Heure", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Résultats", "Fermer"]]);
-  assert.match(card.last.embeds[0]!.fields.at(-1)!.value, /Départs à partir de maintenant/);
-  await click(card, "optionsBack");
-  assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Favori"], ["Fermer"]]);
+  assert.equal(card.last.components.flatMap(row => row.components).some(component => component.label === "Heure"), false);
   card.collector.stop("cancelled");
 });
 test("The train entry forwards its mode and uses station coordinates instead of all postal-code communes", async () => {
@@ -340,8 +334,8 @@ test("selected metro arrivals omit redundant route notes and keep result control
   await choose(card, "0");
   assert.equal(card.last.components.length, 2);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Favori"], ["Plus de départs", "Fermer"]]);
-  assert.equal(card.last.components[0]!.components[2]!.emoji?.name, "⭐");
+    [["Retour", "Options", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Plus de départs", "Fermer"]]);
+  assert.equal(card.last.components[0]!.components[4]!.emoji?.name, "⭐");
   card.collector.stop("cancelled");
 });
 
