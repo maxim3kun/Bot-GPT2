@@ -61,12 +61,13 @@ test("Bot always uses masculine Gilles and only server managers can confirm its 
   assert.equal(await getBotVoice("guild"), "gilles");
 });
 
-test("Voice status explains the actual French voice and the multilingual limitation", async () => {
+test("Voice status explains French and other-language fallback providers", async () => {
   const x = fixture();
   await handleBotVoiceSelection(x.message, "status");
   const payload = x.replies.at(-1);
   assert.match(payload.embeds[0].toJSON().description, /Gilles, voix masculine locale/);
   assert.match(payload.embeds[0].toJSON().description, /Google TTS/);
+  assert.match(payload.embeds[0].toJSON().description, /Autres langues prises en charge/);
   assert.match(payload.embeds[0].toJSON().description, /Personas/);
   assert.equal(payload.allowedMentions.parse.length, 0);
 });
@@ -107,7 +108,7 @@ test("Voice status names ElevenLabs as primary and Gilles as the automatic fallb
     await handleBotVoiceSelection(x.message, "status");
     const description = x.replies.at(-1).embeds[0].toJSON().description;
     assert.match(description, /voix clonée ElevenLabs/);
-    assert.match(description, /Gilles prend le relais/);
+    assert.match(description, /ta voix clonée; Google TTS prend le relais/);
   } finally {
     if (key === undefined) delete process.env.ELEVENLABS_API_KEY;
     else process.env.ELEVENLABS_API_KEY = key;

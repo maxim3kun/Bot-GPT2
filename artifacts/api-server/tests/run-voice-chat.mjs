@@ -87,7 +87,7 @@ const stubs = {
     warn() {}, error() {}, debug() {}
   };`,
   "piper-tts.js": `export const piper = { synthesize: async () => Buffer.from("audio") }; export const DEFAULT_VOICE = "siwis"; export const isVoiceId = () => true;`,
-  "elevenlabs-tts.js": `export const isElevenLabsConfigured = () => true; export const getElevenLabsCacheIdentity = () => "test-model:test-voice"; export const synthesizeElevenLabsFrench = async () => { throw Error("Simulated ElevenLabs outage"); };`,
+  "elevenlabs-tts.js": `export const isElevenLabsConfigured = () => true; export const supportsElevenLabsLanguage = () => true; export const getElevenLabsCacheIdentity = () => "test-model:test-voice"; export const synthesizeElevenLabs = async text => { fixture.elevenLabsCalls.push(text); if (fixture.elevenLabsFails) throw Error("Simulated ElevenLabs outage"); return Buffer.from("audio"); };`,
   "voice-greeting-cache.js": `export const matchFrenchVoiceGreeting = () => null; export const getCachedFrenchVoiceGreeting = async (_variant, _voice, generate) => generate("greeting");`,
   "voice-settings.js": `export const getBotVoice = async () => "siwis"; export const getBotTtsProvider = async () => "elevenlabs";`,
   "module-technician.js": `export const recordModuleSuccess = () => {}; export const recordModuleFailureState = () => {};`,

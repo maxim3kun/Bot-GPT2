@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   isElevenLabsConfigured,
   getElevenLabsCacheIdentity,
-  synthesizeElevenLabsFrench,
+  supportsElevenLabsLanguage,
+  synthesizeElevenLabs,
 } from "../src/discord/elevenlabs-tts.js";
 
 test("ElevenLabs is enabled only when both the key and voice ID are present", () => {
@@ -14,7 +15,15 @@ test("ElevenLabs is enabled only when both the key and voice ID are present", ()
   assert.equal(isElevenLabsConfigured({ voiceId: "voice" }), false);
 });
 
-test("French voice synthesis sends the cloned voice ID and returns audio bytes", async () => {
+test("ElevenLabs multilingual support matches the bot's configured languages", () => {
+  assert.equal(supportsElevenLabsLanguage("en"), true);
+  assert.equal(supportsElevenLabsLanguage("ja-JP"), true);
+  assert.equal(supportsElevenLabsLanguage("fr_CA"), true);
+  assert.equal(supportsElevenLabsLanguage("zh"), false);
+  assert.equal(supportsElevenLabsLanguage(""), false);
+});
+
+test("Multilingual voice synthesis sends the cloned voice ID and returns audio bytes", async () => {
   let requestUrl = "";
   let requestInit: RequestInit | undefined;
   const audio = Buffer.from([0x49, 0x44, 0x33, 0x04]);
@@ -24,7 +33,7 @@ test("French voice synthesis sends the cloned voice ID and returns audio bytes",
     return new Response(audio, { status: 200, headers: { "content-type": "audio/mpeg" } });
   };
 
-  const result = await synthesizeElevenLabsFrench("Bonjour Maxime.", {
+  const result = await synthesizeElevenLabs("こんにちは、マキシム。", {
     config: { apiKey: "test-secret", voiceId: "voice-test-id" },
     fetcher,
   });
@@ -32,7 +41,7 @@ test("French voice synthesis sends the cloned voice ID and returns audio bytes",
   assert.equal(requestUrl, "https://api.elevenlabs.io/v1/text-to-speech/voice-test-id?output_format=mp3_44100_128");
   assert.equal(new Headers(requestInit?.headers).get("xi-api-key"), "test-secret");
   assert.deepEqual(JSON.parse(String(requestInit?.body)), {
-    text: "Bonjour Maxime.",
+    text: "こんにちは、マキシム。",
     model_id: "eleven_multilingual_v2",
   });
   assert.ok(requestInit?.signal instanceof AbortSignal);
@@ -40,21 +49,21 @@ test("French voice synthesis sends the cloned voice ID and returns audio bytes",
 
 test("Unavailable or invalid ElevenLabs responses fail safely for the voice fallback", async () => {
   await assert.rejects(
-    synthesizeElevenLabsFrench("Bonjour", {
+    synthesizeElevenLabs("Bonjour", {
       config: {},
       fetcher: async () => { throw new Error("must not fetch"); },
     }),
     /not configured/,
   );
   await assert.rejects(
-    synthesizeElevenLabsFrench("Bonjour", {
+    synthesizeElevenLabs("Bonjour", {
       config: { apiKey: "test-secret", voiceId: "voice-test-id" },
       fetcher: async () => new Response("unavailable", { status: 503 }),
     }),
     /HTTP 503/,
   );
   await assert.rejects(
-    synthesizeElevenLabsFrench("Bonjour", {
+    synthesizeElevenLabs("Bonjour", {
       config: { apiKey: "test-secret", voiceId: "voice-test-id" },
       fetcher: async () => new Response("{\"error\":\"bad\"}", {
         status: 200,

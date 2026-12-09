@@ -138,6 +138,35 @@ test("The first audible voice response and full playback duration are measured s
   assert.doesNotMatch(JSON.stringify(fixture.voiceMetrics), /Réponse vocale de test|member|guild/);
 });
 
+test("The configured cloned voice speaks Japanese and English replies", async () => {
+  fixture.elevenLabsFails = false;
+  const x = makeMessage("multilingual-cloned-voice");
+  await joinVoice(x.message);
+
+  assert.equal(await speakText(x.message.guildId, "こんにちは。", "ja", undefined, false), true);
+  assert.equal(await speakText(x.message.guildId, "Hello there.", "en", undefined, false), true);
+  assert.deepEqual(fixture.elevenLabsCalls, ["こんにちは。", "Hello there."]);
+});
+
+test("Google TTS takes over for Japanese if cloned synthesis fails", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = async input => {
+    requests.push(String(input));
+    return new Response(Buffer.from("google audio"), { status: 200, headers: { "content-type": "audio/mpeg" } });
+  };
+  try {
+    const x = makeMessage("multilingual-voice-fallback");
+    await joinVoice(x.message);
+    assert.equal(await speakText(x.message.guildId, "こんにちは。", "ja", undefined, false), true);
+    assert.deepEqual(fixture.elevenLabsCalls, ["こんにちは。"]);
+    assert.equal(requests.length, 1);
+    assert.match(requests[0]!, /tl=ja/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("French multiplication equations are spoken as natural number words", () => {
   assert.equal(
     frenchMultiplicationSpeech("Table de 10 :\n10 × 1 = 10\n10 × 7 = 70\n10 × 10 = 100"),

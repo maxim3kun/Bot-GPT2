@@ -1,6 +1,6 @@
 ---
 name: Bot experience requirements
-description: User requirements for image quotas, concise help, birthdays and unpaid voice improvements.
+description: User requirements for image quotas, concise help, birthdays and voice playback.
 ---
 
 Keep separate daily image allowances: four persona photos and ten ordinary generated images, retaining the existing bot-wide scope.
@@ -33,11 +33,11 @@ Birthday memory should concern only an explicitly self-declared user birthday, n
 
 **How to apply:** Use existing private-memory opt-in; retain day/month rather than birth year or inferred age. A private memory is not permission to enroll someone in public birthday announcements.
 
-The user approved their configured ElevenLabs clone for French voice replies and a one-time batch of ten fixed, generic greeting clips stored in MongoDB. This approval does not extend to caching private replies or transcripts.
+The user approved their configured ElevenLabs clone for all 11 bot-supported languages, including English and Japanese, while retaining Gilles for French failures and Google TTS for other-language failures. The ten fixed, generic French greeting clips may be cached in MongoDB; never cache private replies or transcripts.
 
-**Why:** The user later configured the cloned ElevenLabs voice and explicitly chose to generate all ten greeting clips in one batch to reduce repeated synthesis use.
+**Why:** The user approved multilingual cloned speech after learning that it consumes ElevenLabs credits and sends the text to that provider; they also chose a one-time batch of generic greeting clips to reduce repeated synthesis use.
 
-**How to apply:** Only pre-generate the fixed greeting bank; reuse stored clips, and do not send user-specific conversation text to this cache.
+**How to apply:** Use the configured clone only when ElevenLabs is selected and supports the language; fall back to Gilles for French and Google TTS for other languages. Only pre-generate the fixed greeting bank; never store private replies or transcripts.
 
 Joining voice must never start capture. Each speaker explicitly opts in; existing AI consent covers the disclosed Groq transcription, and raw audio is not retained. Hide written AI replies by default; `!subtitles` controls both replies and transcripts.
 

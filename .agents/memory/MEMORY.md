@@ -20,7 +20,7 @@
 - [Verified research chart scope](research-chart-scope.md) — Research public graphs first; offer manual input only as fallback or for explicitly personal data, and never redistribute unlicensed market prices.
 - [Chart follow-up context](chart-follow-up-context.md) — Answer direct replies to a chart and the requester’s same-channel follow-ups for 20 minutes using its exact data.
 - [Image provider contracts](image-provider-contracts.md) — Trust strict model schemas over conflicting examples; a generic image test does not validate persona-specific requests.
-- [Bot experience](bot-experience-requirements.md) — Separate image quotas, concise help, self-declared birthdays, no paid voice service, and per-speaker voice consent.
+- [Bot experience](bot-experience-requirements.md) — Separate image quotas, concise help, birthdays, multilingual cloned TTS with language-specific fallbacks, and per-speaker voice consent.
 - [Repository context boundaries](repository-context-boundaries.md) — When the user says a repository changed, do not carry over prior project requests they identify as unrelated.
 - [Transport in the Discord bot](transport-bot-scope.md) — France/Québec data and verified routes; MongoDB caches transport metadata, not schedules.
 - [England transport access](england-source-contracts.md) — BODS API needs registration; TfL uses app_key; Darwin JSON needs licensed access and independently verified free terms.

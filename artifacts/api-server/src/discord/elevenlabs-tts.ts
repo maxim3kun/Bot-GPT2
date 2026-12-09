@@ -2,6 +2,7 @@ const ELEVENLABS_ENDPOINT = "https://api.elevenlabs.io/v1/text-to-speech";
 const ELEVENLABS_MODEL = "eleven_multilingual_v2";
 const MAX_SPEECH_TEXT_LENGTH = 3_000;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
+const MULTILINGUAL_LANGUAGE_CODES = new Set(["en", "fr", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"]);
 
 export interface ElevenLabsConfig {
   apiKey?: string;
@@ -24,6 +25,11 @@ export function isElevenLabsConfigured(config = getElevenLabsConfig()): boolean 
   return Boolean(config.apiKey && config.voiceId);
 }
 
+export function supportsElevenLabsLanguage(language: string): boolean {
+  const code = /^([a-z]{2})(?:[-_]|$)/i.exec(language.trim())?.[1]?.toLowerCase();
+  return !!code && MULTILINGUAL_LANGUAGE_CODES.has(code);
+}
+
 /** Stable cache identity without exposing the API key. */
 export function getElevenLabsCacheIdentity(config = getElevenLabsConfig()): string | null {
   const apiKey = config.apiKey?.trim();
@@ -31,7 +37,7 @@ export function getElevenLabsCacheIdentity(config = getElevenLabsConfig()): stri
   return apiKey && voiceId ? `${ELEVENLABS_MODEL}:${voiceId}` : null;
 }
 
-export async function synthesizeElevenLabsFrench(
+export async function synthesizeElevenLabs(
   text: string,
   dependencies: ElevenLabsTtsDependencies = {},
 ): Promise<Buffer> {

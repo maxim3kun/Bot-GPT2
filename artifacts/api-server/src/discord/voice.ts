@@ -26,7 +26,7 @@ import { Readable } from "stream";
 import prism from "prism-media";
 import { logger } from "../lib/logger";
 import { piper, DEFAULT_VOICE, isVoiceId } from "./piper-tts.js";
-import { getElevenLabsCacheIdentity, isElevenLabsConfigured, synthesizeElevenLabsFrench } from "./elevenlabs-tts.js";
+import { getElevenLabsCacheIdentity, isElevenLabsConfigured, supportsElevenLabsLanguage, synthesizeElevenLabs } from "./elevenlabs-tts.js";
 import { getBotTtsProvider, getBotVoice } from "./voice-settings.js";
 import { createVoiceActivationChime, isSpokenStopCommand, sanitizeSpeechText, VOICE_END_OF_SPEECH_MS } from "./voice-audio-policy.js";
 import { reduceClonedVoiceAirNoise } from "./voice-audio-processing.js";
@@ -90,11 +90,11 @@ const speakingGuilds = new Set<string>();
 const INTERRUPTION_PCM_THRESHOLD_BYTES = 16_000;
 const activeVoiceReplies = new Map<string, AbortController>();
 async function speechAudio(text: string, lang: string, voice: string, useElevenLabs = true): Promise<Buffer> {
-  // The curated local models are French. Preserve existing multilingual speech.
-  if (!/^fr(?:[-_]|$)/i.test(lang)) return textToSpeech(text, lang);
-  text = frenchMultiplicationSpeech(text);
+  const isFrench = /^fr(?:[-_]|$)/i.test(lang);
+  if (isFrench) text = frenchMultiplicationSpeech(text);
   const generateElevenLabsAudio = async (spokenText: string): Promise<Buffer> => {
-    const generatedAudio = await synthesizeElevenLabsFrench(spokenText);
+    const generatedAudio = await synthesizeElevenLabs(spokenText);
+    if (!isFrench) return generatedAudio;
     try {
       return await reduceClonedVoiceAirNoise(generatedAudio);
     } catch (error) {
@@ -105,9 +105,9 @@ async function speechAudio(text: string, lang: string, voice: string, useElevenL
       return generatedAudio;
     }
   };
-  if (useElevenLabs && isElevenLabsConfigured()) {
+  if (useElevenLabs && isElevenLabsConfigured() && supportsElevenLabsLanguage(lang)) {
     try {
-      const greeting = matchFrenchVoiceGreeting(text);
+      const greeting = isFrench ? matchFrenchVoiceGreeting(text) : null;
       const cacheIdentity = getElevenLabsCacheIdentity();
       const audio = greeting && cacheIdentity
         ? await getCachedFrenchVoiceGreeting(greeting, cacheIdentity, generateElevenLabsAudio)
@@ -115,13 +115,14 @@ async function speechAudio(text: string, lang: string, voice: string, useElevenL
       recordModuleSuccess("feature:elevenlabs");
       return audio;
     } catch (error) {
-      recordModuleFailureState("feature:elevenlabs", new Error("ElevenLabs French synthesis failed"));
+      recordModuleFailureState("feature:elevenlabs", new Error("ElevenLabs multilingual synthesis failed"));
       logger.warn(
         { errorName: error instanceof Error ? error.name : "Error" },
-        "ElevenLabs voice unavailable; falling back to local French voice",
+        "ElevenLabs voice unavailable; using the language fallback",
       );
     }
   }
+  if (!isFrench) return textToSpeech(text, lang);
   try {
     const audio = await piper.synthesize(text, voice);
     recordModuleSuccess("feature:piper");

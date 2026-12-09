@@ -24,6 +24,8 @@ export const fixture = {
   radioPauseCalls: 0,
   speechPlaybackMs: 2,
   voiceMetrics: [] as Array<Record<string, unknown>>,
+  elevenLabsCalls: [] as string[],
+  elevenLabsFails: true,
   reset() {
     this.consent = "accepted";
     this.requireConsentResult = true;
@@ -50,5 +52,7 @@ export const fixture = {
     this.radioPauseCalls = 0;
     this.speechPlaybackMs = 2;
     this.voiceMetrics = [];
+    this.elevenLabsCalls = [];
+    this.elevenLabsFails = true;
   },
 };
