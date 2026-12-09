@@ -462,7 +462,7 @@ test("Discord menus distinguish the city, protect ownership and skip a single de
   assert.equal(ui.prompt.content, "");
   assert.match(ui.prompt.embeds[0].description, /Amiens Gare/);
   await ui.click("options");
-  await ui.click("otherActions", "modify");
+  await ui.click("modify");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.equal(ui.prompt.embeds.length, 0, "returning to a menu must clear the previous card");
   ui.collector.stop("time");
@@ -513,7 +513,7 @@ test("leaving Options does not lock the menu and Arrêts toggles verified interm
   await until(() => !JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
 
   await ui.click("options");
-  await ui.click("otherActions", "modify");
+  await ui.click("modify");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.doesNotMatch(ui.prompt.content, /La recherche est en cours/);
   ui.collector.stop("cancelled");
@@ -569,7 +569,7 @@ test("more-times toggling reuses the result, refresh reloads, and closing retain
   assert.equal(ui.prompt.embeds[0].fields[0].value.split("\n").length, 6);
   assert.equal(lookups, 1);
   await ui.click("options");
-  await ui.click("otherActions", "refresh");
+  await ui.click("refresh");
   await until(() => lookups === 2 && !!ui.find("more"));
   assert.equal(ui.prompt.embeds[0].fields[0].value.split("\n").length, 3);
   await ui.click("cancel");
@@ -593,7 +593,8 @@ test("a server without embed permissions receives readable compact text instead 
   assert.equal(ui.prompt.embeds.length, 0);
   assert.match(ui.prompt.content, /Aujourd’hui/);
   await ui.click("options");
-  assert.ok(ui.find("otherActions"));
+  assert.ok(ui.find("refresh"));
+  assert.ok(ui.find("modify"));
   await ui.click("cancel");
 });
 
@@ -870,10 +871,10 @@ test("Discord can select an arrival on a second line and refresh the complete it
   assert.match(JSON.stringify(ui.prompt.embeds), /Oise/);
   assert.match(JSON.stringify(ui.prompt.embeds), /Métro A/);
   await ui.click("options");
-  await ui.click("otherActions", "refresh");
+  await ui.click("refresh");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Option 1"));
   await ui.click("options");
-  await ui.click("otherActions", "modify");
+  await ui.click("modify");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   ui.collector.stop("cancelled");
 });

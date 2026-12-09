@@ -80,9 +80,13 @@ test("France, Québec or Angleterre is selected once and the redundant new-searc
     [["Retour", "Options", "Favori"], ["Voir la source", "Fermer"]]);
   assert.equal(card.last.components[0]!.components[2]!.emoji?.name, "⭐");
   assert.doesNotMatch(card.last.content ?? "", /60000|code postal/i);
+  const sourceLink = card.last.components.flatMap(row => row.components)
+    .find(component => component.label === "Voir la source");
+  assert.equal(sourceLink?.url, "https://transport.data.gouv.fr/datasets/test");
+  assert.equal(sourceLink?.custom_id, undefined, "source stays a direct Discord link");
   await click(card, "options");
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Heure", "Arrêts", "Résultats", "Favori"], [undefined], ["Voir la source", "Fermer"]]);
+    [["Heure", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Résultats", "Voir la source", "Fermer"]]);
   assert.match(card.last.embeds[0]!.fields.at(-1)!.value, /Départs à partir de maintenant/);
   await click(card, "optionsBack");
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
@@ -112,8 +116,8 @@ test("the train city prompt does not show an irrelevant timetable disclaimer", a
   assert.doesNotMatch(card.last.content!, /leurs horaires restent à vérifier/);
   assert.equal(card.last.components.length, 1, "the location choices should fit on a single row");
   assert.deepEqual(card.last.components[0]!.components.map(component => component.label),
-    ["Saisir un lieu", "Par zones", undefined, undefined]);
-  assert.equal(card.last.components[0]!.components[3]!.emoji?.name, "⬅️");
+    [undefined, "Saisir un lieu", "Par zones", undefined]);
+  assert.equal(card.last.components[0]!.components[0]!.emoji?.name, "⬅️");
   await click(card, "back");
   assert.match(card.last.content!, /Choisis un moyen de transport/);
   card.collector.stop("cancelled");
@@ -498,7 +502,7 @@ test("saved territory is first but every territory remains selectable", async ()
   d.cards[0]!.collector.stop("cancelled");
 });
 
-test("only Mobility Database countries with verified scheduled routes appear", async () => {
+test("territory choices are split, deduplicated, and limited to the requested transport mode", async () => {
   const d = fakeDiscord({ userId: "owner" }), s = service(), store = preferenceStore();
   s.value.territories = ["fr", "qc", "en"] as any;
   s.value.mobilityCountries = async () => ({
@@ -507,17 +511,26 @@ test("only Mobility Database countries with verified scheduled routes appear", a
       { code: "DE", name: "Germany", covered: false, modes: [], routeCount: 0 },
       { code: "SG", name: "Singapore", covered: true, modes: ["bus"], routeCount: 3 },
       { code: "GB", name: "United Kingdom", covered: true, modes: ["rail"], routeCount: 2 },
+      { code: "JP", name: "Japan", covered: true, modes: ["rail"], routeCount: 4 },
+      { code: "FR", name: "France", covered: true, modes: ["bus"], routeCount: 8 },
     ],
   });
   await handleTransportCommand(d.message, [], "fr", "!", "bus", s.value, 45_000, store);
   const card = d.cards[0]!;
   const selector = card.last.components.flatMap(row => row.components)
     .find((component: any) => component.options) as any;
-  assert.deepEqual(selector.options.slice(0, 3).map((option: any) => option.value), ["fr", "qc", "en"]);
-  assert.deepEqual(selector.options.slice(3).map((option: any) => option.value), ["mobility:SG"]);
-  assert.match(selector.options.find((option: any) => option.value === "mobility:SG").label, /GTFS ouvert/);
-  assert.equal(selector.options.find((option: any) => option.value === "mobility:DE"), undefined);
-  assert.match(card.last.content!, /Lignes vérifiées : 1 pays · aucun trajet exploitable confirmé : 1/i);
+  assert.deepEqual(selector.options.map((option: any) => option.value), ["fr", "qc", "en"]);
+  assert.doesNotMatch(card.last.content!, /aucun trajet exploitable|49 choix/i);
+  const more = card.interaction("otherTerritories");
+  await card.collector.collect(more.value);
+  const otherSelector = card.last.components.flatMap(row => row.components)
+    .find((component: any) => component.options) as any;
+  assert.deepEqual(otherSelector.options.map((option: any) => option.value), ["mobility:SG"]);
+  assert.match(otherSelector.options[0].label, /Singapour/i);
+  assert.match(otherSelector.options[0].description, /Bus/);
+  assert.equal(otherSelector.options.find((option: any) => option.value === "mobility:DE"), undefined);
+  assert.equal(otherSelector.options.find((option: any) => option.value === "mobility:JP"), undefined);
+  assert.equal(otherSelector.options.find((option: any) => option.value === "mobility:FR"), undefined);
   assert.equal(card.custom("countries"), undefined);
   assert.deepEqual(await store.get("owner"), { favorites: [] });
   card.collector.stop("cancelled");
@@ -533,7 +546,7 @@ test("incomplete Mobility coverage keeps unverified countries hidden and existin
   const card = d.cards[0]!;
   const selector = card.last.components.flatMap(row => row.components).find((component: any) => component.options) as any;
   assert.deepEqual(selector.options.map((option: any) => option.value), ["fr", "qc", "en"]);
-  assert.match(card.last.content!, /couverture incomplet/i);
+  assert.doesNotMatch(card.last.content!, /couverture incomplet|aucun trajet exploitable/i);
   card.collector.stop("cancelled");
 });
 
@@ -545,7 +558,35 @@ test("Mobility coverage API failures leave the existing territory search availab
   const card = d.cards[0]!;
   const selector = card.last.components.flatMap(row => row.components).find((component: any) => component.options) as any;
   assert.deepEqual(selector.options.map((option: any) => option.value), ["fr", "qc", "en"]);
-  assert.match(card.last.content!, /non vérifiée/i);
+  assert.doesNotMatch(card.last.content!, /non vérifiée|aucun trajet exploitable/i);
+  card.collector.stop("cancelled");
+});
+
+test("a failed territory search modal gets a clear interaction reply", async () => {
+  const d = fakeDiscord(), s = service();
+  s.value.mobilityCountries = async () => ({ complete: true, countries: [] });
+  await handleTransportCommand(d.message, [], "fr", "!", "bus", s.value);
+  const card = d.cards[0]!;
+  const interaction = card.interaction("filter", {
+    showModal: async () => { throw new Error("Discord modal unavailable"); },
+  });
+  await card.collector.collect(interaction.value);
+  assert.match(interaction.replies[0]?.content ?? "", /recherche ne s’est pas ouverte/i);
+  assert.equal(interaction.replies[0]?.ephemeral, true);
+  card.collector.stop("cancelled");
+});
+
+test("territory search stays active for the full five-minute menu session", async () => {
+  const d = fakeDiscord(), s = service();
+  let modalWait = 0;
+  await handleTransportCommand(d.message, [], "fr", "!", "bus", s.value);
+  const card = d.cards[0]!;
+  const interaction = card.interaction("filter", {
+    showModal: async () => undefined,
+    awaitModalSubmit: async (options: { time: number }) => { modalWait = options.time; return null; },
+  });
+  await card.collector.collect(interaction.value);
+  assert.equal(modalWait, 5 * 60_000);
   card.collector.stop("cancelled");
 });
 

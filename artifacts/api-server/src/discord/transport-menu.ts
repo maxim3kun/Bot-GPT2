@@ -8,7 +8,8 @@ import {
 import { TransportBrowserClient, MODE_NAMES, modeName, originOptions, arrivalOptions, type TransportLine, type StopGroup,
   type TransportDepartureResult, type TransportTimeOptions } from "./transport-browser.js";
 import { sourceButton, lineMatches, type TransportLocation, type CatalogDataset } from "./public-transport.js";
-import { isMobilityTerritory, supportsAdministrativeRegionBrowsing, territoryLabel, type TransportTerritory } from "./transport-provider.js";
+import { administrativeRegionCountryCode, isMobilityTerritory, supportsAdministrativeRegionBrowsing, territoryLabel,
+  type TransportTerritory } from "./transport-provider.js";
 import { normalizeTransitText, type TransitMode } from "./transport-query.js";
 import { journeyPairs, type JourneyIndex } from "./gtfs-journey.js";
 import { connectionPaths } from "./gtfs-connections.js";
@@ -250,6 +251,7 @@ export async function handleTransportSearch(
   let optionsOpen = false;
   let favoriteNotice = "";
   let expanded = false;
+  let showingOtherTerritories = false;
   let revision = 0;
   let mobilityCoverage: MobilityCountryCoverage | undefined;
   let mobilityCoverageLoaded = false;
@@ -298,11 +300,11 @@ export async function handleTransportSearch(
   async function cityInput() {
     stage = "city";
     const cityButtons = [
+      iconButton("back", "⬅️"),
       button("city", text("Saisir un lieu", "Enter a place"), ButtonStyle.Primary),
       button("zones", text("Par zones", "Browse areas")),
       iconButton("favorites", "⭐"),
     ];
-    cityButtons.push(iconButton("back", "⬅️"));
     await edit(`**Transport · ${territory ? territoryLabel(territory, language === "fr" ? "fr" : "en") : ""}**\n` +
       (territory && isMobilityTerritory(territory)
       ? text("Saisis une ville, une adresse ou un arrêt. Le bot propose les lieux correspondants et ne garde que les modes avec des lignes vérifiées.",
@@ -358,11 +360,11 @@ export async function handleTransportSearch(
       : text("Aucune liste de zones avec lignes vérifiées n’est disponible pour ce pays. Choisis « Saisir une commune » pour continuer.",
         "No area list with verified routes is available for this country. Choose “Enter a town” to continue.");
     await edit(message, [new ActionRowBuilder<ButtonBuilder>().addComponents(
+      iconButton("back", "⬅️"),
       button("city", text("Saisir un lieu", "Enter a place"), ButtonStyle.Primary),
       ...(territory && supportsAdministrativeRegionBrowsing(territory)
         ? [button("zones", text("Réessayer", "Try again"))] : []),
       iconButton("favorites", "⭐"),
-      iconButton("back", "⬅️"),
     )]);
   }
 
@@ -388,15 +390,18 @@ export async function handleTransportSearch(
         : value === "pt" ? { description: text("Métro de Lisbonne uniquement", "Lisbon Metro only") }
         : value === "au" ? { description: text("Queensland · SEQ, Bowen, Bundaberg, Cairns", "Queensland · SEQ, Bowen, Bundaberg, Cairns") }
         : value === "ua" ? { description: text("Bus et tram à Lviv uniquement", "Lviv buses and trams only") } : {}) }));
+      const builtInCountryCodes = new Set(territories.map(administrativeRegionCountryCode)
+        .filter((code): code is string => Boolean(code)));
       const discovered = (mobilityCoverage?.countries ?? [])
-        .filter(country => country.covered && country.modes.length > 0 && country.code !== "GB").map(country => ({
+        .filter(country => country.covered && country.modes.length > 0 && country.code !== "GB" &&
+          !builtInCountryCodes.has(country.code) && (!selectedMode || country.modes.includes(selectedMode)))
+        .map(country => ({
         value: `mobility:${country.code}`,
-        label: `${territoryLabel(`mobility:${country.code}`, language === "fr" ? "fr" : "en")} · ${
-          text("GTFS ouvert", "open GTFS")}`,
-        description: text(`Modes avec lignes vérifiées : ${country.modes.map(mode => modeName(mode, territory)).join(", ")}`,
-          `Modes with verified routes: ${country.modes.map(mode => modeName(mode, territory)).join(", ")}`),
+        label: territoryLabel(`mobility:${country.code}`, language === "fr" ? "fr" : "en"),
+        description: text(`Lignes vérifiées : ${country.modes.map(mode => modeName(mode, territory)).join(", ")}`,
+          `Verified routes: ${country.modes.map(mode => modeName(mode, territory)).join(", ")}`),
       }));
-      return [...builtIn, ...discovered];
+      return showingOtherTerritories ? discovered : builtIn;
     }
     if (stage === "mode") return (availableModes ?? Object.keys(MODE_NAMES) as TransitMode[])
       .map((value) => ({ value, label: modeName(value, territory) }));
@@ -432,7 +437,9 @@ export async function handleTransportSearch(
     const pages = Math.max(1, Math.ceil(matching.length / 25));
     page = Math.max(0, Math.min(page, pages - 1));
     const titles: Partial<Record<Stage, string>> = {
-      territory: text("Choisis le territoire", "Choose the territory"),
+      territory: showingOtherTerritories
+        ? text("Autres pays avec lignes vérifiées", "Other countries with verified routes")
+        : text("Choisis le territoire", "Choose the territory"),
       mode: text("Choisis un moyen de transport", "Choose a transport mode"),
       regions: text("Choisis une région desservie", "Choose a served region"),
       provinces: text("Choisis une province irlandaise", "Choose an Irish province"),
@@ -465,13 +472,20 @@ export async function handleTransportSearch(
     if (pages > 1) controls.addComponents(button("prev", "←").setDisabled(page === 0),
       button("next", "→").setDisabled(page === pages - 1));
     if (stage !== "mode" && stage !== "territory") controls.addComponents(button("back", text("Retour", "Back")));
+    const builtInCountryCodes = new Set((service.territories ?? ["fr"] as const)
+      .map(administrativeRegionCountryCode).filter((code): code is string => Boolean(code)));
+    const hasOtherTerritories = stage === "territory" && (mobilityCoverage?.countries ?? []).some(country =>
+      country.covered && country.modes.length > 0 && country.code !== "GB" &&
+      !builtInCountryCodes.has(country.code) && (!selectedMode || country.modes.includes(selectedMode)));
+    if (hasOtherTerritories) controls.addComponents(button("otherTerritories",
+      showingOtherTerritories ? text("Territoires principaux", "Main territories") : text("Autres pays", "Other countries")));
     if (stage === "territory" || stage === "cities" || stage === "networks" || stage === "lines" || stage === "origins" || stage === "arrivals")
       controls.addComponents(button("filter", text("Rechercher", "Search")));
     if (stage === "networks" && controls.components.length < 4)
       controls.addComponents(button("networks", text("Actualiser", "Refresh")));
     const canShowFavorites = stage !== "result" && stage !== "error";
     const favoritesButton = iconButton("favorites", "⭐");
-    const favoritesInPrimaryRow = canShowFavorites && controls.components.length < 4;
+    const favoritesInPrimaryRow = canShowFavorites && stage !== "territory" && controls.components.length < 4;
     if (favoritesInPrimaryRow) controls.addComponents(favoritesButton);
     controls.addComponents(button("cancel", text("Annuler", "Cancel")));
     rows.push(controls);
@@ -514,15 +528,6 @@ export async function handleTransportSearch(
     const pageHint = stage === "lines" && pages > 1
       ? text("\n25 lignes par page · utilise Rechercher ou Suivant pour parcourir les lignes.",
         "\n25 routes per page · use Search or Next to browse routes.") : "";
-    const visibleMobilityCoverage = mobilityCoverage?.countries.filter(country => country.code !== "GB") ?? [];
-    const coverageNote = stage !== "territory" || typeof service.mobilityCountries !== "function" ? ""
-      : !mobilityCoverage ? text("\nCouverture Mobility Database non vérifiée; les recherches déjà disponibles restent accessibles.",
-        "\nMobility Database coverage could not be verified; existing searches remain available.")
-      : mobilityCoverage.complete
-        ? text(`\nLignes vérifiées : ${visibleMobilityCoverage.filter(country => country.covered && country.modes.length > 0).length} pays · aucun trajet exploitable confirmé : ${visibleMobilityCoverage.filter(country => !country.covered || !country.modes.length).length}.`,
-          `\nVerified routes: ${visibleMobilityCoverage.filter(country => country.covered && country.modes.length > 0).length} countries · no usable route confirmed: ${visibleMobilityCoverage.filter(country => !country.covered || !country.modes.length).length}.`)
-        : text("\nRépertoire ou couverture incomplet; seuls les flux confirmés sont marqués disponibles.",
-          "\nCountry directory or coverage is incomplete; only confirmed feeds are marked available.");
     const regionListNote = stage === "regions" ? text(
       "\nRégions où une source publie des horaires pour ce mode; les lignes sont vérifiées à l’étape suivante.",
       "\nRegions where a source publishes timetables for this mode; routes are verified in the next step.",
@@ -683,7 +688,10 @@ export async function handleTransportSearch(
       };
       voiceSessions.set(sessionKey, voiceHandler);
     }
-    await edit(`**${titles[stage]}**${context ? `\n${context}` : ""}\n${matching.length ? `${matching.length} ${countLabel} · ${page + 1}/${pages}` : empty}${pageHint}${filter ? `\n${text("Filtre", "Filter")} : ${filter}` : ""}${coverageNote}${regionListNote}${boundaryAttribution}${note}${regionalNote}${zoneNote}${stage === "lines" ? listingNote : ""}${(stage === "origins" || stage === "arrivals") && serviceNote ? `\n${serviceNote}` : ""}${stage === "cities" && (isMobilityTerritory(territory) || territory === "ie" || territory === "lu" || territory === "ch" || territory === "no" || territory === "is" || territory === "sg" || territory === "lv" || territory === "cz" || territory === "pt" || territory === "au" || territory === "ua") ? "\n© OpenStreetMap contributors · openstreetmap.org/copyright" : ""}`,
+    const choiceSummary = stage === "territory"
+      ? pages > 1 ? `${page + 1}/${pages}` : ""
+      : `${matching.length} ${countLabel} · ${page + 1}/${pages}`;
+    await edit(`**${titles[stage]}**${context ? `\n${context}` : ""}${choiceSummary ? `\n${choiceSummary}` : ""}${matching.length ? "" : `\n${empty}`}${pageHint}${filter ? `\n${text("Filtre", "Filter")} : ${filter}` : ""}${regionListNote}${boundaryAttribution}${note}${regionalNote}${zoneNote}${stage === "lines" ? listingNote : ""}${(stage === "origins" || stage === "arrivals") && serviceNote ? `\n${serviceNote}` : ""}${stage === "cities" && (isMobilityTerritory(territory) || territory === "ie" || territory === "lu" || territory === "ch" || territory === "no" || territory === "is" || territory === "sg" || territory === "lv" || territory === "cz" || territory === "pt" || territory === "au" || territory === "ua") ? "\n© OpenStreetMap contributors · openstreetmap.org/copyright" : ""}`,
       rows, undefined, voiceOptions ? spokenPrompt : undefined);
   }
 
@@ -1036,25 +1044,21 @@ export async function handleTransportSearch(
     const optionsRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
       button("time", text("Heure", "Time"), ButtonStyle.Primary),
       button("stops", showPreviousStops ? text("Masquer les arrêts", "Hide stops") : text("Arrêts", "Stops")),
-      button("optionsBack", text("Résultats", "Results")));
-    const otherActions = new StringSelectMenuBuilder()
-      .setCustomId(`${id}:otherActions`)
-      .setPlaceholder(text("Autres options", "More options"))
-      .addOptions([
-        { label: text("Actualiser les horaires", "Refresh timetable"), value: "refresh" },
-        { label: text("Modifier les arrêts", "Change stops"), value: "modify" },
-        ...(result.hasMore ? [{ label: expanded ? text("Réduire les départs", "Show fewer departures")
-          : text("Voir plus de départs", "Show more departures"), value: "more" }] : []),
-      ]);
-    const sourceButtons = sourceButton(result.source, language).flatMap((row) => row.components.map((component) =>
-      ButtonBuilder.from(component).setLabel(text("Voir la source", "View source"))));
+      button("refresh", text("Actualiser", "Refresh")),
+      ...(favoriteButton ? [favoriteButton] : []));
+    const sourceButtons = sourceButton(result.source, language)
+      .flatMap(row => row.components.map(component => ButtonBuilder.from(component)
+        .setLabel(text("Voir la source", "View source"))));
+    const optionsSecondaryRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      button("modify", text("Modifier les arrêts", "Change stops")),
+      ...(result.hasMore ? [button("more", expanded ? text("Réduire les départs", "Show fewer departures")
+        : text("Plus de départs", "More departures"))] : []),
+      button("optionsBack", text("Résultats", "Results")),
+      ...sourceButtons,
+      button("cancel", text("Fermer", "Close")));
     const closeButton = button("cancel", text("Fermer", "Close"));
     const components: Array<ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>> = optionsOpen
-      ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...optionsRow.components,
-          ...(favoriteButton ? [favoriteButton] : [])),
-        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(otherActions),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          ...sourceButtons, closeButton)]
+      ? [optionsRow, optionsSecondaryRow]
       : [primary, new ActionRowBuilder<ButtonBuilder>().addComponents(
         ...(result.hasMore ? [button("more", expanded ? text("Réduire", "Show less") : text("Plus de départs", "More departures"))] : []),
         ...sourceButtons, closeButton)];
@@ -1212,7 +1216,7 @@ export async function handleTransportSearch(
     let submitted;
     await interaction.showModal(new ModalBuilder().setCustomId(modalId).setTitle(text("Horaires et correspondance", "Times and transfers"))
       .addComponents(...rows));
-    submitted = await interaction.awaitModalSubmit({ time: 60_000,
+    submitted = await interaction.awaitModalSubmit({ time: 5 * 60_000,
       filter: (event) => event.customId === modalId && event.user.id === message.author.id }).catch(() => null);
     if (!submitted) return;
     if (!live || busy || generation !== modalGeneration || openedAtRevision !== revision) {
@@ -1270,14 +1274,23 @@ export async function handleTransportSearch(
       .setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(true);
     if (!cityEntry && filter) input.setValue(filter);
     let submitted;
-    await interaction.showModal(new ModalBuilder().setCustomId(modalId)
-      .setTitle(zoneEntry ? text("Rechercher une zone", "Search for an area")
-        : cityEntry ? selectedMode === "rail" && territory === "fr" ? text("Départ du train", "Train departure")
-         : territory && isMobilityTerritory(territory)
-           ? text("Ville, adresse ou arrêt", "Town, address or stop")
-           : text("Commune de départ", "Departure city") : text("Rechercher dans la liste", "Search the list"))
-      .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
-    submitted = await interaction.awaitModalSubmit({ time: 60_000,
+    try {
+      await interaction.showModal(new ModalBuilder().setCustomId(modalId)
+        .setTitle(zoneEntry ? text("Rechercher une zone", "Search for an area")
+          : cityEntry ? selectedMode === "rail" && territory === "fr" ? text("Départ du train", "Train departure")
+           : territory && isMobilityTerritory(territory)
+             ? text("Ville, adresse ou arrêt", "Town, address or stop")
+             : text("Commune de départ", "Departure city") : text("Rechercher dans la liste", "Search the list"))
+        .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
+    } catch (error) {
+      logger.warn({ err: error, stage, action }, "Transport search modal failed to open");
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.reply({ content: text("La recherche ne s’est pas ouverte. Réessaie, ou parcours les choix avec les flèches.",
+          "Search did not open. Try again, or browse the choices with the arrows."), ephemeral: true }).catch(() => undefined);
+      }
+      return;
+    }
+    submitted = await interaction.awaitModalSubmit({ time: 5 * 60_000,
       filter: (event) => event.customId === modalId && event.user.id === message.author.id }).catch(() => null);
     if (!submitted) return;
     if (!live || busy || generation !== modalGeneration || openedAtRevision !== revision) {
@@ -1362,16 +1375,20 @@ export async function handleTransportSearch(
     if (interaction.isButton() && (action === "city" || action === "filter")) { await modal(interaction, action); return; }
     busy = true; // Lock before Discord's asynchronous acknowledgement (double-click race).
     try { await interaction.deferUpdate(); } catch (error) { busy = false; throw error; }
-    const selectedAction = action === "otherActions" && interaction.isStringSelectMenu()
-      ? interaction.values[0] ?? "" : action;
+    const selectedAction = action;
     await run(async () => {
       if (selectedAction === "optionsBack") { optionsOpen = false; await showDepartures(false); return; }
       if (action === "prev" || action === "next") { page += action === "next" ? 1 : -1; await render(); return; }
+      if (action === "otherTerritories") {
+        showingOtherTerritories = !showingOtherTerritories;
+        filter = ""; page = 0; await render(); return;
+      }
       if (action === "clear") { filter = ""; page = 0; await render(); return; }
       if (action === "restart") {
         resumeFavorite = undefined;
         territory = undefined; network = undefined; city = undefined; region = undefined; line = undefined; index = undefined;
         origin = undefined; arrival = undefined; lastResult = undefined; filter = ""; page = 0;
+        showingOtherTerritories = false;
         timeOptions = {};
         showPreviousStops = false;
         place = ""; lineFilter = ""; direction = ""; cities = []; lines = []; networks = []; origins = []; arrivals = [];
@@ -1474,8 +1491,12 @@ export async function handleTransportSearch(
       arrival = arrivals[Number(value)]; await showDepartures();
     }
   }
-  collector.on("collect", (interaction) => { void interact(interaction).catch((error) => {
-    logger.warn({ err: error }, "Transport menu interaction failed");
+  collector.on("collect", (interaction) => { void interact(interaction).catch(async (error) => {
+    logger.warn({ err: error, action: interaction.customId.split(":").at(-1) }, "Transport menu interaction failed");
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.reply({ content: text("Cette action a échoué. Réessaie depuis le menu actuel.",
+        "This action failed. Try again from the current menu."), ephemeral: true }).catch(() => undefined);
+    }
   }); });
   collector.on("end", (_items, reason) => {
     live = false; sequence++;

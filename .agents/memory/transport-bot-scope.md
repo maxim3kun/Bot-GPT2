@@ -65,6 +65,12 @@ Only show countries in the transport picker after a bot-integrated public source
 
 **How to apply:** Verify route data through the same provider path the bot uses. Hide countries whose source cannot be read until the issue is fixed; do not treat a temporary outage as permanent absence.
 
+For a mode-specific search, the country picker must show only countries with confirmed routes for that mode, without duplicating countries already covered by built-in providers. Do not show catalog totals for countries with no confirmed route as if they described the user's requested mode.
+
+**Why:** The global Mobility catalogue includes many countries with no verified route for the current bus or rail request, and reporting that worldwide remainder confused the user.
+
+**How to apply:** Filter additional countries by the requested mode, keep them in a separate list from the primary territories, and omit counts of unknown or unsupported countries from the user-facing picker.
+
 ## Verified conversational journeys
 
 For the new journey features and associated API integrations, select public sources and free APIs.
