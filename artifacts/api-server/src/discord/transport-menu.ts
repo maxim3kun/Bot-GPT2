@@ -1027,10 +1027,12 @@ export async function handleTransportSearch(
     const favorite = favoriteForCurrentJourney();
     const saved = favorite ? (await bestEffortPreference(preferencesStore.get(message.author.id), null))
       ?.favorites.some(item => item.key === favorite.key) ?? false : false;
+    const favoriteButton = favorite ? new ButtonBuilder().setCustomId(`${id}:favorite`).setEmoji("⭐")
+      .setLabel(text("Favori", "Favorite")).setStyle(saved ? ButtonStyle.Success : ButtonStyle.Secondary) : undefined;
     const primary = new ActionRowBuilder<ButtonBuilder>().addComponents(
       button("return", text("Retour", "Return journey")),
       button("options", text("Options", "Options"), ButtonStyle.Primary),
-      ...(result.hasMore ? [button("more", expanded ? text("Réduire", "Show less") : text("Plus de départs", "More departures"))] : []));
+      ...(favoriteButton ? [favoriteButton] : []));
     const optionsRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
       button("time", text("Heure", "Time"), ButtonStyle.Primary),
       button("stops", showPreviousStops ? text("Masquer les arrêts", "Hide stops") : text("Arrêts", "Stops")),
@@ -1044,17 +1046,18 @@ export async function handleTransportSearch(
         ...(result.hasMore ? [{ label: expanded ? text("Réduire les départs", "Show fewer departures")
           : text("Voir plus de départs", "Show more departures"), value: "more" }] : []),
       ]);
-    const favoriteButton = favorite ? new ButtonBuilder().setCustomId(`${id}:favorite`).setEmoji("⭐")
-      .setStyle(saved ? ButtonStyle.Success : ButtonStyle.Secondary) : undefined;
     const sourceButtons = sourceButton(result.source, language).flatMap((row) => row.components.map((component) =>
-      ButtonBuilder.from(component).setLabel(text("Source", "Source"))));
+      ButtonBuilder.from(component).setLabel(text("Voir la source", "View source"))));
     const closeButton = button("cancel", text("Fermer", "Close"));
     const components: Array<ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>> = optionsOpen
-      ? [optionsRow, new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(otherActions),
+      ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...optionsRow.components,
+          ...(favoriteButton ? [favoriteButton] : [])),
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(otherActions),
         new ActionRowBuilder<ButtonBuilder>().addComponents(
-          ...(favoriteButton ? [favoriteButton] : []), ...sourceButtons, closeButton)]
+          ...sourceButtons, closeButton)]
       : [primary, new ActionRowBuilder<ButtonBuilder>().addComponents(
-        ...(favoriteButton ? [favoriteButton] : []), ...sourceButtons, closeButton)];
+        ...(result.hasMore ? [button("more", expanded ? text("Réduire", "Show less") : text("Plus de départs", "More departures"))] : []),
+        ...sourceButtons, closeButton)];
     const embed = expanded ? result.expandedEmbed ?? result.embed : result.embed;
     const content = expanded ? result.expandedContent ?? result.content : result.content;
     let cardEmbed = embed && arrival?.viaTransfer && city?.label
