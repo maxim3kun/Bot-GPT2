@@ -37,12 +37,13 @@ test("territory inference selects a unique official place, retains homonym choic
 
 function fixture(failingSource = false, feed = zip) {
   const boxes: number[] = [];
+  let rangeRequests = 0;
   const dataset = {
     id: "data", title: "Réseau officiel", type: "public-transit", page_url: "https://transport.data.gouv.fr/datasets/test",
     resources: [{ id: 1, title: "GTFS", format: "GTFS", url: "https://transport.data.gouv.fr/test.zip",
       is_available: true, modes: ["bus", "subway"] }],
   };
-  const fetcher: typeof fetch = async (input) => {
+  const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.hostname === "geo.api.gouv.fr" && url.pathname === "/communes") {
       return Response.json([
@@ -60,15 +61,28 @@ function fixture(failingSource = false, feed = zip) {
       return Response.json({ features: [1, ...(failingSource ? [2] : [])].flatMap((resource) =>
         ["O", "P"].map((id) => ({ properties: { resource_id: resource, stop_id: id, stop_name: id, location_type: 0 } }))) });
     }
-    if (url.pathname === "/test.zip") return new Response(feed);
+    if (url.pathname === "/test.zip") {
+      const range = new Headers(init?.headers).get("range");
+      if (!range) return new Response(feed);
+      rangeRequests++;
+      const suffix = range.match(/^bytes=-(\d+)$/);
+      const pair = range.match(/^bytes=(\d+)-(\d+)$/);
+      if (!suffix && !pair) return new Response(null, { status: 416 });
+      const start = suffix ? Math.max(0, feed.length - Number(suffix[1])) : Number(pair![1]);
+      const end = suffix ? feed.length - 1 : Math.min(feed.length - 1, Number(pair![2]));
+      return new Response(feed.slice(start, end + 1), { status: 206, headers: {
+        "content-range": `bytes ${start}-${end}/${feed.length}`, etag: '"test-v1"',
+      } });
+    }
     throw new Error(`Unexpected URL ${url}`);
   };
   const client = new TransportBrowserClient(new FranceTransportClient(fetcher, () => NOW), () => NOW);
-  return { client, boxes };
+  return { client, boxes, get rangeRequests() { return rangeRequests; } };
 }
 
 test("keeps both Breteuil municipalities and pins the selected coordinates", async () => {
-  const { client, boxes } = fixture();
+  const setup = fixture();
+  const { client, boxes } = setup;
   const cities = await client.cities("Breteuil");
   assert.equal(cities.length, 2);
   assert.match(cities[0]!.label, /Eure/);
@@ -77,6 +91,7 @@ test("keeps both Breteuil municipalities and pins the selected coordinates", asy
   assert.equal((await client.cities("Breteuil 27160"))[0]!.id, "27112");
   const lines = await client.lines(cities[1]!, "bus");
   assert.deepEqual(lines.lines.map((line) => line.label), ["601"]);
+  assert.ok(setup.rangeRequests > 0, "bus route lookup must use the nearby-stop selective path");
   assert.ok(boxes[0]! > 49, "must not re-geocode the chosen municipality into Normandy");
   const index = await client.index(lines.lines[0]!);
   const origins = originOptions(index, lines.lines[0]!);
@@ -87,6 +102,66 @@ test("keeps both Breteuil municipalities and pins the selected coordinates", asy
   assert.match(result.content, /Horaires théoriques/);
   assert.match(result.content, /08:10/);
   assert.doesNotMatch(result.content, /09:10/);
+});
+
+test("French bus discovery selects nearby GTFS data and falls back when range requests are unsupported", async () => {
+  let rangeRequests = 0;
+  const ranged = new FranceTransportClient(async (input, init) => {
+    if (!String(input).endsWith("/test.zip")) throw new Error(`Unexpected URL ${String(input)}`);
+    const range = new Headers(init?.headers).get("range");
+    if (!range) return new Response(zip);
+    rangeRequests++;
+    const suffix = range.match(/^bytes=-(\d+)$/);
+    const pair = range.match(/^bytes=(\d+)-(\d+)$/);
+    assert.ok(suffix || pair);
+    const start = suffix ? Math.max(0, zip.length - Number(suffix[1])) : Number(pair![1]);
+    const end = suffix ? zip.length - 1 : Math.min(zip.length - 1, Number(pair![2]));
+    return new Response(zip.slice(start, end + 1), { status: 206, headers: {
+      "content-range": `bytes ${start}-${end}/${zip.length}`, etag: '"test-v1"',
+    } });
+  }, () => NOW);
+  const resource = { id: 77, title: "GTFS", format: "GTFS", is_available: true, modes: ["bus"],
+    url: "https://transport.data.gouv.fr/test.zip" };
+  const selected = await ranged.staticFeed(resource, { mode: "bus", discoveryStops: ["O"] });
+  const selectedTables = unzipSync(selected);
+  assert.ok(rangeRequests > 0, "selective discovery must issue HTTP range requests");
+  assert.match(new TextDecoder().decode(selectedTables["routes.txt"]), /,601,/);
+  assert.doesNotMatch(new TextDecoder().decode(selectedTables["routes.txt"]), /Métro A/);
+
+  let ignoredRangeRequests = 0;
+  const noRanges = new FranceTransportClient(async (input, init) => {
+    if (!String(input).endsWith("/test.zip")) throw new Error(`Unexpected URL ${String(input)}`);
+    if (new Headers(init?.headers).has("range")) ignoredRangeRequests++;
+    return new Response(zip);
+  }, () => NOW);
+  const fallback = await noRanges.staticFeed({ ...resource, id: 78 },
+    { mode: "bus", discoveryStops: ["O"] });
+  assert.ok(ignoredRangeRequests > 0);
+  assert.deepEqual(Object.keys(unzipSync(fallback)).sort(), Object.keys(unzipSync(zip)).sort());
+});
+
+test("French bus discovery skips regional feeds that do not cover the selected region", async () => {
+  const { client } = fixture();
+  const [base] = await client.provider.getCatalog();
+  const resource = base!.resources[0]!;
+  client.provider.getCatalog = async () => [
+    { ...base!, resources: [{ ...resource, id: 11 }] },
+    { ...base!, id: "brittany", title: "Réseau régional Bretagne",
+      covered_area: [{ type: "region", insee: "53", nom: "Bretagne" }],
+      resources: [{ ...resource, id: 12 }] },
+    { ...base!, id: "national", title: "Réseau national",
+      covered_area: [{ type: "pays", insee: "FR", nom: "France" }],
+      resources: [{ ...resource, id: 13 }] },
+  ];
+  client.provider.nearbyStops = async () => ({ features: [11, 12, 13].map(resource_id =>
+    ({ properties: { resource_id, stop_id: "O", stop_name: "Breteuil Centre", location_type: 0 } })) }) as any;
+  const scanned: number[] = [];
+  client.provider.staticFeed = async selectedResource => { scanned.push(selectedResource.id); return zip; };
+  const city = { id: "80021", name: "Amiens", label: "Amiens — 80, Somme, Hauts-de-France",
+    latitude: 49.9, longitude: 2.29, territory: "fr" as const };
+  const result = await client.lines(city, "bus");
+  assert.equal(result.lines.length, 1);
+  assert.deepEqual(scanned, [11]);
 });
 
 test("metro lines use actual route types and offer only downstream destinations", async () => {

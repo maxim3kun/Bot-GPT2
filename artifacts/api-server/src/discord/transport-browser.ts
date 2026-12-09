@@ -77,6 +77,25 @@ function publishedRouteCount(resource: CatalogResource): number {
   return Number.isFinite(count) && count > 0 ? count : Number.MAX_SAFE_INTEGER;
 }
 
+function frenchRegion(location: TransportLocation): string | undefined {
+  if (location.territory !== "fr") return undefined;
+  const context = location.label.split("—").at(-1)?.split(",").map(part => part.trim()).filter(Boolean);
+  return context && context.length >= 3 ? context.at(-1) : undefined;
+}
+
+function declaredRegionMatches(dataset: CatalogDataset, location: TransportLocation): boolean {
+  const region = frenchRegion(location);
+  if (!region) return true;
+  const declared = dataset.covered_area?.filter(area => normalizeTransitText(area.type ?? "") === "region")
+    .map(area => area.nom).filter((name): name is string => !!name);
+  return !declared?.length || declared.some(name => normalizeTransitText(name) === normalizeTransitText(region));
+}
+
+function isFranceWideNetwork(dataset: CatalogDataset): boolean {
+  return dataset.covered_area?.some(area => area.type === "pays" &&
+    (area.insee === "FR" || normalizeTransitText(area.nom ?? "") === "france")) ?? false;
+}
+
 function publishedModes(resource: CatalogResource): string[] | undefined {
   const modes = resource.modes ?? resource.metadata?.modes;
   return Array.isArray(modes) && modes.every((mode) => typeof mode === "string") ? modes : undefined;
@@ -553,7 +572,9 @@ export class TransportBrowserClient {
       ids.add(stop.stop_id);
       stopsByResource.set(resource, ids);
     }
-    const groups = catalogue.filter((dataset) => dataset.type === "public-transit").flatMap((dataset) =>
+    const groups = catalogue.filter((dataset) => dataset.type === "public-transit" &&
+      (city.territory !== "fr" || mode !== "bus" ||
+        declaredRegionMatches(dataset, city) && (!!requestedLine || !isFranceWideNetwork(dataset)))).flatMap((dataset) =>
       dataset.resources.filter((resource) => stopsByResource.has(resource.id) &&
         isPublicTimetableResource(resource) && modeMatches(mode, publishedModes(resource)))
         .map((resource) => ({ dataset, resource, stopIds: stopsByResource.get(resource.id)! })))
@@ -574,6 +595,7 @@ export class TransportBrowserClient {
     // Numbered-line and metro requests stop at the first matching official network.
     // Report that scope instead of waiting for unrelated or duplicate bundles.
     const selectiveMetro = mode === "metro";
+    const discoveryOnlySelection = city.territory === "fr" && mode === "bus";
     await Promise.all(Array.from({ length: Math.min(requestedLine || selectiveMetro ? 1 : 2, groups.length) }, async () => {
       while (next < groups.length) {
         const { dataset, resource, stopIds } = groups[next++]!;
@@ -585,7 +607,10 @@ export class TransportBrowserClient {
             city.territory === "cz" || city.territory === "pt" || city.territory === "au" || city.territory === "ua")
             ? { mode, ...(requestedLine ? { line: requestedLine } : { discoveryStops: [...stopIds] }) }
             : mode === "metro" && isIdfmGtfs(resource)
-            ? { mode, ...(requestedLine ? { line: requestedLine } : { discoveryStops: [...stopIds] }) } : undefined;
+            ? { mode, ...(requestedLine ? { line: requestedLine } : { discoveryStops: [...stopIds] }) }
+            : city.territory === "fr" && mode === "bus"
+            ? { mode, ...(requestedLine ? { line: requestedLine } : {}), discoveryStops: [...stopIds] }
+            : undefined;
           const load = () => this.scan(async () =>
             provider.discoverRoutesAtStops
               ? provider.discoverRoutesAtStops(resource, stopIds, mode, requestedLine)
@@ -626,9 +651,9 @@ export class TransportBrowserClient {
                  city.territory === "au" || city.territory === "ua"
                 ? { territory: city.territory } : {}),
               ...(city.territory === "no" ? { allStops: true } : {}),
-              ...(selection ? { selection } : {}) });
+               ...(selection && !discoveryOnlySelection ? { selection } : {}) });
           }
-          if (found.length && (requestedLine || selection || selectiveMetro)) {
+          if (found.length && (requestedLine || (selection && !discoveryOnlySelection) || selectiveMetro)) {
             networkScoped = !!selection || selectiveMetro;
             break;
           }

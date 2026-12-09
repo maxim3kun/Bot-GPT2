@@ -171,7 +171,7 @@ function safeHostname(hostname: string): boolean {
   const approvedHosts = new Set([
     "api.oisemob.cityway.fr", "geocatalogue.hautsdefrance.fr", "data.toulouse-metropole.fr",
     "media.ilevia.fr", "ressources.data.sncf.com", "chouette.enroute.mobi", "ara-api.enroute.mobi",
-    "eu.ftp.opendatasoft.com",
+    "eu.ftp.opendatasoft.com", "sig.hautsdefrance.fr",
     // Exact public GTFS hosts linked by the national catalogue. Keep this list
     // host-specific; do not trust arbitrary catalogue URLs or whole provider domains.
     "api.oura3.cityway.fr", "api.mrn.cityway.fr", "api.grandest2.cityway.fr", "tsi.grandest2.cityway.fr",
@@ -549,19 +549,31 @@ export class FranceTransportClient {
     for (const [id, entry] of this.staticFiles) {
       if (entry.expiresAt <= this.now()) this.staticFiles.delete(id);
     }
-    const selective = selection?.mode === "metro" && isIdfmGtfs(resource);
+    const supportsSelectiveDiscovery = !!selection?.discoveryStops?.length && /^gtfs$/i.test(resource.format);
+    const selective = supportsSelectiveDiscovery || selection?.mode === "metro" && isIdfmGtfs(resource);
     const scope = selection?.discoveryStops
       ? `stops:${createHash("sha256").update([...selection.discoveryStops].sort().join("\n")).digest("hex").slice(0, 24)}`
       : normalizeTransitText(selection?.line ?? "*");
-    const cacheId = selective ? `${resource.id}:metro:${scope}` : String(resource.id);
-    const hit = this.staticFiles.get(cacheId);
+    let cacheId = selective ? `${resource.id}:${selection?.mode ?? "metro"}:${scope}` : String(resource.id);
+    const hit = this.staticFiles.get(cacheId) ?? (selective ? this.staticFiles.get(String(resource.id)) : undefined);
     if (hit) return hit.bytes;
     const key = `static-file:${cacheId}`;
     const pending = this.pending.get(key);
     if (pending) return pending as Promise<Uint8Array>;
-    const load = selective ? this.withStaticSlot(() => selectiveGtfs((range, validator) =>
-      this.fetchPublic(resource.original_url!, "application/zip", { headers: { ...validator, range }, timeoutMs: 35_000 }),
-    selection)) : this.downloadStaticResource(resource);
+    const load = selective ? (async () => {
+      try {
+        const url = resource.original_url ?? resource.url;
+        return await this.withStaticSlot(() => selectiveGtfs((range, validator) =>
+          this.fetchPublic(url, "application/zip", { headers: { ...validator, range }, timeoutMs: 35_000 }),
+        selection!));
+      } catch (error) {
+        if (!supportsSelectiveDiscovery) throw error;
+        // Preserve coverage for feeds whose host does not implement HTTP ranges.
+        cacheId = String(resource.id);
+        logger.debug({ resourceId: resource.id, err: error }, "Selective GTFS discovery unavailable; downloading the full feed");
+        return this.downloadStaticResource(resource);
+      }
+    })() : this.downloadStaticResource(resource);
     const request = load.then((bytes) => {
       // Binary feeds have their own small memory budget, not the generic 500-entry cache.
       if (bytes.length <= MAX_STATIC_FEED_BYTES) {
