@@ -19,8 +19,17 @@ const zip = zipSync({
   "routes.txt": strToU8("route_id,route_short_name,route_long_name,route_type\nB,601,Breteuil Amiens,3\nM,A,Métro A,1\n"),
   "trips.txt": strToU8("route_id,service_id,trip_id,trip_headsign\nB,S,B1,Amiens\nB,S,B2,Breteuil\nM,S,M1,Terminus\n"),
   "calendar.txt": strToU8("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20200101,20991231\n"),
-  "stops.txt": strToU8("stop_id,stop_name\nO,Breteuil Centre\nX,Gare\nD,Amiens Gare\nP,Capitole\nQ,Jean Jaurès\n"),
+  "stops.txt": strToU8("stop_id,stop_name,stop_lat,stop_lon\nO,Breteuil Centre,49.63,2.29\nX,Gare,49.64,2.30\nD,Amiens Gare,49.90,2.30\nP,Capitole,49.64,2.30\nQ,Jean Jaurès,49.64,2.31\n"),
   "stop_times.txt": strToU8("trip_id,arrival_time,departure_time,stop_id,stop_sequence\nB1,08:10:00,08:10:00,O,1\nB1,08:20:00,08:20:00,X,2\nB1,09:00:00,09:00:00,D,3\nB2,08:05:00,08:05:00,D,1\nB2,08:40:00,08:40:00,X,2\nB2,09:10:00,09:10:00,O,3\nM1,08:03:00,08:03:00,P,1\nM1,08:05:00,08:05:00,Q,2\n"),
+});
+
+const nearbyReturnZip = zipSync({
+  "agency.txt": strToU8("agency_id,agency_name,agency_timezone\nA,Test,Europe/Paris\n"),
+  "routes.txt": strToU8("route_id,route_short_name,route_long_name,route_type\nB,601,Amiens Beauvais,3\nR,602,Beauvais Amiens,3\n"),
+  "trips.txt": strToU8("route_id,service_id,trip_id,trip_headsign\nB,S,B1,Beauvais\nR,S,R1,Amiens\n"),
+  "calendar.txt": strToU8("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20200101,20991231\n"),
+  "stops.txt": strToU8("stop_id,stop_name,stop_lat,stop_lon\nO,Amiens Centre,49.9000,2.3000\nX,Beauvais Centre,49.9100,2.3100\nN,Beauvais Mairie,49.9102,2.3102\nD,Amiens Gare,49.9002,2.3002\n"),
+  "stop_times.txt": strToU8("trip_id,arrival_time,departure_time,stop_id,stop_sequence\nB1,08:10:00,08:10:00,O,1\nB1,08:20:00,08:20:00,X,2\nR1,09:10:00,09:10:00,N,1\nR1,09:20:00,09:20:00,D,2\n"),
 });
 
 test("territory inference selects a unique official place, retains homonym choices, and recognizes London", async () => {
@@ -102,6 +111,42 @@ test("keeps both Breteuil municipalities and pins the selected coordinates", asy
   assert.match(result.content, /Horaires théoriques/);
   assert.match(result.content, /08:10/);
   assert.doesNotMatch(result.content, /09:10/);
+});
+
+test("return search chooses the nearest nearby stop on a verified alternate bus line", async () => {
+  const { client } = fixture(false, nearbyReturnZip);
+  const city = (await client.cities("Breteuil")).find(item => item.id === "60104")!;
+  const line = (await client.lines(city, "bus")).lines.find(item => item.routeId === "B")!;
+  const previous = await client.index(line);
+  const origin = originOptions(previous, line).find(group => group.ids.includes("O"))!;
+  const arrival = arrivalOptions(previous, origin).find(group => group.ids.includes("X"))!;
+  client.provider.nearbyStops = async () => ({ features: ["X", "N"].map(stop_id =>
+    ({ properties: { resource_id: 1, stop_id, stop_name: stop_id, location_type: 0 } })) }) as any;
+
+  const result = await client.reverse(line, previous, origin, arrival, "fr");
+  assert.equal(result?.line.routeId, "R", "a distinct published route can serve the return");
+  assert.deepEqual(result?.origin.ids, ["N"], "the bot boards at the closest available return stop");
+  assert.deepEqual(result?.arrival.ids, ["D"], "the return terminates at a verified stop near the original departure");
+});
+
+test("an exact return reuses the selected line without a nearby-stop lookup", async () => {
+  const { client } = fixture();
+  const city = (await client.cities("Breteuil")).find(item => item.id === "60104")!;
+  const line = (await client.lines(city, "bus")).lines.find(item => item.routeId === "B")!;
+  const previous = await client.index(line);
+  const origin = originOptions(previous, line).find(group => group.ids.includes("O"))!;
+  const arrival = arrivalOptions(previous, origin).find(group => group.ids.includes("X"))!;
+  let nearbyLookups = 0;
+  client.provider.nearbyStops = async () => {
+    nearbyLookups++;
+    throw new Error("An exact return must not need nearby-stop discovery");
+  };
+
+  const result = await client.reverse(line, previous, origin, arrival, "fr");
+  assert.equal(result?.line.routeId, "B");
+  assert.deepEqual(result?.origin.ids, ["X"]);
+  assert.deepEqual(result?.arrival.ids, ["O"]);
+  assert.equal(nearbyLookups, 0);
 });
 
 test("French bus discovery selects nearby GTFS data and falls back when range requests are unsupported", async () => {

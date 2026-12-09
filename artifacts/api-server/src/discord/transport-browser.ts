@@ -132,8 +132,17 @@ function stopPoint(stop: JourneyStop | undefined) {
 }
 
 function averagePoint(stops: JourneyStop[], ids: readonly string[]) {
-  const points = ids.flatMap(id => {
-    const point = stopPoint(stops.find(stop => stop.id === id));
+  const selected = ids.flatMap(id => {
+    const stop = stops.find(item => item.id === id);
+    return stop ? [stop] : [];
+  });
+  if (!ids.length || selected.length !== ids.length || selected.some(stop => !stopPoint(stop))) return undefined;
+  // A shared label is not enough to combine stops: only a common official
+  // parent_station allows averaging several platform coordinates.
+  if (ids.length > 1 && (selected.some(stop => !stop.parent) ||
+    new Set(selected.map(stop => stop.parent)).size !== 1)) return undefined;
+  const points = selected.flatMap(stop => {
+    const point = stopPoint(stop);
     return point ? [point] : [];
   });
   return points.length ? {
@@ -147,9 +156,9 @@ function distanceMeters(a: { latitude: number; longitude: number }, b: { latitud
   const dLat = (b.latitude - a.latitude) * radians;
   const dLon = (b.longitude - a.longitude) * radians;
   const sinLat = Math.sin(dLat / 2), sinLon = Math.sin(dLon / 2);
-  const arc = 2 * Math.atan2(Math.sqrt(sinLat ** 2 + Math.cos(a.latitude * radians) *
-    Math.cos(b.latitude * radians) * sinLon ** 2), Math.sqrt(1 - sinLat ** 2 -
-    Math.cos(a.latitude * radians) * Math.cos(b.latitude * radians) * sinLon ** 2));
+  const arcSquared = Math.min(1, sinLat ** 2 + Math.cos(a.latitude * radians) *
+    Math.cos(b.latitude * radians) * sinLon ** 2);
+  const arc = 2 * Math.atan2(Math.sqrt(arcSquared), Math.sqrt(Math.max(0, 1 - arcSquared)));
   return 6_371_000 * arc;
 }
 
@@ -819,7 +828,7 @@ export class TransportBrowserClient {
     const matches = (id: string, stop: JourneyStop, keys: Set<string>) => keys.has(id) || !!stop.parent && keys.has(stop.parent);
     const arrivalPoint = averagePoint([...oldStops.values()], arrival.ids);
     const originPoint = averagePoint([...oldStops.values()], origin.ids);
-    const nearbyReturn = line.territory === "fr" && line.mode === "bus" && arrivalPoint && originPoint;
+    const nearbyReturn = (!line.territory || line.territory === "fr") && line.mode === "bus" && arrivalPoint && originPoint;
     const provider: Pick<TransportProvider, "referenceRoutes"> = line.territory === "en" &&
       !isMobilityDatabaseResource(line.resource) ? {} : this.providerForLine(line);
     let candidates = [line];
@@ -828,7 +837,7 @@ export class TransportBrowserClient {
       candidates = routes.map(route => ({ ...line, routeId: route.routeId,
         label: route.shortName || route.longName || route.routeId, mode: route.mode ?? line.mode,
         selection: undefined, allStops: true }));
-    } else if (provider.referenceRoutes) {
+    } else if (provider.referenceRoutes && !nearbyReturn) {
       const routes = await provider.referenceRoutes(line.resource);
       const ids = arrival.viaTransfer && previous.connections
         ? new Set([...previous.connections.network.visits].filter(([, visits]) =>
@@ -842,93 +851,10 @@ export class TransportBrowserClient {
       for (const candidate of candidates) if (isIdfmGtfs(candidate.resource))
         candidate.selection = { mode: candidate.mode, line: candidate.label };
     }
-    if (nearbyReturn) {
-      try {
-        const nearby = await this.provider.nearbyStops(arrivalPoint.latitude, arrivalPoint.longitude, 0.005);
-        const features = (nearby.features ?? []).filter(feature => Number(feature.properties?.resource_id) === line.resource.id &&
-          !!feature.properties?.stop_id && ![2, 3, 4].includes(Number(feature.properties.location_type)));
-        const nearbyIds = new Set(features.map(feature => feature.properties!.stop_id!));
-        if (nearbyIds.size) {
-          const discovered = await this.scan(async () => scanRoutesAtStops(
-            await this.provider.staticFeed(line.resource, { mode: line.mode, discoveryStops: [...nearbyIds] }),
-            nearbyIds,
-          ));
-          const points = new Map(features.flatMap(feature => {
-            const coords = feature.geometry?.coordinates;
-            if (!Array.isArray(coords) || coords.length < 2) return [];
-            const [longitude, latitude] = coords.map(Number);
-            return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
-              Number.isFinite(longitude) && Math.abs(longitude) <= 180
-              ? [[feature.properties!.stop_id!, { latitude, longitude }] as const] : [];
-          }));
-          const localCandidates = discovered.filter(route => route.mode === line.mode).map(route => {
-            const distances = route.stopIds.flatMap(id => {
-              const point = points.get(id);
-              return point ? [distanceMeters(arrivalPoint, point)] : [];
-            });
-            return { route, distance: distances.length ? Math.min(...distances) : Number.POSITIVE_INFINITY };
-          }).sort((a, b) => a.distance - b.distance || a.route.routeId.localeCompare(b.route.routeId))
-            .slice(0, 12).map(({ route }) => ({ ...line, routeId: route.routeId,
-              label: route.shortName || route.longName || route.routeId,
-              description: route.longName || line.description, mode: route.mode ?? line.mode,
-              nearbyStopIds: route.stopIds, selection: undefined, allStops: true }));
-          if (localCandidates.length) candidates = localCandidates;
-        }
-      } catch (error) {
-        logger.debug({ resourceId: line.resource.id, err: error }, "Nearby return-route discovery failed; checking the selected route");
-      }
-    }
     if (candidates.length > 12) throw new TransportDataError("Trop de variantes pour vérifier le retour. Précise les arrêts avec Modifier.");
     let empty: { line: TransportLine; index: JourneyIndex; origin: StopGroup; arrival: StopGroup } | null = null;
-    let closest: { value: { line: TransportLine; index: JourneyIndex; origin: StopGroup; arrival: StopGroup };
-      distance: number } | undefined;
     for (const candidate of candidates) {
       const index = await this.index(candidate);
-      if (nearbyReturn) {
-        const boardable = originOptions(index, { ...candidate, allStops: true });
-        const startOptions = boardable.flatMap(group => group.ids.flatMap(id => {
-          const stop = index.stops.get(id), point = stopPoint(stop);
-          if (!stop || !point) return [];
-          const distance = distanceMeters(arrivalPoint, point);
-          return distance <= 600 ? [{ group, id, stop, distance }] : [];
-        })).sort((a, b) => a.distance - b.distance).slice(0, 12);
-        const lookup = new Map([...(index.connections?.network.stops ?? []), ...index.stops]);
-        for (const startOption of startOptions) {
-          const startIds = startOption.stop.parent
-            ? startOption.group.ids.filter(id => index.stops.get(id)?.parent === startOption.stop.parent)
-            : [startOption.id];
-          const start = { label: startOption.group.label, ids: startIds };
-          const destinations = arrivalOptions(index, start);
-          const targetOptions = destinations.flatMap(group => group.ids.flatMap(id => {
-            const stop = lookup.get(id);
-            if (!stop) return [];
-            if (matches(id, stop, to)) return [{ group, id, stop, distance: 0 }];
-            const point = stopPoint(stop);
-            if (!point) return [];
-            const distance = distanceMeters(originPoint, point);
-            return distance <= 600 ? [{ group, id, stop, distance }] : [];
-          })).sort((a, b) => a.distance - b.distance);
-          for (const targetOption of targetOptions) {
-            const endIds = targetOption.stop.parent
-              ? targetOption.group.ids.filter(id => lookup.get(id)?.parent === targetOption.stop.parent)
-              : [targetOption.id];
-            const end = { ...targetOption.group, ids: endIds };
-            const [availableStart, availableEnd] = await Promise.all([
-              this.availableStops(candidate, index, [start], language),
-              this.availableStops(candidate, index, [end], language),
-            ]);
-            if (!availableStart.options.length || !availableEnd.options.length) continue;
-            const value = { line: candidate, index, origin: availableStart.options[0]!, arrival: availableEnd.options[0]! };
-            const hasJourney = journeyPairs(index, new Set(value.origin.ids), new Set(value.arrival.ids)).length > 0 ||
-              value.arrival.viaTransfer;
-            if (!hasJourney) continue;
-            const distance = startOption.distance + targetOption.distance;
-            if (!closest || distance < closest.distance) closest = { value, distance };
-            break;
-          }
-        }
-        continue;
-      }
       const starting = groupStops([...index.stops.values()].filter(s => matches(s.id, s, from)));
       const boardable = originOptions(index, { ...candidate, allStops: true });
       const start = { label: arrival.label, ids: starting.flatMap(g => g.ids).filter(id => boardable.some(g => g.ids.includes(id))) };
@@ -947,6 +873,92 @@ export class TransportBrowserClient {
         empty ??= route;
         if (journeyPairs(index, new Set(route.origin.ids), new Set(route.arrival.ids)).length || route.arrival.viaTransfer) return route;
       }
+    }
+    if (!nearbyReturn) return empty;
+
+    // Exact station/line reversals are served above without another network lookup.
+    // Only when they fail do we inspect the nearest published stops and routes
+    // in the same GTFS resource.
+    let closest: {
+      value: { line: TransportLine; index: JourneyIndex; origin: StopGroup; arrival: StopGroup };
+      startDistance: number;
+      endDistance: number;
+    } | undefined;
+    try {
+      const nearby = await this.provider.nearbyStops(arrivalPoint.latitude, arrivalPoint.longitude, 0.005);
+      const features = (nearby.features ?? []).filter(feature => Number(feature.properties?.resource_id) === line.resource.id &&
+        !!feature.properties?.stop_id && ![2, 3, 4].includes(Number(feature.properties.location_type)));
+      const nearbyIds = new Set(features.map(feature => feature.properties!.stop_id!));
+      if (nearbyIds.size) {
+        const discovered = await this.scan(async () => scanRoutesAtStops(
+          await this.provider.staticFeed(line.resource, { mode: line.mode, discoveryStops: [...nearbyIds] }),
+          nearbyIds,
+        ));
+        const pointRows = this.provider.referenceStops ? await this.provider.referenceStops(line.resource) : [];
+        const points = new Map(pointRows.filter(stop => nearbyIds.has(stop.id))
+          .map(stop => [stop.id, { latitude: stop.latitude, longitude: stop.longitude }] as const));
+        const localCandidates = discovered.filter(route => route.mode === line.mode).map(route => {
+          const distances = route.stopIds.flatMap(id => {
+            const point = points.get(id);
+            return point ? [distanceMeters(arrivalPoint, point)] : [];
+          });
+          return { route, distance: distances.length ? Math.min(...distances) : Number.POSITIVE_INFINITY };
+        }).sort((a, b) => a.distance - b.distance || a.route.routeId.localeCompare(b.route.routeId))
+          .slice(0, 12).map(({ route }) => ({ ...line, routeId: route.routeId,
+            label: route.shortName || route.longName || route.routeId,
+            description: route.longName || line.description, mode: route.mode ?? line.mode,
+            nearbyStopIds: route.stopIds, selection: undefined, allStops: true }));
+
+        for (const candidate of localCandidates) {
+          const index = await this.index(candidate);
+          const boardable = originOptions(index, { ...candidate, allStops: true });
+          const startOptions = boardable.flatMap(group => group.ids.flatMap(id => {
+            const stop = index.stops.get(id), point = stopPoint(stop);
+            if (!stop || !point) return [];
+            const distance = distanceMeters(arrivalPoint, point);
+            return distance <= 600 ? [{ group, id, stop, distance }] : [];
+          })).sort((a, b) => a.distance - b.distance).slice(0, 12);
+          const lookup = new Map([...(index.connections?.network.stops ?? []), ...index.stops]);
+          for (const startOption of startOptions) {
+            const startIds = startOption.stop.parent
+              ? startOption.group.ids.filter(id => index.stops.get(id)?.parent === startOption.stop.parent)
+              : [startOption.id];
+            const start = { label: startOption.group.label, ids: startIds };
+            const destinations = arrivalOptions(index, start);
+            const targetOptions = destinations.flatMap(group => group.ids.flatMap(id => {
+              const stop = lookup.get(id);
+              if (!stop) return [];
+              if (matches(id, stop, to)) return [{ group, id, stop, distance: 0 }];
+              const point = stopPoint(stop);
+              if (!point) return [];
+              const distance = distanceMeters(originPoint, point);
+              return distance <= 600 ? [{ group, id, stop, distance }] : [];
+            })).sort((a, b) => a.distance - b.distance);
+            for (const targetOption of targetOptions) {
+              const endIds = targetOption.stop.parent
+                ? targetOption.group.ids.filter(id => lookup.get(id)?.parent === targetOption.stop.parent)
+                : [targetOption.id];
+              const end = { ...targetOption.group, ids: endIds };
+              const [availableStart, availableEnd] = await Promise.all([
+                this.availableStops(candidate, index, [start], language),
+                this.availableStops(candidate, index, [end], language),
+              ]);
+              if (!availableStart.options.length || !availableEnd.options.length) continue;
+              const value = { line: candidate, index, origin: availableStart.options[0]!, arrival: availableEnd.options[0]! };
+              const hasJourney = journeyPairs(index, new Set(value.origin.ids), new Set(value.arrival.ids)).length > 0 ||
+                value.arrival.viaTransfer;
+              if (!hasJourney) continue;
+              if (!closest || startOption.distance < closest.startDistance ||
+                (startOption.distance === closest.startDistance && targetOption.distance < closest.endDistance)) {
+                closest = { value, startDistance: startOption.distance, endDistance: targetOption.distance };
+              }
+              break;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      logger.debug({ resourceId: line.resource.id, err: error }, "Nearby return-route discovery failed");
     }
     return closest?.value ?? empty;
   }
