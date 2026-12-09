@@ -298,11 +298,11 @@ export async function handleTransportSearch(
   async function cityInput() {
     stage = "city";
     const cityButtons = [
-      button("city", text("Saisir une commune", "Enter a town"), ButtonStyle.Primary),
+      button("city", text("Saisir un lieu", "Enter a place"), ButtonStyle.Primary),
       button("zones", text("Par zones", "Browse areas")),
       iconButton("favorites", "⭐"),
     ];
-    cityButtons.push(button("cancel", text("Annuler", "Cancel")));
+    cityButtons.push(iconButton("back", "⬅️"));
     await edit(`**Transport · ${territory ? territoryLabel(territory, language === "fr" ? "fr" : "en") : ""}**\n` +
       (territory && isMobilityTerritory(territory)
       ? text("Saisis une ville, une adresse ou un arrêt. Le bot propose les lieux correspondants et ne garde que les modes avec des lignes vérifiées.",
@@ -358,11 +358,11 @@ export async function handleTransportSearch(
       : text("Aucune liste de zones avec lignes vérifiées n’est disponible pour ce pays. Choisis « Saisir une commune » pour continuer.",
         "No area list with verified routes is available for this country. Choose “Enter a town” to continue.");
     await edit(message, [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      button("city", text("Saisir une commune", "Enter a town"), ButtonStyle.Primary),
+      button("city", text("Saisir un lieu", "Enter a place"), ButtonStyle.Primary),
       ...(territory && supportsAdministrativeRegionBrowsing(territory)
         ? [button("zones", text("Réessayer", "Try again"))] : []),
       iconButton("favorites", "⭐"),
-      button("cancel", text("Annuler", "Cancel")),
+      iconButton("back", "⬅️"),
     )]);
   }
 

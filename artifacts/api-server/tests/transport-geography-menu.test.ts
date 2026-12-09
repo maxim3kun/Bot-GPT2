@@ -109,6 +109,12 @@ test("the train city prompt does not show an irrelevant timetable disclaimer", a
   assert.match(card.last.content!, /Saisis une région/);
   assert.doesNotMatch(card.last.content!, /60000|département|code postal/i);
   assert.doesNotMatch(card.last.content!, /leurs horaires restent à vérifier/);
+  assert.equal(card.last.components.length, 1, "the location choices should fit on a single row");
+  assert.deepEqual(card.last.components[0]!.components.map(component => component.label),
+    ["Saisir un lieu", "Par zones", undefined, undefined]);
+  assert.equal(card.last.components[0]!.components[3]!.emoji?.name, "⬅️");
+  await click(card, "back");
+  assert.match(card.last.content!, /Choisis un moyen de transport/);
   card.collector.stop("cancelled");
 });
 
@@ -232,7 +238,7 @@ test("countries without a verified region index do not replace zone browsing wit
   await click(card, "zones");
   assert.match(card.last.content!, /Aucune liste de zones avec lignes vérifiées/);
   assert.ok(card.custom("city"), "direct town search remains available");
-  assert.ok(card.custom("cancel"));
+  assert.ok(card.custom("back"));
   card.collector.stop("cancelled");
 });
 
