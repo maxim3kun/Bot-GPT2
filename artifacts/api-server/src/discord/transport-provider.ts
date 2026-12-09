@@ -27,6 +27,12 @@ export function administrativeRegionCountryCode(territory?: TransportTerritory):
   return mobilityCountryCodeForTerritory(territory) ??
     (territory ? ADMIN_REGION_COUNTRY_CODES[territory as BuiltInTransportTerritory] : undefined);
 }
+export function territoryFlag(territory: TransportTerritory): string {
+  const code = administrativeRegionCountryCode(territory);
+  if (!code || !/^[A-Z]{2}$/i.test(code)) return "🏳️";
+  return String.fromCodePoint(...code.toUpperCase().split("")
+    .map(letter => 0x1f1e6 + letter.charCodeAt(0) - 65));
+}
 export function supportsAdministrativeRegionBrowsing(territory?: TransportTerritory): boolean {
   return !!administrativeRegionCountryCode(territory) && territory !== "fr" && territory !== "ie";
 }

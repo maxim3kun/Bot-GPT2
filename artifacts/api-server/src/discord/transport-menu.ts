@@ -9,7 +9,7 @@ import { TransportBrowserClient, MODE_NAMES, modeName, originOptions, arrivalOpt
   type TransportDepartureResult, type TransportTimeOptions } from "./transport-browser.js";
 import { sourceButton, lineMatches, type TransportLocation, type CatalogDataset } from "./public-transport.js";
 import { administrativeRegionCountryCode, isMobilityTerritory, supportsAdministrativeRegionBrowsing, territoryLabel,
-  type TransportTerritory } from "./transport-provider.js";
+  territoryFlag, type TransportTerritory } from "./transport-provider.js";
 import { normalizeTransitText, type TransitMode } from "./transport-query.js";
 import { journeyPairs, type JourneyIndex } from "./gtfs-journey.js";
 import { connectionPaths } from "./gtfs-connections.js";
@@ -377,19 +377,11 @@ export async function handleTransportSearch(
         territories.splice(territories.indexOf(preferredTerritory), 1);
         territories.unshift(preferredTerritory);
       }
-      const builtIn = territories.map(value => ({ value,
-        label: territoryLabel(value, language === "fr" ? "fr" : "en"),
-        ...(isMobilityTerritory(value) ? { description: text("Catalogue Mobility Database · horaires si flux statique ouvert",
-          "Mobility Database catalog · schedules when an open static feed exists") } : {}),
-      ...(value === "en" ? { description: text("Bus BODS · métro TfL · trains en attente", "BODS buses · TfL Underground · trains pending") }
-        : value === "no" ? { description: text("Entur NeTEx · bus, métro, tram et train", "Entur NeTEx · buses, metro, tram and rail") }
-        : value === "is" ? { description: text("GTFS Strætó · bus uniquement", "Strætó GTFS · buses only") }
-        : value === "sg" ? { description: text("Bus LTA · GTFS et temps réel train", "LTA buses · train GTFS and real-time") }
-        : value === "lv" ? { description: text("Bus nationaux et trains · CC0", "National buses and trains · CC0") }
-        : value === "cz" ? { description: text("Prague et région · bus, métro, tram, train", "Prague and region · bus, metro, tram, rail") }
-        : value === "pt" ? { description: text("Métro de Lisbonne uniquement", "Lisbon Metro only") }
-        : value === "au" ? { description: text("Queensland · SEQ, Bowen, Bundaberg, Cairns", "Queensland · SEQ, Bowen, Bundaberg, Cairns") }
-        : value === "ua" ? { description: text("Bus et tram à Lviv uniquement", "Lviv buses and trams only") } : {}) }));
+      const displayTerritory = (value: TransportTerritory) => {
+        const name = territoryLabel(value, language === "fr" ? "fr" : "en").replace(/ · Mobility Database$/, "");
+        return `${territoryFlag(value)} • ${name}`;
+      };
+      const builtIn = territories.map(value => ({ value, label: displayTerritory(value) }));
       const builtInCountryCodes = new Set(territories.map(administrativeRegionCountryCode)
         .filter((code): code is string => Boolean(code)));
       const discovered = (mobilityCoverage?.countries ?? [])
@@ -397,9 +389,7 @@ export async function handleTransportSearch(
           !builtInCountryCodes.has(country.code) && (!selectedMode || country.modes.includes(selectedMode)))
         .map(country => ({
         value: `mobility:${country.code}`,
-        label: territoryLabel(`mobility:${country.code}`, language === "fr" ? "fr" : "en"),
-        description: text(`Lignes vérifiées : ${country.modes.map(mode => modeName(mode, territory)).join(", ")}`,
-          `Verified routes: ${country.modes.map(mode => modeName(mode, territory)).join(", ")}`),
+        label: displayTerritory(`mobility:${country.code}`),
       }));
       return showingOtherTerritories ? discovered : builtIn;
     }
@@ -485,7 +475,7 @@ export async function handleTransportSearch(
       controls.addComponents(button("networks", text("Actualiser", "Refresh")));
     const canShowFavorites = stage !== "result" && stage !== "error";
     const favoritesButton = iconButton("favorites", "⭐");
-    const favoritesInPrimaryRow = canShowFavorites && stage !== "territory" && controls.components.length < 4;
+    const favoritesInPrimaryRow = canShowFavorites && controls.components.length < 4;
     if (favoritesInPrimaryRow) controls.addComponents(favoritesButton);
     controls.addComponents(button("cancel", text("Annuler", "Cancel")));
     rows.push(controls);
@@ -1046,22 +1036,18 @@ export async function handleTransportSearch(
       button("stops", showPreviousStops ? text("Masquer les arrêts", "Hide stops") : text("Arrêts", "Stops")),
       button("refresh", text("Actualiser", "Refresh")),
       ...(favoriteButton ? [favoriteButton] : []));
-    const sourceButtons = sourceButton(result.source, language)
-      .flatMap(row => row.components.map(component => ButtonBuilder.from(component)
-        .setLabel(text("Voir la source", "View source"))));
     const optionsSecondaryRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
       button("modify", text("Modifier les arrêts", "Change stops")),
       ...(result.hasMore ? [button("more", expanded ? text("Réduire les départs", "Show fewer departures")
         : text("Plus de départs", "More departures"))] : []),
       button("optionsBack", text("Résultats", "Results")),
-      ...sourceButtons,
       button("cancel", text("Fermer", "Close")));
     const closeButton = button("cancel", text("Fermer", "Close"));
     const components: Array<ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>> = optionsOpen
       ? [optionsRow, optionsSecondaryRow]
       : [primary, new ActionRowBuilder<ButtonBuilder>().addComponents(
         ...(result.hasMore ? [button("more", expanded ? text("Réduire", "Show less") : text("Plus de départs", "More departures"))] : []),
-        ...sourceButtons, closeButton)];
+        closeButton)];
     const embed = expanded ? result.expandedEmbed ?? result.embed : result.embed;
     const content = expanded ? result.expandedContent ?? result.content : result.content;
     let cardEmbed = embed && arrival?.viaTransfer && city?.label

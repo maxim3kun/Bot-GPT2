@@ -42,7 +42,7 @@ test("Switzerland is hidden from the territory selector while its feed exceeds p
   const selector = card.last.components.flatMap(row => row.components)
     .find((component: any) => component.custom_id?.includes(":choose")) as any;
   assert.deepEqual(selector.options.map((option: any) => option.label),
-    ["France", "Québec", "Angleterre", "Irlande", "Luxembourg"]);
+    ["🇫🇷 • France", "🇨🇦 • Québec", "🇬🇧 • Angleterre", "🇮🇪 • Irlande", "🇱🇺 • Luxembourg"]);
   assert.deepEqual(new TransportBrowserClient().territories,
     ["fr", "qc", "en", "ie", "lu", "no", "is", "sg", "lv", "cz", "pt", "au", "ua"]);
   card.collector.stop("cancelled");
@@ -55,7 +55,7 @@ test("Norway appears in the territory selector and identifies the Entur timetabl
   const selector = card.last.components.flatMap(row => row.components)
     .find((component: any) => component.custom_id?.includes(":choose")) as any;
   assert.deepEqual(selector.options.map((option: any) => option.label),
-    ["France", "Québec", "Angleterre", "Irlande", "Luxembourg", "Suisse", "Norvège"]);
+    ["🇫🇷 • France", "🇨🇦 • Québec", "🇬🇧 • Angleterre", "🇮🇪 • Irlande", "🇱🇺 • Luxembourg", "🇨🇭 • Suisse", "🇳🇴 • Norvège"]);
   await choose(card, "no");
   assert.match(card.last.content!, /Norvège/);
   assert.match(card.last.content!, /Horaires NeTEx Entur/);
@@ -68,7 +68,10 @@ test("France, Québec or Angleterre is selected once and the redundant new-searc
   assert.match(card.last.content!, /Choisis le territoire/); assert.equal(s.requests.length, 0);
   const selector = card.last.components.flatMap(row => row.components)
     .find((component: any) => component.custom_id?.includes(":choose")) as any;
-  assert.deepEqual(selector?.options?.map((option: any) => option.label), ["France", "Québec", "Angleterre"]);
+  assert.deepEqual(selector?.options?.map((option: any) => option.label),
+    ["🇫🇷 • France", "🇨🇦 • Québec", "🇬🇧 • Angleterre"]);
+  assert.ok(card.last.components[1]!.components.some((component: any) => component.custom_id?.endsWith(":favorites")),
+    "favorites button shares the territory controls row");
   await choose(card, "fr");
   assert.deepEqual(s.requests, [["60000", "fr", "bus"]]);
   assert.ok(card.custom("filter"), "department and postcode commune lists must be searchable");
@@ -77,20 +80,18 @@ test("France, Québec or Angleterre is selected once and the redundant new-searc
   assert.equal(card.last.embeds.length, 1); assert.equal(card.custom("restart"), undefined);
   assert.equal(JSON.stringify(card.last.components).includes("France / Québec"), false);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Favori"], ["Voir la source", "Fermer"]]);
+    [["Retour", "Options", "Favori"], ["Fermer"]]);
   assert.equal(card.last.components[0]!.components[2]!.emoji?.name, "⭐");
   assert.doesNotMatch(card.last.content ?? "", /60000|code postal/i);
-  const sourceLink = card.last.components.flatMap(row => row.components)
-    .find(component => component.label === "Voir la source");
-  assert.equal(sourceLink?.url, "https://transport.data.gouv.fr/datasets/test");
-  assert.equal(sourceLink?.custom_id, undefined, "source stays a direct Discord link");
+  assert.equal(card.last.components.flatMap(row => row.components)
+    .some(component => component.label === "Voir la source"), false);
   await click(card, "options");
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Heure", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Résultats", "Voir la source", "Fermer"]]);
+    [["Heure", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Résultats", "Fermer"]]);
   assert.match(card.last.embeds[0]!.fields.at(-1)!.value, /Départs à partir de maintenant/);
   await click(card, "optionsBack");
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Favori"], ["Voir la source", "Fermer"]]);
+    [["Retour", "Options", "Favori"], ["Fermer"]]);
   card.collector.stop("cancelled");
 });
 test("The train entry forwards its mode and uses station coordinates instead of all postal-code communes", async () => {
@@ -339,7 +340,7 @@ test("selected metro arrivals omit redundant route notes and keep result control
   await choose(card, "0");
   assert.equal(card.last.components.length, 2);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Favori"], ["Plus de départs", "Voir la source", "Fermer"]]);
+    [["Retour", "Options", "Favori"], ["Plus de départs", "Fermer"]]);
   assert.equal(card.last.components[0]!.components[2]!.emoji?.name, "⭐");
   card.collector.stop("cancelled");
 });
@@ -496,7 +497,7 @@ test("saved territory is first but every territory remains selectable", async ()
   await handleTransportCommand(d.message, ["60000"], "fr", "!", "bus", s.value, 45_000, store);
   const selector = d.cards[0]!.last.components.flatMap(row => row.components)
     .find((component: any) => component.options) as any;
-  assert.deepEqual(selector.options.map((option: any) => option.label), ["Angleterre", "France", "Québec"]);
+  assert.deepEqual(selector.options.map((option: any) => option.label), ["🇬🇧 • Angleterre", "🇫🇷 • France", "🇨🇦 • Québec"]);
   await choose(d.cards[0]!, "fr");
   assert.deepEqual(await store.get("owner"), { preferredTerritory: "fr", favorites: [] });
   d.cards[0]!.collector.stop("cancelled");
@@ -520,14 +521,16 @@ test("territory choices are split, deduplicated, and limited to the requested tr
   const selector = card.last.components.flatMap(row => row.components)
     .find((component: any) => component.options) as any;
   assert.deepEqual(selector.options.map((option: any) => option.value), ["fr", "qc", "en"]);
+  assert.deepEqual(card.last.components[1]!.components.map((component: any) => component.label ?? component.emoji?.name),
+    ["Autres pays", "Rechercher", "⭐", "Annuler"]);
   assert.doesNotMatch(card.last.content!, /aucun trajet exploitable|49 choix/i);
   const more = card.interaction("otherTerritories");
   await card.collector.collect(more.value);
   const otherSelector = card.last.components.flatMap(row => row.components)
     .find((component: any) => component.options) as any;
   assert.deepEqual(otherSelector.options.map((option: any) => option.value), ["mobility:SG"]);
-  assert.match(otherSelector.options[0].label, /Singapour/i);
-  assert.match(otherSelector.options[0].description, /Bus/);
+  assert.equal(otherSelector.options[0].label, "🇸🇬 • Singapour");
+  assert.equal(otherSelector.options[0].description, undefined);
   assert.equal(otherSelector.options.find((option: any) => option.value === "mobility:DE"), undefined);
   assert.equal(otherSelector.options.find((option: any) => option.value === "mobility:JP"), undefined);
   assert.equal(otherSelector.options.find((option: any) => option.value === "mobility:FR"), undefined);
