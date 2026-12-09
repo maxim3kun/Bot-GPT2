@@ -26,6 +26,8 @@ export interface JourneyStop {
   parent: string;
   stationName?: string;
   stopLetter?: string;
+  latitude?: number;
+  longitude?: number;
 }
 export interface JourneyIndex {
   metadata: GtfsStaticMetadata;
@@ -320,7 +322,12 @@ export async function buildJourneyIndex(zip: Uint8Array, routeId: string, extraR
   await scanRows(zip, "stops.txt", (row) => {
     const id = row.stop_id?.trim() ?? "";
     if (row.location_type?.trim() === "1" && row.stop_name?.trim()) stationNames.set(id, row.stop_name.trim());
-    if (stopIds.has(id)) stops.set(id, { id, name: row.stop_name?.trim() || id, parent: row.parent_station?.trim() ?? "" });
+    if (stopIds.has(id)) {
+      const latitude = Number(row.stop_lat), longitude = Number(row.stop_lon);
+      stops.set(id, { id, name: row.stop_name?.trim() || id, parent: row.parent_station?.trim() ?? "",
+        ...(Number.isFinite(latitude) && Math.abs(latitude) <= 90 ? { latitude } : {}),
+        ...(Number.isFinite(longitude) && Math.abs(longitude) <= 180 ? { longitude } : {}) });
+    }
   });
   for (const stop of stops.values()) {
     if (stop.parent && stationNames.has(stop.parent)) stop.stationName = stationNames.get(stop.parent);
