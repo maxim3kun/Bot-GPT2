@@ -77,8 +77,15 @@ test("France, Québec or Angleterre is selected once and the redundant new-searc
   assert.equal(card.last.embeds.length, 1); assert.equal(card.custom("restart"), undefined);
   assert.equal(JSON.stringify(card.last.components).includes("France / Québec"), false);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Actualiser", "Retour", "Options"], ["Arrêts", "Modifier", undefined, "Source", "Fermer"]]);
-  assert.equal(card.last.components[1]!.components[2]!.emoji?.name, "⭐");
+    [["Retour", "Options"], [undefined, "Source", "Fermer"]]);
+  assert.doesNotMatch(card.last.content ?? "", /60000|code postal/i);
+  await click(card, "options");
+  assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
+    [["Heure", "Arrêts", "Résultats"], [undefined], [undefined, "Source", "Fermer"]]);
+  assert.match(card.last.embeds[0]!.fields.at(-1)!.value, /Départs à partir de maintenant/);
+  await click(card, "optionsBack");
+  assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
+    [["Retour", "Options"], [undefined, "Source", "Fermer"]]);
   card.collector.stop("cancelled");
 });
 test("The train entry forwards its mode and uses station coordinates instead of all postal-code communes", async () => {
@@ -99,7 +106,8 @@ test("the train city prompt does not show an irrelevant timetable disclaimer", a
   const d = fakeDiscord(), s = service(true);
   await handleTransportCommand(d.message, [], "fr", "!", "rail", s.value);
   const card = d.cards[0]!; await choose(card, "fr");
-  assert.match(card.last.content!, /Indique une région/);
+  assert.match(card.last.content!, /Saisis une région/);
+  assert.doesNotMatch(card.last.content!, /60000|département|code postal/i);
   assert.doesNotMatch(card.last.content!, /leurs horaires restent à vérifier/);
   card.collector.stop("cancelled");
 });
@@ -320,8 +328,8 @@ test("selected metro arrivals omit redundant route notes and keep result control
   await choose(card, "0");
   assert.equal(card.last.components.length, 2);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Actualiser", "Retour", "Options", "Agrandir"], ["Arrêts", "Modifier", undefined, "Source", "Fermer"]]);
-  assert.equal(card.last.components[1]!.components[2]!.emoji?.name, "⭐");
+    [["Retour", "Options", "Plus de départs"], [undefined, "Source", "Fermer"]]);
+  assert.equal(card.last.components[1]!.components[0]!.emoji?.name, "⭐");
   card.collector.stop("cancelled");
 });
 
@@ -397,6 +405,8 @@ test("favorite command clearly handles an empty list and offers a chooser for se
   await choose(selected.cards[0]!, "1");
   await settle(() => selected.cards.length > 1 && selected.cards[1]!.last.embeds.length === 1);
   assert.equal(openedRoute, "2", "the selected favorite must restore its exact route");
+  assert.equal(selected.cards[0]!.deleted, true, "the selection prompt should disappear when the trip opens");
+  assert.equal(selected.cards[0]!.payloads.some(payload => /Trajet favori sélectionné/i.test(payload.content ?? "")), false);
   selected.cards.forEach(card => card.collector.stop("cancelled"));
 });
 
@@ -420,6 +430,7 @@ test("the generic transport menu shows all saved trips from its first screen", a
   assert.equal(favoriteButton.label, undefined, "the favorite shortcut should be icon-only");
   await click(menu, "favorites");
   await settle(() => d.cards.length === 2);
+  assert.equal(menu.deleted, true, "the previous transport menu should disappear when favorites open");
   const selector = d.cards[1]!.last.components.flatMap(row => row.components)
     .find((component: any) => component.options) as any;
   assert.equal(selector.options.length, 2);

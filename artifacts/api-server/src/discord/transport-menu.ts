@@ -171,8 +171,7 @@ export async function handleTransportFavoritesCommand(
     }
     await interaction.deferUpdate();
     collector.stop("selected");
-    await prompt.edit({ content: french ? "Trajet favori sélectionné." : "Favorite journey selected.",
-      components: [], allowedMentions: { parse: [] } });
+    await prompt.delete().catch(() => undefined);
     const favorite = favorites[index]!;
     try {
       await handleTransportSearch(message, { place: favorite.place, territory: favorite.territory, mode: favorite.mode },
@@ -248,6 +247,7 @@ export async function handleTransportSearch(
   let lastResult: TransportDepartureResult | undefined;
   let timeOptions: TransportTimeOptions = {};
   let showPreviousStops = false;
+  let optionsOpen = false;
   let favoriteNotice = "";
   let expanded = false;
   let revision = 0;
@@ -343,8 +343,8 @@ export async function handleTransportSearch(
           `Enter a town in ${territoryLabel(territory, "en")}. National GTFS timetables; geocoding © OpenStreetMap contributors (openstreetmap.org/copyright).`)
       : territory === "qc"
       ? text("Indique une localité québécoise. Les homonymes seront proposés avec leur région.", "Enter a Québec locality. Matching places include their region.")
-      : text("Indique une région (ex. Normandie), une ville ou gare, un département (ex. 60) ou un code postal (ex. 60000).",
-          "Enter a region (e.g. Normandie), city or station, department (e.g. 60) or postal code (e.g. 60000).")),
+      : text("Saisis une région, une ville ou une gare.",
+          "Enter a region, city or station.")),
       [new ActionRowBuilder<ButtonBuilder>().addComponents(...cityButtons)]);
   }
 
@@ -584,6 +584,7 @@ export async function handleTransportSearch(
               ? { ...timeOptions, connectionAfter: epoch }
               : { ...timeOptions, departureAfter: epoch };
           }
+          optionsOpen = false;
           showPreviousStops = false;
           await run(() => showDepartures());
           if (stage === "result") {
@@ -641,6 +642,7 @@ export async function handleTransportSearch(
             await voiceOptions.speak(text("Recherche terminée.", "Search finished."));
             return true;
           }
+          optionsOpen = false;
           await run(async () => {
             if (action === "refresh") { showPreviousStops = false; await showDepartures(); }
             else if (action === "return") { showPreviousStops = false; await showReturn(); }
@@ -1026,18 +1028,33 @@ export async function handleTransportSearch(
     const saved = favorite ? (await bestEffortPreference(preferencesStore.get(message.author.id), null))
       ?.favorites.some(item => item.key === favorite.key) ?? false : false;
     const primary = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      button("refresh", text("Actualiser", "Refresh"), ButtonStyle.Primary),
       button("return", text("Retour", "Return journey")),
-      button("options", text("Options", "Options")),
-      ...(result.hasMore ? [button("more", expanded ? text("Réduire", "Show less") : text("Agrandir", "Expand"))] : []));
-    const secondary = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      button("options", text("Options", "Options"), ButtonStyle.Primary),
+      ...(result.hasMore ? [button("more", expanded ? text("Réduire", "Show less") : text("Plus de départs", "More departures"))] : []));
+    const optionsRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      button("time", text("Heure", "Time"), ButtonStyle.Primary),
       button("stops", showPreviousStops ? text("Masquer les arrêts", "Hide stops") : text("Arrêts", "Stops")),
-      button("modify", text("Modifier", "Modify")),
-      ...(favorite ? [new ButtonBuilder().setCustomId(`${id}:favorite`).setEmoji("⭐")
-        .setStyle(saved ? ButtonStyle.Success : ButtonStyle.Secondary)] : []),
-      ...sourceButton(result.source, language).flatMap((row) => row.components.map((component) =>
-        ButtonBuilder.from(component).setLabel(text("Source", "Source")))),
-      button("cancel", text("Fermer", "Close")));
+      button("optionsBack", text("Résultats", "Results")));
+    const otherActions = new StringSelectMenuBuilder()
+      .setCustomId(`${id}:otherActions`)
+      .setPlaceholder(text("Autres options", "More options"))
+      .addOptions([
+        { label: text("Actualiser les horaires", "Refresh timetable"), value: "refresh" },
+        { label: text("Modifier les arrêts", "Change stops"), value: "modify" },
+        ...(result.hasMore ? [{ label: expanded ? text("Réduire les départs", "Show fewer departures")
+          : text("Voir plus de départs", "Show more departures"), value: "more" }] : []),
+      ]);
+    const favoriteButton = favorite ? new ButtonBuilder().setCustomId(`${id}:favorite`).setEmoji("⭐")
+      .setStyle(saved ? ButtonStyle.Success : ButtonStyle.Secondary) : undefined;
+    const sourceButtons = sourceButton(result.source, language).flatMap((row) => row.components.map((component) =>
+      ButtonBuilder.from(component).setLabel(text("Source", "Source"))));
+    const closeButton = button("cancel", text("Fermer", "Close"));
+    const components: Array<ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>> = optionsOpen
+      ? [optionsRow, new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(otherActions),
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          ...(favoriteButton ? [favoriteButton] : []), ...sourceButtons, closeButton)]
+      : [primary, new ActionRowBuilder<ButtonBuilder>().addComponents(
+        ...(favoriteButton ? [favoriteButton] : []), ...sourceButtons, closeButton)];
     const embed = expanded ? result.expandedEmbed ?? result.embed : result.embed;
     const content = expanded ? result.expandedContent ?? result.content : result.content;
     let cardEmbed = embed && arrival?.viaTransfer && city?.label
@@ -1056,13 +1073,37 @@ export async function handleTransportSearch(
         cardEmbed = { ...cardEmbed, fields: [...(cardEmbed.fields ?? []).slice(0, 24), { name: title, value: stopText.slice(0, 1024), inline: false }] };
       } else cardContent += `\n\n**${title}**\n${stopText}`;
     }
+    if (optionsOpen) {
+      const timezone = index?.metadata?.timezone || "Europe/Paris";
+      const summary = [
+        timeOptions.departureAfter
+          ? text(`Départ à partir de ${displayLocalTime(timeOptions.departureAfter, timezone)}`,
+            `Depart after ${displayLocalTime(timeOptions.departureAfter, timezone)}`)
+          : text("Départs à partir de maintenant", "Departures from now"),
+        ...(arrival?.viaTransfer ? [
+          timeOptions.connectionAfter
+            ? text(`Correspondance après ${displayLocalTime(timeOptions.connectionAfter, timezone)}`,
+              `Connection after ${displayLocalTime(timeOptions.connectionAfter, timezone)}`)
+            : "",
+          timeOptions.minimumWaitSeconds !== undefined
+            ? text(`Attente minimale : ${Math.round(timeOptions.minimumWaitSeconds / 60)} min`,
+              `Minimum wait: ${Math.round(timeOptions.minimumWaitSeconds / 60)} min`)
+            : "",
+        ] : []),
+      ].filter(Boolean).join(" · ");
+      if (cardEmbed) cardEmbed = { ...cardEmbed, fields: [
+        ...(cardEmbed.fields ?? []).slice(0, 23),
+        { name: text("Options du trajet", "Journey options"), value: summary, inline: false },
+      ] };
+      else cardContent += `\n\n**${text("Options du trajet", "Journey options")}**\n${summary}`;
+    }
     if (favoriteNotice) cardContent = `${favoriteNotice}\n${cardContent}`;
     const voiceInstruction = arrival?.viaTransfer
       ? text("Tu peux dire l’heure de départ souhaitée. Pour la correspondance, dis aussi l’heure du second train ou l’attente minimale.",
         "Say the desired departure time. For a transfer, you can also say the second-train time or minimum wait.")
       : text("Tu peux dire l’heure de départ souhaitée, par exemple : partir à 8 h 30.",
         "Say the desired departure time, for example: leave at 8:30.");
-    await edit(cardContent, [primary, secondary], cardEmbed, voiceOptions ? voiceInstruction : undefined);
+    await edit(cardContent, components, cardEmbed, voiceOptions ? voiceInstruction : undefined);
   }
 
   function favoriteForCurrentJourney(): TransportFavorite | null {
@@ -1166,7 +1207,7 @@ export async function handleTransportSearch(
       rows.push(new ActionRowBuilder<TextInputBuilder>().addComponents(wait));
     }
     let submitted;
-    await interaction.showModal(new ModalBuilder().setCustomId(modalId).setTitle(text("Options du trajet", "Journey options"))
+    await interaction.showModal(new ModalBuilder().setCustomId(modalId).setTitle(text("Horaires et correspondance", "Times and transfers"))
       .addComponents(...rows));
     submitted = await interaction.awaitModalSubmit({ time: 60_000,
       filter: (event) => event.customId === modalId && event.user.id === message.author.id }).catch(() => null);
@@ -1201,6 +1242,7 @@ export async function handleTransportSearch(
       ...(connectionAfter ? { connectionAfter } : {}),
       ...(waitMinutes !== undefined ? { minimumWaitSeconds: waitMinutes * 60 } : {}),
     };
+    optionsOpen = false;
     showPreviousStops = false;
     await run(() => showDepartures());
   }
@@ -1307,11 +1349,20 @@ export async function handleTransportSearch(
       await interaction.reply({ content: text("La recherche est en cours. Patiente un instant.", "The lookup is running. Please wait a moment."), ephemeral: true });
       return;
     }
-    if (interaction.isButton() && action === "options") { await timeOptionsModal(interaction); return; }
+    if (interaction.isButton() && action === "options") {
+      busy = true;
+      try { await interaction.deferUpdate(); } catch (error) { busy = false; throw error; }
+      await run(async () => { optionsOpen = true; await showDepartures(false); });
+      return;
+    }
+    if (interaction.isButton() && action === "time") { await timeOptionsModal(interaction); return; }
     if (interaction.isButton() && (action === "city" || action === "filter")) { await modal(interaction, action); return; }
     busy = true; // Lock before Discord's asynchronous acknowledgement (double-click race).
     try { await interaction.deferUpdate(); } catch (error) { busy = false; throw error; }
+    const selectedAction = action === "otherActions" && interaction.isStringSelectMenu()
+      ? interaction.values[0] ?? "" : action;
     await run(async () => {
+      if (selectedAction === "optionsBack") { optionsOpen = false; await showDepartures(false); return; }
       if (action === "prev" || action === "next") { page += action === "next" ? 1 : -1; await render(); return; }
       if (action === "clear") { filter = ""; page = 0; await render(); return; }
       if (action === "restart") {
@@ -1326,8 +1377,10 @@ export async function handleTransportSearch(
       if (action === "networks" && (isMobilityTerritory(territory) || territory === "qc" || territory === "en" || territory === "ie" ||
         territory === "lu" || territory === "ch" || territory === "no" || territory === "is" || territory === "sg" ||
         territory === "lv" || territory === "cz" || territory === "pt" || territory === "au" || territory === "ua" || region)) { await loadNetworks(); return; }
-      if (action === "more" && stage === "result") { expanded = !expanded; await showDepartures(false); return; }
-      if (action === "retry") { await loadCities(); return; }
+      if (selectedAction === "more" && stage === "result") {
+        optionsOpen = false; expanded = !expanded; await showDepartures(false); return;
+      }
+      if (selectedAction === "retry") { await loadCities(); return; }
       if (action === "zones" && territory === "ie") {
         province = ""; filter = ""; page = 0; stage = "provinces"; await render(); return;
       }
@@ -1342,11 +1395,20 @@ export async function handleTransportSearch(
         return;
       }
       if (action === "zones") { await showZonesUnavailable(); return; }
-      if (action === "refresh") { showPreviousStops = false; await showDepartures(); return; }
-      if (action === "return" || action === "refreshReturn") { showPreviousStops = false; await showReturn(); return; }
-      if (action === "modify") { resumeFavorite = undefined; showPreviousStops = false; await loadOrigins(); return; }
-      if (action === "stops") { showPreviousStops = !showPreviousStops; await showDepartures(false); return; }
-      if (action === "favorite") {
+      if (selectedAction === "refresh") {
+        optionsOpen = false; showPreviousStops = false; await showDepartures(); return;
+      }
+      if (selectedAction === "return" || selectedAction === "refreshReturn") {
+        optionsOpen = false; showPreviousStops = false; await showReturn(); return;
+      }
+      if (selectedAction === "modify") {
+        optionsOpen = false; resumeFavorite = undefined; showPreviousStops = false; await loadOrigins(); return;
+      }
+      if (selectedAction === "stops") {
+        optionsOpen = false; showPreviousStops = !showPreviousStops; await showDepartures(false); return;
+      }
+      if (selectedAction === "favorite") {
+        optionsOpen = false;
         const favorite = favoriteForCurrentJourney();
         if (!favorite) return;
         const result = await bestEffortPreference(preferencesStore.toggleFavorite(message.author.id, favorite),
@@ -1359,7 +1421,7 @@ export async function handleTransportSearch(
         await showDepartures(false);
         return;
       }
-      if (action === "back") {
+      if (selectedAction === "back") {
         await goBack();
         return;
       }
@@ -1417,9 +1479,12 @@ export async function handleTransportSearch(
     if (voiceHandler && voiceSessions.get(sessionKey) === voiceHandler) voiceSessions.delete(sessionKey);
     // A replacement must not remove the newer session's ownership entry.
     if (active.get(sessionKey) === stop) active.delete(sessionKey);
+    if (reason === "favorites" || reason === "cancelled") {
+      void prompt.delete().catch(() => undefined);
+      return;
+    }
     const notice = reason === "denied" ? text("Cette recherche n’est plus autorisée.", "This lookup is no longer authorized.")
       : reason === "cancelled" ? text("Recherche terminée.", "Search finished.")
-      : reason === "favorites" ? text("Menu fermé pour afficher les favoris.", "Menu closed to show favorites.")
       : reason === "replaced" ? text("Recherche remplacée par une nouvelle demande.", "Search replaced by a new request.")
       : reason === "timeout" ? text(`La recherche a dépassé le délai. Relance \`${prefix}transport\` pour réessayer.`, `The lookup timed out. Run \`${prefix}transport\` to retry.`)
       : text(`Menu expiré. Relance \`${prefix}transport\`.`, `Menu expired. Run \`${prefix}transport\` again.`);

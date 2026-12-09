@@ -183,6 +183,12 @@ Use the same transport-card presentation for conversational journeys as for the 
 
 **How to apply:** Reuse the transport presentation conventions regardless of whether the request came from a command, a mention, a DM or a persona. Preserve verified connections and reliability labels; visual consistency is not permission to substitute a direct timetable lookup for a journey calculation.
 
+Keep public location prompts neutral: do not use a department or postal-code example that could reveal the creator's home area. Remove intermediate status messages when a menu action immediately continues into another transport screen.
+
+**Why:** The creator said the France prompt's examples exposed where they live and that favorite-selection status messages polluted the chat.
+
+**How to apply:** Ask only for a region, city or station unless a concrete example is necessary. Prefer editing or removing the bot's own transient menu over posting a second transition message.
+
 ## Catalogue download reliability
 
 Prefer an allowlisted operator URL published in the catalogue, with the catalogue URL as fallback. Check smaller operator feeds before national/European bundles for a specific numbered-line request.

@@ -37,6 +37,7 @@ export class FakeCard {
   readonly collector = new FakeCollector();
   readonly payloads: RecordedPayload[];
   lifetime = 0;
+  deleted = false;
   failNextEmbed = false;
   beforeEdit?: () => Promise<void>;
   constructor(readonly id: string, readonly owner: Message, payload: any) { this.payloads = [record(payload)]; }
@@ -46,6 +47,7 @@ export class FakeCard {
     if (this.failNextEmbed && payload.embeds?.length) { this.failNextEmbed = false; throw { code: 50013 }; }
     this.payloads.push(record(payload)); return this as unknown as Message;
   };
+  delete = async () => { this.deleted = true; };
   createMessageComponentCollector = (options: { time: number }) => { this.lifetime = options.time; return this.collector; };
   custom(action: string) {
     return this.last.components.flatMap(r => r.components).find(c => c.custom_id?.endsWith(`:${action}`))?.custom_id;
