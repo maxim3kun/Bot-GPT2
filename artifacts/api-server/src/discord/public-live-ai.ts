@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { buildLanguageGuardPrompt, detectUserLanguage } from "./ai-language-guard.js";
+import { incrementGroqCalls } from "../lib/bot-stats.js";
 import type { PublicLiveMessage } from "./public-live-sessions.js";
 
 const MAX_TEXT_LENGTH = 1_200;
@@ -53,6 +54,7 @@ export async function answerPublicLiveTurn(
       { role: "user", content: prompt },
     ],
   });
+  incrementGroqCalls();
   const answer = completion.choices[0]?.message?.content?.trim() ?? "";
   if (!answer) throw new Error("live_ai_empty_response");
   return answer.slice(0, 1_800);

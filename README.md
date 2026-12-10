@@ -129,7 +129,7 @@ totaux du mois en cours sont en plus persistés dans MongoDB (collection
 `provider_usage_monthly`, un document par mois, écritures regroupées) et
 affichés dans `!status` et le champ `usageMonthly` de `/api/stats`
 (`null` si MongoDB est absent, les compteurs de session restent alors seuls) ;
-l'historique des derniers mois (6 par défaut, mois courant inclus,
+l'affichage `!status` de l'usage est compact (fournisseurs et mois à zéro masqués, alertes seulement si un seuil est atteint, une seule ligne si rien n'a été compté ; `/api/stats` garde les champs complets) ; l'historique des derniers mois (6 par défaut, mois courant inclus,
 configurable via `USAGE_HISTORY_MONTHS`, `!status <mois>` ou
 `/api/stats?months=<mois>`, borné entre 1 et 24) est aussi affiché dans
 `!status` et dans le champ `usageMonthlyHistory` de `/api/stats`

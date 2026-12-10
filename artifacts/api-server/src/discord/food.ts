@@ -6,6 +6,7 @@ import { promisify } from "util";
 import { Message, ButtonInteraction, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import OpenAI from "openai";
 import { logger } from "../lib/logger.js";
+import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { fetchWithRetry, downloadBoundedBuffer } from "../lib/http-fetch.js";
 import { saveFoodHistory, getFoodHistory, clearFoodHistory, isMongoConnected } from "../lib/db.js";
 import { getEffectiveLanguage } from "./effective-language.js";
@@ -405,6 +406,7 @@ async function identifyWithAI(cdnUrl: string, openai: OpenAI): Promise<string | 
         ],
       }],
     });
+    incrementGroqCalls();
     const content = response.choices[0]?.message?.content?.trim() ?? "";
     logger.info({ content }, "Groq Vision result");
     if (content && content.toUpperCase() !== "UNKNOWN") return content;

@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type ButtonInteraction, type Client, type TextChannel } from "discord.js";
 import type OpenAI from "openai";
 import { logger } from "../lib/logger.js";
+import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { USER_LANG_NAMES } from "./user-lang-store.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { questLanguage, type UserProfile } from "./quest-core.js";
@@ -160,6 +161,7 @@ export async function runQuestReminderCycle(client: Client, openai: OpenAI | nul
                 temperature: 0.9,
                 max_tokens: 120,
               });
+              incrementGroqCalls();
               text = `<@${profile.userId}> ${res.choices[0]?.message?.content?.trim() || reminderFallback(profile, pending.length)}`;
             } catch {
               text = `<@${profile.userId}> ${reminderFallback(profile, pending.length)}`;

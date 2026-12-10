@@ -279,8 +279,9 @@ test("history formats in French for !status", () => {
     { month: "2026-12", groqCalls: 12, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 2, imageGenerations: 3 },
     { month: "2026-11", groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0 },
   ]);
-  assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
-  assert.match(text, /nov\. 2026/);
+  assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*1\*\* appel \/ \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
+  // All-zero months are hidden, not printed as a line of zeros.
+  assert.doesNotMatch(text, /nov\. 2026/);
 });
 
 test("history length defaults to 6, parses env, clamps to 1-24", () => {
@@ -333,6 +334,104 @@ test("24 months of history chunk into embed fields within Discord's limit", () =
   // No month is dropped by chunking.
   assert.equal(fields.join("\n"), formatMonthlyUsageHistoryFr(history));
   assert.deepEqual(formatMonthlyUsageHistoryFieldsFr([]), []);
+});
+
+// ── Compact !status usage display ───────────────────────────────────────────
+
+import {
+  buildUsageStatusFieldsFr,
+  formatUsageProvidersFr,
+  isZeroUsage,
+  type MonthlyUsage,
+} from "../src/lib/usage-monthly.js";
+
+const ZERO_MONTH = (month: string): MonthlyUsage => ({
+  month, groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
+  sunoGenerations: 0, imageGenerations: 0,
+});
+
+test("provider summary shows only non-zero providers, null when all zero", () => {
+  assert.equal(isZeroUsage(ZERO_MONTH("2026-12")), true);
+  assert.equal(formatUsageProvidersFr(ZERO_MONTH("2026-12")), null);
+  assert.equal(
+    formatUsageProvidersFr({ groqCalls: 5, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 2 }),
+    "Groq **5** • Images **2**",
+  );
+  assert.equal(
+    formatUsageProvidersFr({ groqCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 3, imageGenerations: 0 }),
+    "ElevenLabs **1** appel / **40** car. • Suno **3**",
+  );
+});
+
+test("all-zero usage collapses to one short !status line, whatever the span", () => {
+  for (const months of [1, 6, 24]) {
+    const history = usageMonthKeys(months, new Date("2026-12-10T12:00:00Z")).map(ZERO_MONTH);
+    const fields = buildUsageStatusFieldsFr({
+      monthly: ZERO_MONTH("2026-12"), history, historyMonths: months,
+      sessionAlerts: [], monthlyAlerts: [],
+    });
+    assert.deepEqual(fields, [
+      { name: "📅 Usage", value: "Aucun usage compté ce mois-ci.", inline: false },
+    ]);
+  }
+});
+
+test("partial usage keeps non-zero info, hides zero months and quiet alerts", () => {
+  const monthly = { ...ZERO_MONTH("2026-12"), groqCalls: 12, sunoGenerations: 2 };
+  const history = [
+    monthly,
+    ZERO_MONTH("2026-11"),
+    { ...ZERO_MONTH("2026-10"), elevenLabsCalls: 4, elevenLabsChars: 900 },
+    ZERO_MONTH("2026-09"), ZERO_MONTH("2026-08"), ZERO_MONTH("2026-07"),
+  ];
+  const fields = buildUsageStatusFieldsFr({
+    monthly, history, historyMonths: 6, sessionAlerts: [], monthlyAlerts: [],
+  });
+  assert.equal(fields.length, 2); // month + history, no alerts section
+  assert.match(fields[0]!.value, /Groq \*\*12\*\* • Suno \*\*2\*\*/);
+  assert.doesNotMatch(fields[0]!.value, /ElevenLabs|Images/);
+  assert.equal(fields[1]!.name, "📆 Historique usage (2/6 mois)");
+  assert.match(fields[1]!.value, /déc\. 2026/);
+  assert.match(fields[1]!.value, /oct\. 2026 : ElevenLabs/);
+  assert.doesNotMatch(fields[1]!.value, /nov\. 2026|sept\. 2026/);
+});
+
+test("alerts section appears only when a threshold is reached", () => {
+  const fields = buildUsageStatusFieldsFr({
+    monthly: { ...ZERO_MONTH("2026-12"), groqCalls: 60_000 },
+    history: [{ ...ZERO_MONTH("2026-12"), groqCalls: 60_000 }],
+    historyMonths: 6, sessionAlerts: [], monthlyAlerts: ["Groq"],
+  });
+  assert.equal(fields[0]!.name, "📊 Alertes usage");
+  assert.match(fields[0]!.value, /⚠️ Mois en cours : Groq/);
+  assert.doesNotMatch(fields[0]!.value, /Session|aucun seuil/);
+});
+
+test("without Mongo, month+history collapse to one unavailable line", () => {
+  const fields = buildUsageStatusFieldsFr({
+    monthly: null, history: null, historyMonths: 6,
+    sessionAlerts: [], monthlyAlerts: [],
+  });
+  assert.equal(fields.length, 1);
+  assert.match(fields[0]!.value, /Indisponible \(MongoDB absent\)/);
+});
+
+test("Groq Whisper transcription counts as a Groq call only on success", async () => {
+  const { transcribeGroq } = await import("../src/discord/voice-transcription.js");
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ text: "bonjour", segments: [{ text: "bonjour", no_speech_prob: 0.1 }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+    assert.equal(await transcribeGroq(Buffer.from("wav"), "key", "fr"), "bonjour");
+    assert.equal(getGroqCallCount(), 1);
+    globalThis.fetch = (async () => new Response("nope", { status: 500 })) as typeof fetch;
+    assert.equal(await transcribeGroq(Buffer.from("wav"), "key", "fr"), null);
+    assert.equal(getGroqCallCount(), 1); // failure does not count
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 // ── Monthly alert thresholds ────────────────────────────────────────────────

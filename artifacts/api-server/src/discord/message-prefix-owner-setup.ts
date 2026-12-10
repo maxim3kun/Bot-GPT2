@@ -3,7 +3,7 @@ import os from "os";
 import { commandSuggestText } from "./command-suggest-i18n.js";
 import { isMongoConnected, getDbStats } from "../lib/db";
 import { getGroqCallCount, getUsageSnapshot, exceededUsageThresholds, exceededMonthlyUsageThresholds } from "../lib/bot-stats";
-import { getMonthlyUsage, getMonthlyUsageHistory, formatMonthlyUsageHistoryFieldsFr, resolveUsageHistoryMonths } from "../lib/usage-monthly.js";
+import { getMonthlyUsage, getMonthlyUsageHistory, buildUsageStatusFieldsFr, resolveUsageHistoryMonths } from "../lib/usage-monthly.js";
 import { saveArtist, removeArtist, listArtists } from "./artist-cache";
 import { sendSetupGuide } from "./help-builders.js";
 import { configuredImageProviders } from "./image-provider.js";
@@ -81,50 +81,41 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
       const usage = getUsageSnapshot();
       const usageAlerts = exceededUsageThresholds(usage);
       const groqCalls = getGroqCallCount();
+      // Session counts only when non-zero: "0 appel cette session" on every
+      // provider was most of the embed's bulk when nothing had run yet.
       const groqValue = groqOk
-        ? `✅ Active\n**${groqCalls}** appel${groqCalls !== 1 ? "s" : ""} cette session`
+        ? (groqCalls > 0 ? `✅ Active\n**${groqCalls}** appel${groqCalls !== 1 ? "s" : ""} cette session` : "✅ Active")
         : "❌ Désactivée";
       const elevenLabsOk = !!(process.env["ELEVENLABS_API_KEY"] && process.env["ELEVENLABS_VOICE_ID"]);
       const elevenLabsValue = elevenLabsOk
-        ? `✅ Active\n**${usage.elevenLabsCalls}** appel${usage.elevenLabsCalls !== 1 ? "s" : ""} • **${usage.elevenLabsChars}** caractères cette session`
+        ? (usage.elevenLabsCalls > 0
+            ? `✅ Active\n**${usage.elevenLabsCalls}** appel${usage.elevenLabsCalls !== 1 ? "s" : ""} • **${usage.elevenLabsChars}** caractères cette session`
+            : "✅ Active")
         : "❌ Désactivée";
       const sunoValue = sunoOk
-        ? `✅ Active\n**${usage.sunoGenerations}** génération${usage.sunoGenerations !== 1 ? "s" : ""} cette session`
+        ? (usage.sunoGenerations > 0
+            ? `✅ Active\n**${usage.sunoGenerations}** génération${usage.sunoGenerations !== 1 ? "s" : ""} cette session`
+            : "✅ Active")
         : "❌ Désactivée";
       const imagesValue = imageProviders.length
-        ? `✅ ${imageProviders.join(" → ")}\n**${usage.imageGenerations}** génération${usage.imageGenerations !== 1 ? "s" : ""} cette session`
+        ? (usage.imageGenerations > 0
+            ? `✅ ${imageProviders.join(" → ")}\n**${usage.imageGenerations}** génération${usage.imageGenerations !== 1 ? "s" : ""} cette session`
+            : `✅ ${imageProviders.join(" → ")}`)
         : "❌ Désactivée";
-      // Persisted current-month totals (survive restarts; null without Mongo)
+      // Persisted current-month totals (survive restarts; null without Mongo).
+      // Compact display: alerts only when reached, zero months hidden, one
+      // short line when nothing was counted (see buildUsageStatusFieldsFr).
+      // `!status <months>` overrides USAGE_HISTORY_MONTHS (default 6, 1-24).
       const monthly = await getMonthlyUsage().catch(() => null);
-      const monthlyAlerts = exceededMonthlyUsageThresholds(monthly);
-      const alertLines = [
-        usageAlerts.length
-          ? `⚠️ Session : ${usageAlerts.join(", ")}`
-          : "✅ Session : aucun seuil atteint",
-        monthly
-          ? (monthlyAlerts.length
-              ? `⚠️ Mois en cours : ${monthlyAlerts.join(", ")}`
-              : "✅ Mois en cours : aucun seuil atteint")
-          : "⚠️ Mois en cours : indisponible (MongoDB absent)",
-      ];
-      const usageAlertValue = `${alertLines.join("\n")}\n(compteurs seulement, rien n'est bloqué)`;
-      const monthlyValue = monthly
-        ? `Groq **${monthly.groqCalls}** • ElevenLabs **${monthly.elevenLabsChars}** car. • Suno **${monthly.sunoGenerations}** • Images **${monthly.imageGenerations}**\n(${monthly.month}, persisté dans MongoDB)`
-        : "⚠️ Indisponible (MongoDB absent) — compteurs de session seulement";
-      // Previous months too, so a restart or a new month keeps the trend.
-      // `!status <months>` overrides USAGE_HISTORY_MONTHS (default 6, 1-24);
-      // an invalid argument silently keeps the configured length.
       const historyMonths = resolveUsageHistoryMonths(args[0]);
       const monthlyHistory = await getMonthlyUsageHistory(historyMonths).catch(() => null);
-      const monthlyHistoryFields = monthlyHistory?.length
-        ? formatMonthlyUsageHistoryFieldsFr(monthlyHistory).map((value, index) => ({
-            name: index === 0
-              ? `📆 Historique usage (${monthlyHistory.length} mois)`
-              : "📆 Historique usage (suite)",
-            value,
-            inline: false,
-          }))
-        : [{ name: `📆 Historique usage (${historyMonths} mois)`, value: "⚠️ Indisponible (MongoDB absent)", inline: false }];
+      const usageFields = buildUsageStatusFieldsFr({
+        monthly,
+        history: monthlyHistory,
+        historyMonths,
+        sessionAlerts: usageAlerts,
+        monthlyAlerts: exceededMonthlyUsageThresholds(monthly),
+      });
 
       // RAM bar
       const ramPct    = Math.min(Math.round((memMb / memMax) * 100), 100);
@@ -145,11 +136,8 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
           { name: "🖼️ Images",         value: imagesValue,                                inline: true },
           SP,
           { name: "🗣️ ElevenLabs",     value: elevenLabsValue,                            inline: true },
-          { name: "📊 Alertes usage",  value: usageAlertValue,                            inline: true },
           SP,
-          { name: "📅 Usage du mois",  value: monthlyValue,                               inline: true },
-          SP,
-          ...monthlyHistoryFields,
+          ...usageFields,
           { name: "⚔️ AI Battle",      value: token2Ok ? "✅ Active" : "❌ Désactivée",   inline: true },
           { name: "🏠 Serveurs",        value: `**${guilds}** serveur${guilds !== 1 ? "s" : ""}\n${users} membres`,  inline: true },
           SP,

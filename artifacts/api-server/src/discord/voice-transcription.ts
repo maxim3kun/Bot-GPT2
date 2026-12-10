@@ -1,5 +1,6 @@
 // Transcription vocale : conversion PCM → WAV, Groq Whisper et filtre anti-hallucinations.
 import { logger } from "../lib/logger";
+import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { parseWhisperVerboseTranscript, voiceWhisperPrompt } from "./voice-transcription-policy.js";
 
 // ── PCM → WAV helper ──────────────────────────────────────────────────────────
@@ -58,6 +59,7 @@ export async function transcribeGroq(
     logger.warn({ status: res.status }, "Groq STT error");
     return null;
   }
+  incrementGroqCalls();
 
   try {
     return parseWhisperVerboseTranscript(await res.json());
@@ -101,6 +103,7 @@ export async function transcribePublicLiveAudio(
     logger.warn({ status: response.status }, "Groq public live transcription failed");
     throw new Error("live_transcription_failed");
   }
+  incrementGroqCalls();
   return (await response.text()).trim().slice(0, 1_600);
 }
 

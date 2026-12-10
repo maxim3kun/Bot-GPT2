@@ -1,6 +1,7 @@
 import { EmbedBuilder, type Message, type TextChannel } from "discord.js";
 import type OpenAI from "openai";
 import { logger } from "../lib/logger.js";
+import { incrementGroqCalls } from "../lib/bot-stats.js";
 import { USER_LANG_NAMES } from "./user-lang-store.js";
 import { BOT_EMBED_COLORS } from "./bot-visual-style.js";
 import {
@@ -108,6 +109,7 @@ export async function startQuestSetup(message: Message, openai: OpenAI | null): 
         temperature: 0.35,
         max_tokens: 900,
       });
+      incrementGroqCalls();
       const raw = response.choices[0]?.message?.content?.trim() ?? "";
       const arrayMatch = raw.match(/\[[\s\S]*\]/);
       const parsed: unknown = arrayMatch
@@ -269,6 +271,7 @@ export async function addQuestWithCoach(
         temperature: 0.4,
         max_tokens: 220,
       });
+      incrementGroqCalls();
       const decisionJson = parseQuestJson(decision.choices[0]?.message?.content?.trim() ?? "");
       if (!decisionJson) throw new Error("Invalid quest clarification response");
       if (decisionJson["action"] === "clarify") {
@@ -308,6 +311,7 @@ export async function addQuestWithCoach(
         temperature: 0.4,
         max_tokens: 220,
       });
+      incrementGroqCalls();
       generated = parseQuestJson(questRes.choices[0]?.message?.content?.trim() ?? "");
     }
 
@@ -459,6 +463,7 @@ export async function negotiateQuests(
         temperature: 0.3,
         max_tokens: 500,
       });
+      incrementGroqCalls();
       parsed = parseQuestJson(result.choices[0]?.message?.content?.trim() ?? "");
     } catch (err) {
       logger.error({ err }, "Quest negotiation AI error");

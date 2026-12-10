@@ -116,13 +116,37 @@ export function usageMonthLabelFr(monthKey: string): string {
   }).format(date);
 }
 
-/** One French line per month for the owner-only !status embed. */
+/** True when every provider counter is zero (nothing worth displaying). */
+export function isZeroUsage(usage: UsageSnapshot): boolean {
+  return usage.groqCalls === 0 && usage.elevenLabsCalls === 0
+    && usage.elevenLabsChars === 0 && usage.sunoGenerations === 0
+    && usage.imageGenerations === 0;
+}
+
+/**
+ * Compact French provider summary for !status: only non-zero providers are
+ * shown (Suno/ElevenLabs at zero are noise), null when everything is zero.
+ * /api/stats keeps the full numeric fields; this is display-only.
+ */
+export function formatUsageProvidersFr(usage: UsageSnapshot): string | null {
+  const parts: string[] = [];
+  if (usage.groqCalls > 0) parts.push(`Groq **${usage.groqCalls}**`);
+  if (usage.elevenLabsCalls > 0 || usage.elevenLabsChars > 0) {
+    parts.push(`ElevenLabs **${usage.elevenLabsCalls}** appel${usage.elevenLabsCalls !== 1 ? "s" : ""} / **${usage.elevenLabsChars}** car.`);
+  }
+  if (usage.sunoGenerations > 0) parts.push(`Suno **${usage.sunoGenerations}**`);
+  if (usage.imageGenerations > 0) parts.push(`Images **${usage.imageGenerations}**`);
+  return parts.length ? parts.join(" • ") : null;
+}
+
+/**
+ * One French line per non-zero month for the owner-only !status embed.
+ * All-zero months are hidden: six lines of zeros told the owner nothing.
+ */
 export function formatMonthlyUsageHistoryFr(history: MonthlyUsage[]): string {
   return history
-    .map((entry) =>
-      `${usageMonthLabelFr(entry.month)} : Groq **${entry.groqCalls}** • ` +
-      `ElevenLabs **${entry.elevenLabsChars}** car. • Suno **${entry.sunoGenerations}** • ` +
-      `Images **${entry.imageGenerations}**`)
+    .filter((entry) => !isZeroUsage(entry))
+    .map((entry) => `${usageMonthLabelFr(entry.month)} : ${formatUsageProvidersFr(entry)}`)
     .join("\n");
 }
 
@@ -150,6 +174,72 @@ export function formatMonthlyUsageHistoryFieldsFr(
     }
   }
   if (current) fields.push(current);
+  return fields;
+}
+
+export interface UsageStatusField { name: string; value: string; inline: boolean }
+
+/**
+ * Compact usage sections for the !status embed. The old layout always
+ * showed three sections (alerts "aucun seuil atteint" twice, current month
+ * all zeros, six zero history lines). Now: alerts only when a threshold is
+ * actually reached, zero months hidden, and a single short line when
+ * nothing was counted. Non-zero information is never dropped, whatever
+ * history length was requested.
+ */
+export function buildUsageStatusFieldsFr(options: {
+  monthly: MonthlyUsage | null;
+  history: MonthlyUsage[] | null;
+  historyMonths: number;
+  sessionAlerts: string[];
+  monthlyAlerts: string[];
+}): UsageStatusField[] {
+  const fields: UsageStatusField[] = [];
+  const alertLines: string[] = [];
+  if (options.sessionAlerts.length) alertLines.push(`⚠️ Session : ${options.sessionAlerts.join(", ")}`);
+  if (options.monthlyAlerts.length) alertLines.push(`⚠️ Mois en cours : ${options.monthlyAlerts.join(", ")}`);
+  if (alertLines.length) {
+    fields.push({
+      name: "📊 Alertes usage",
+      value: `${alertLines.join("\n")}\n(compteurs seulement, rien n'est bloqué)`,
+      inline: false,
+    });
+  }
+  if (!options.monthly) {
+    // One line covers month + history: both need MongoDB.
+    fields.push({
+      name: "📅 Usage du mois",
+      value: "⚠️ Indisponible (MongoDB absent) — compteurs de session seulement",
+      inline: false,
+    });
+    return fields;
+  }
+  const monthlyLine = formatUsageProvidersFr(options.monthly);
+  const shownMonths = (options.history ?? []).filter((entry) => !isZeroUsage(entry)).length;
+  const historyFields = options.history?.length
+    ? formatMonthlyUsageHistoryFieldsFr(options.history)
+    : [];
+  if (!monthlyLine && historyFields.length === 0) {
+    fields.push({ name: "📅 Usage", value: "Aucun usage compté ce mois-ci.", inline: false });
+    return fields;
+  }
+  fields.push({
+    name: "📅 Usage du mois",
+    value: monthlyLine
+      ? `${monthlyLine}\n(${usageMonthLabelFr(options.monthly.month)}, persisté dans MongoDB)`
+      : "Aucun usage compté ce mois-ci.",
+    inline: false,
+  });
+  const span = shownMonths < options.historyMonths
+    ? `${shownMonths}/${options.historyMonths} mois`
+    : `${options.historyMonths} mois`;
+  historyFields.forEach((value, index) => {
+    fields.push({
+      name: index === 0 ? `📆 Historique usage (${span})` : "📆 Historique usage (suite)",
+      value,
+      inline: false,
+    });
+  });
   return fields;
 }
 
