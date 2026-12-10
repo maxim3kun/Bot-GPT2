@@ -47,6 +47,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --filter @workspace/api-server...
 
+      # api-server references lib/db and lib/api-zod as TypeScript project
+      # references; their dist/*.d.ts outputs must be built before typecheck
+      # on a fresh checkout (TS6305 otherwise).
+      - name: Build workspace dependencies
+        run: pnpm exec tsc -b lib/db lib/api-zod
+
       - name: Typecheck api-server
         run: pnpm --filter @workspace/api-server run typecheck
 
