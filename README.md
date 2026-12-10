@@ -245,6 +245,13 @@ artifacts/
         national-gtfs-client-catalog.ts — Catalogues GTFS nationaux par pays
         national-gtfs-client-tables.ts — Géocodage, lignes/arrêts de référence, arrêts proches
         national-gtfs-client.ts    — Flux statique, index trajet, réseaux/régions, clients IE/LU/CH
+        research-charts.ts         — Façade graphiques de recherche (ré-exporte les modules research-charts-*)
+        research-charts-types.ts   — Types résultats, contexte de données et séries des graphiques
+        research-charts-copy.ts    — Textes multilingues des graphiques et choix de mesure
+        research-charts-parse.ts   — Analyse des tableaux sources, nombres/unités, double axe
+        research-charts-render.ts  — Rendu SVG (barres, courbes, double axe) et export PNG
+        research-charts-selection.ts — Sélections de mesure en attente (complétion, annulation)
+        research-charts-build.ts   — Construction depuis tableaux vérifiés, lien ou données saisies
         casino*.ts                 — Casino virtuel et profils
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
