@@ -175,7 +175,7 @@ test("Server settings stay in admin help; setup documents only DATABASE_URL", as
 });
 
 test("The public command overview never advertises a slash-only command with a fake message prefix", () => {
-  const bot = readFileSync("src/bot.ts", "utf8");
+  const bot = readFileSync("src/discord/message-create-handler.ts", "utf8");
   const messageHandler = bot.slice(bot.indexOf("const command = args.shift()"));
   const sources = [messageHandler, ...["message-ai-commands", "message-game-commands", "admin-message-commands"]
     .map((name) => readFileSync(`src/discord/${name}.ts`, "utf8"))];
@@ -185,7 +185,7 @@ test("The public command overview never advertises a slash-only command with a f
   if (messageHandler.includes("isCivicCommand(command)")) for (const command of ["vote", "loi", "feries"]) implemented.add(command);
   const dataExport = readFileSync("src/discord/data-export.ts", "utf8");
   for (const match of dataExport.matchAll(/command === "(excel|pdf)"/g)) implemented.add(match[1]);
-  const transportCommands = readFileSync("src/bot.ts", "utf8");
+  const transportCommands = readFileSync("src/discord/message-create-handler.ts", "utf8");
   if (transportCommands.includes("handleWeatherCommand")) implemented.add("meteo");
   if (transportCommands.includes("handleJourneyCommand")) implemented.add("trajet");
   if (transportCommands.includes("handleTransportCommand(message")) {

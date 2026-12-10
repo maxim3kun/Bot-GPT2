@@ -115,11 +115,15 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 artifacts/
   api-server/
     src/
-      bot.ts                 — Point d'entrée du bot : événements Discord et orchestration
+      bot.ts                 — Point d'entrée du bot : création des clients et orchestration
       games.ts               — Mini-jeux
       app.ts / index.ts      — Serveur Express et démarrage
       bootstrap/             — Configuration et démarrage des fonctionnalités
       discord/               — Modules par domaine, dont :
+        message-create-handler.ts  — Pipeline messageCreate : routage IA, DM, commandes préfixées
+        interaction-handlers.ts    — Autocomplete, slash commands, modales et boutons
+        ai-question-answerer.ts    — Pipeline de réponse IA et graphiques de recherche
+        voice-chat-turn-handler.ts — Tour de conversation vocal de bout en bout
         ai-conversation-history.ts — Historique de conversation et relances
         ai-message-request.ts      — Classification des demandes IA entrantes
         ai-system-prompt.ts        — Identité et instructions du prompt système
