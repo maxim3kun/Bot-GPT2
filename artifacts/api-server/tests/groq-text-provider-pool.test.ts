@@ -3,6 +3,7 @@ import OpenAI from "openai";
 import {
   GroqPoolUnavailableError,
   GroqTextProviderPool,
+  groqCooldownDetails,
   groqCooldownMs,
   readGroqCredentials,
   type GroqCredential,
@@ -13,6 +14,7 @@ import { parseAmbiguousTextIntent } from "../src/discord/ai-text-intent-classifi
 const credentials = (...ids: string[]): GroqCredential[] => ids.map((id) => ({ id, apiKey: `private-${id}` }));
 const rateLimitError = (retryAfter = "2") => Object.assign(new Error("rate limited"), {
   status: 429,
+  code: "rate_limit_exceeded",
   headers: new Headers({ "retry-after": retryAfter }),
 });
 
@@ -45,20 +47,27 @@ async function testCredentialDiscoveryIsBoundedAndDeduplicated() {
 async function test429CoolsAKeyAndUsesOneAlternate() {
   let now = 10_000;
   const calls: string[] = [];
-  const limits: Array<{ keyId: string; cooldownMs: number }> = [];
+  const limits: Array<{ keyId: string; cooldownMs: number; cooldownSource: string; model?: string; providerCode?: string }> = [];
   const pool = new GroqTextProviderPool(credentials("one", "two"), {
     now: () => now,
-    onRateLimit: (keyId, cooldownMs) => limits.push({ keyId, cooldownMs }),
+    onRateLimit: (event) => limits.push(event),
     clientFactory: (apiKey) => fakeClient(apiKey, async () => {
       calls.push(apiKey);
       if (apiKey.endsWith("one")) throw rateLimitError("2");
       return { ok: true };
     }),
   });
-  const result = await pool.client.chat.completions.create({ model: "test", messages: [] });
+  const result = await pool.client.chat.completions.create({ model: "openai/gpt-oss-120b", messages: [] });
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(calls, ["private-one", "private-two"]);
-  assert.deepEqual(limits, [{ keyId: "one", cooldownMs: 2_000 }]);
+  assert.deepEqual(limits, [{
+    keyId: "one",
+    status: 429,
+    cooldownMs: 2_000,
+    cooldownSource: "retry_after",
+    model: "openai/gpt-oss-120b",
+    providerCode: "rate_limit_exceeded",
+  }]);
   assert.doesNotMatch(JSON.stringify(limits), /private-one/);
   calls.length = 0;
   await pool.client.chat.completions.create({ model: "test", messages: [] });
@@ -92,7 +101,7 @@ async function testAllRateLimitedKeysReturnEarliestRetryTimeWithoutMoreCalls() {
   const limits: Array<{ keyId: string; cooldownMs: number }> = [];
   const pool = new GroqTextProviderPool(credentials(...ids), {
     now: () => now,
-    onRateLimit: (keyId, cooldownMs) => limits.push({ keyId, cooldownMs }),
+    onRateLimit: (event) => limits.push({ keyId: event.keyId, cooldownMs: event.cooldownMs }),
     clientFactory: (apiKey) => fakeClient(apiKey, async () => {
       calls.push(apiKey);
       throw rateLimitError(apiKey.endsWith("key-2") ? "2" : "15");
@@ -209,9 +218,16 @@ async function testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled()
 
 async function testCooldownsAndIntentParsing() {
   assert.equal(groqCooldownMs(rateLimitError("3"), 0), 3_000);
+  assert.deepEqual(groqCooldownDetails(rateLimitError("3"), 0), {
+    cooldownMs: 3_000,
+    cooldownSource: "retry_after",
+  });
   assert.equal(groqCooldownMs(Object.assign(new Error("rate limited"), {
     headers: { "x-ratelimit-reset-tokens": "1.5s" },
   }), 0), 1_500);
+  assert.deepEqual(groqCooldownDetails(Object.assign(new Error("rate limited"), {
+    headers: { "x-ratelimit-reset-requests": "2s" },
+  }), 0), { cooldownMs: 2_000, cooldownSource: "reset_requests" });
   assert.equal(parseAmbiguousTextIntent('{"category":"research","confidence":"high"}'), "research");
   assert.equal(parseAmbiguousTextIntent('{"category":"writing","confidence":"low"}'), null);
   assert.equal(parseAmbiguousTextIntent("not JSON"), null);

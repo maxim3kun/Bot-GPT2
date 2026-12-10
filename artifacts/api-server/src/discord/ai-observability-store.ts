@@ -13,6 +13,7 @@ import {
   type AiRequestTraceStage,
   type FeedbackVote,
 } from "./ai-observability-policy.js";
+import type { GroqRateLimitEvent } from "./groq-text-provider-pool.js";
 
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 export interface ResponseMetadata {
@@ -36,6 +37,10 @@ interface DiagnosticMetadata {
   durationMs?: number;
   groqKeyId?: string;
   cooldownMs?: number;
+  cooldownSource?: GroqRateLimitEvent["cooldownSource"];
+  providerStatus?: number;
+  providerCode?: string;
+  groqModel?: string;
   at: Date;
   expiresAt: Date;
 }
@@ -133,13 +138,25 @@ export function recordAiRequestTraceEvent(
   void flushDiagnosticEvents();
 }
 
-export function recordGroqKeyRateLimit(keyId: string, cooldownMs: number, at = new Date()): void {
-  if (!/^GROQ_API_KEY(?:_\d{1,2})?$/.test(keyId) || !Number.isFinite(cooldownMs) || cooldownMs < 0) return;
+export function recordGroqKeyRateLimit(event: GroqRateLimitEvent, at = new Date()): void {
+  if (!/^GROQ_API_KEY(?:_\d{1,2})?$/.test(event.keyId) ||
+      event.status !== 429 ||
+      !Number.isFinite(event.cooldownMs) || event.cooldownMs < 0) return;
+  const model = event.model && /^[a-z0-9][a-z0-9._:/-]{0,79}$/i.test(event.model)
+    ? event.model
+    : undefined;
+  const providerCode = event.providerCode && /^[a-z0-9_.-]{1,48}$/i.test(event.providerCode)
+    ? event.providerCode
+    : undefined;
   const record: DiagnosticMetadata = {
     _id: randomUUID(),
     eventType: "groq_key_limit",
-    groqKeyId: keyId,
-    cooldownMs: Math.min(Math.round(cooldownMs), 24 * 60 * 60_000),
+    groqKeyId: event.keyId,
+    providerStatus: event.status,
+    cooldownMs: Math.min(Math.round(event.cooldownMs), 24 * 60 * 60_000),
+    cooldownSource: event.cooldownSource,
+    ...(model ? { groqModel: model } : {}),
+    ...(providerCode ? { providerCode } : {}),
     at: new Date(at),
     expiresAt: new Date(at.getTime() + RETENTION_MS),
   };
@@ -176,7 +193,7 @@ export async function diagnosticSummary(since: Date, until: Date): Promise<strin
   const events = eventCollection(), votes = voteCollection();
   if (!events || !votes) throw new Error("Diagnostic storage unavailable");
   const range = { $gte: since, $lt: until };
-  const [errors, ratings, traces, groqLimits] = await Promise.all([
+  const [errors, ratings, traces, groqLimits, latestGroqLimits] = await Promise.all([
     events.aggregate<{ _id: { module: string; category: string; dependency?: string }; count: number }>([
       { $match: { at: range, eventType: { $nin: ["request_trace", "groq_key_limit"] } } },
       { $group: { _id: { module: "$module", category: "$category", dependency: "$dependency" }, count: { $sum: "$count" } } },
@@ -196,6 +213,13 @@ export async function diagnosticSummary(since: Date, until: Date): Promise<strin
       { $sort: { count: -1, _id: 1 } },
       { $limit: 20 },
     ]).toArray(),
+    events.find(
+      { eventType: "groq_key_limit", at: range },
+      { projection: {
+        _id: 0, groqKeyId: 1, providerStatus: 1, providerCode: 1, groqModel: 1,
+        cooldownMs: 1, cooldownSource: 1, at: 1,
+      } },
+    ).sort({ at: -1 }).limit(8).toArray(),
   ]);
   const total = errors.reduce((sum, item) => sum + item.count, 0);
   const categories: Record<string, string> = {
@@ -225,5 +249,36 @@ export async function diagnosticSummary(since: Date, until: Date): Promise<strin
   const keyLimits = keyLimitLines.length
     ? `\n\n**Limites par clé Groq**\n${keyLimitLines.join("\n")}`
     : "";
-  return `${formatAiRequestTraceSummary(traces as AiRequestTraceMetadata[])}${keyLimits}\n\n**Erreurs suivies par le technicien : ${total}**\n${lines.join("\n") || "Aucune erreur enregistrée sur cette période."}${pendingWarning}${errors.length > 8 ? `\n… et ${errors.length - 8} autre(s) catégorie(s).` : ""}\n\n**Votes actifs ajoutés ou modifiés sur la période**\n${feedback.join("\n")}\nLes votes signalent les réponses à examiner ; ils ne réentraînent pas le modèle. Aucun texte de conversation n’est inclus.`;
+  const cooldownSourceLabels: Record<NonNullable<DiagnosticMetadata["cooldownSource"]>, string> = {
+    retry_after: "Retry-After",
+    reset_requests: "plafond de requêtes",
+    reset_tokens: "plafond de tokens",
+    provider_message: "indication du fournisseur",
+    fallback: "délai de secours",
+  };
+  const recentRateLimits = latestGroqLimits.map((item) => {
+    const keyLabel = item.groqKeyId?.replace("GROQ_API_KEY", "Clé Groq").replaceAll("_", " ") ?? "Clé inconnue";
+    const time = item.at.toLocaleTimeString("fr-FR", {
+      timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit",
+    });
+    const seconds = typeof item.cooldownMs === "number"
+      ? Math.max(1, Math.round(item.cooldownMs / 1_000))
+      : null;
+    const pause = seconds === null ? "durée inconnue"
+      : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
+    const reason = item.cooldownSource
+      ? cooldownSourceLabels[item.cooldownSource] ?? "source inconnue"
+      : "source inconnue";
+    const details = [
+      item.groqModel ? `modèle ${item.groqModel}` : null,
+      typeof item.providerStatus === "number" ? `HTTP ${item.providerStatus}` : null,
+      item.providerCode ? `code ${item.providerCode}` : null,
+      reason,
+    ].filter(Boolean).join(" · ");
+    return `• ${time} · ${keyLabel} · pause ${pause} · ${details}`;
+  });
+  const recentLimitSection = recentRateLimits.length
+    ? `\n**Détails des dernières limites Groq**\n${recentRateLimits.join("\n")}`
+    : "";
+  return `${formatAiRequestTraceSummary(traces as AiRequestTraceMetadata[])}${keyLimits}${recentLimitSection}\n\n**Erreurs suivies par le technicien : ${total}**\n${lines.join("\n") || "Aucune erreur enregistrée sur cette période."}${pendingWarning}${errors.length > 8 ? `\n… et ${errors.length - 8} autre(s) catégorie(s).` : ""}\n\n**Votes actifs ajoutés ou modifiés sur la période**\n${feedback.join("\n")}\nLes votes signalent les réponses à examiner ; ils ne réentraînent pas le modèle. Aucun texte de conversation n’est inclus.`;
 }

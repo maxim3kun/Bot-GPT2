@@ -6,8 +6,22 @@ const MAX_COOLDOWN_MS = 24 * 60 * 60_000;
 const MAX_TRANSIENT_ATTEMPTS_PER_REQUEST = 2;
 
 export type GroqCredential = { id: string; apiKey: string };
+export type GroqCooldownSource =
+  | "retry_after"
+  | "reset_requests"
+  | "reset_tokens"
+  | "provider_message"
+  | "fallback";
+export type GroqRateLimitEvent = {
+  keyId: string;
+  status: 429;
+  cooldownMs: number;
+  cooldownSource: GroqCooldownSource;
+  model?: string;
+  providerCode?: string;
+};
 export type GroqPoolCallbacks = {
-  onRateLimit?: (keyId: string, cooldownMs: number) => void;
+  onRateLimit?: (event: GroqRateLimitEvent) => void;
 };
 
 type ProviderSlot = GroqCredential & {
@@ -75,31 +89,63 @@ function parseDurationMs(value: string): number | null {
   return amount * factor;
 }
 
-export function groqCooldownMs(error: unknown, now = Date.now()): number {
-  if (!error || typeof error !== "object") return FALLBACK_COOLDOWN_MS;
+export function groqCooldownDetails(
+  error: unknown,
+  now = Date.now(),
+): Pick<GroqRateLimitEvent, "cooldownMs" | "cooldownSource"> {
+  if (!error || typeof error !== "object") {
+    return { cooldownMs: FALLBACK_COOLDOWN_MS, cooldownSource: "fallback" };
+  }
   const failure = error as ProviderFailure;
   const retryAfter = errorHeader(failure, "retry-after");
   if (retryAfter) {
     const duration = parseDurationMs(retryAfter);
-    if (duration !== null) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration));
+    if (duration !== null) {
+      return {
+        cooldownMs: Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration)),
+        cooldownSource: "retry_after",
+      };
+    }
     const retryDate = Date.parse(retryAfter);
-    if (Number.isFinite(retryDate)) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, retryDate - now));
+    if (Number.isFinite(retryDate)) {
+      return {
+        cooldownMs: Math.min(MAX_COOLDOWN_MS, Math.max(1_000, retryDate - now)),
+        cooldownSource: "retry_after",
+      };
+    }
   }
 
-  for (const header of ["x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+  for (const [header, cooldownSource] of [
+    ["x-ratelimit-reset-requests", "reset_requests"],
+    ["x-ratelimit-reset-tokens", "reset_tokens"],
+  ] as const) {
     const value = errorHeader(failure, header);
     if (!value) continue;
     const duration = parseDurationMs(value);
-    if (duration !== null) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration));
+    if (duration !== null) {
+      return {
+        cooldownMs: Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration)),
+        cooldownSource,
+      };
+    }
   }
 
   const message = typeof failure.message === "string" ? failure.message : "";
   const retryHint = message.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m|h)\b/i);
   if (retryHint) {
     const duration = parseDurationMs(`${retryHint[1]}${retryHint[2]}`);
-    if (duration !== null) return Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration));
+    if (duration !== null) {
+      return {
+        cooldownMs: Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration)),
+        cooldownSource: "provider_message",
+      };
+    }
   }
-  return FALLBACK_COOLDOWN_MS;
+  return { cooldownMs: FALLBACK_COOLDOWN_MS, cooldownSource: "fallback" };
+}
+
+export function groqCooldownMs(error: unknown, now = Date.now()): number {
+  return groqCooldownDetails(error, now).cooldownMs;
 }
 
 function providerStatus(error: unknown): number | null {
@@ -169,7 +215,10 @@ export class GroqTextProviderPool {
     return this.slots.length;
   }
 
-  async execute<T>(operation: (client: OpenAI) => Promise<T>): Promise<T> {
+  async execute<T>(
+    operation: (client: OpenAI) => Promise<T>,
+    requestMetadata: { model?: string } = {},
+  ): Promise<T> {
     const currentTime = this.now();
     const preferredStartIndex = this.activeIndex;
     this.activeIndex = (this.activeIndex + 1) % this.slots.length;
@@ -192,10 +241,28 @@ export class GroqTextProviderPool {
         lastError = error;
         const status = providerStatus(error);
         if (status === 429) {
-          const cooldownMs = groqCooldownMs(error, this.now());
+          const cooldown = groqCooldownDetails(error, this.now());
+          const cooldownMs = cooldown.cooldownMs;
           slot.cooldownUntil = this.now() + cooldownMs;
           attemptLimit = this.slots.length;
-          try { this.callbacks.onRateLimit?.(slot.id, cooldownMs); } catch { /* Telemetry cannot block failover. */ }
+          const failure = error && typeof error === "object" ? error as ProviderFailure : {};
+          const providerCode = typeof failure.code === "string" && /^[a-z0-9_.-]{1,48}$/i.test(failure.code)
+            ? failure.code
+            : undefined;
+          const model = typeof requestMetadata.model === "string" &&
+            /^[a-z0-9][a-z0-9._:/-]{0,79}$/i.test(requestMetadata.model)
+            ? requestMetadata.model
+            : undefined;
+          try {
+            this.callbacks.onRateLimit?.({
+              keyId: slot.id,
+              status: 429,
+              cooldownMs,
+              cooldownSource: cooldown.cooldownSource,
+              ...(model ? { model } : {}),
+              ...(providerCode ? { providerCode } : {}),
+            });
+          } catch { /* Telemetry cannot block failover. */ }
         }
         if (status === 401 || status === 403) {
           slot.disabled = true;
@@ -245,7 +312,10 @@ export class GroqTextProviderPool {
           get(completionTarget, completionProperty) {
             if (completionProperty === "create") {
               return (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, requestOptions?: OpenAI.RequestOptions) =>
-                pool.execute((client) => client.chat.completions.create(body, requestOptions));
+                pool.execute(
+                  (client) => client.chat.completions.create(body, requestOptions),
+                  { model: body.model },
+                );
             }
             const value = Reflect.get(completionTarget, completionProperty, completionTarget);
             return typeof value === "function" ? value.bind(completionTarget) : value;
