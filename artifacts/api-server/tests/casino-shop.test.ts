@@ -330,3 +330,17 @@ test("a rejected nickname change refunds coins and does not start the cooldown",
   assert.equal(balance, CASINO_NICKNAME_PRICE);
   assert.equal(lastChangedAt, null);
 });
+
+import { CasinoShopRoleError, casinoShopRoleErrorMessage } from "../src/discord/casino-shop.js";
+
+test("shop role errors: user-facing French kept, raw provider errors genericised", () => {
+  assert.equal(
+    casinoShopRoleErrorMessage(new CasinoShopRoleError("Ce rôle n’existe plus sur le serveur.")),
+    "Ce rôle n’existe plus sur le serveur.",
+  );
+  const raw = new Error("Missing Permissions (50013) GET /guilds/123/roles/456");
+  const shown = casinoShopRoleErrorMessage(raw);
+  assert.match(shown, /^Impossible de vérifier ce rôle/);
+  assert.doesNotMatch(shown, /Missing Permissions|50013|\/guilds\//);
+  assert.match(casinoShopRoleErrorMessage("weird"), /^Impossible de vérifier ce rôle/);
+});

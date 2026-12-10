@@ -247,16 +247,30 @@ async function getBotMember(interaction: ChatInputCommandInteraction): Promise<G
   return botMember;
 }
 
+/**
+ * A role problem whose French message is meant for the user (role gone,
+ * not sellable…). Anything else thrown while resolving a role is a raw
+ * Discord/API failure: log it and show a clear generic message instead
+ * of leaking the English provider error into the reply.
+ */
+export class CasinoShopRoleError extends Error {}
+
+export function casinoShopRoleErrorMessage(error: unknown): string {
+  return error instanceof CasinoShopRoleError
+    ? error.message
+    : "Impossible de vérifier ce rôle pour le moment. Réessaie dans quelques instants ; si ça persiste, préviens un administrateur.";
+}
+
 async function resolveSafeRole(
   interaction: ChatInputCommandInteraction,
   roleId: string,
 ): Promise<Role> {
   if (!interaction.guild) throw new CasinoStorageUnavailableError();
   const role = await interaction.guild.roles.fetch(roleId);
-  if (!role) throw new Error("Ce rôle n’existe plus sur le serveur.");
+  if (!role) throw new CasinoShopRoleError("Ce rôle n’existe plus sur le serveur.");
   const botMember = await getBotMember(interaction);
   const reason = validateCasinoShopRole(role, interaction.guild.id, botMember.roles.highest.position);
-  if (reason) throw new Error(reason);
+  if (reason) throw new CasinoShopRoleError(reason);
   return role;
 }
 
@@ -293,7 +307,10 @@ async function configureShopRole(interaction: ChatInputCommandInteraction, remov
   try {
     role = await resolveSafeRole(interaction, roleOption.id);
   } catch (error) {
-    await interaction.editReply(error instanceof Error ? error.message : "Impossible de vérifier ce rôle.");
+    if (!(error instanceof CasinoShopRoleError)) {
+      logger.warn({ err: error, guildId: interaction.guildId }, "casino shop role resolution failed");
+    }
+    await interaction.editReply(casinoShopRoleErrorMessage(error));
     return;
   }
   const price = interaction.options.getInteger("prix", true);
@@ -367,7 +384,10 @@ async function buyShopRole(interaction: ChatInputCommandInteraction): Promise<vo
   try {
     role = await resolveSafeRole(interaction, roleOption.id);
   } catch (error) {
-    await interaction.editReply(error instanceof Error ? error.message : "Impossible de vérifier ce rôle.");
+    if (!(error instanceof CasinoShopRoleError)) {
+      logger.warn({ err: error, guildId: interaction.guildId }, "casino shop role resolution failed");
+    }
+    await interaction.editReply(casinoShopRoleErrorMessage(error));
     return;
   }
   const member = await interaction.guild.members.fetch(interaction.user.id);
