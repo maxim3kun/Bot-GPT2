@@ -129,7 +129,10 @@ totaux du mois en cours sont en plus persistés dans MongoDB (collection
 affichés dans `!status` et le champ `usageMonthly` de `/api/stats`
 (`null` si MongoDB est absent, les compteurs de session restent alors seuls) ;
 l'historique des 6 derniers mois (mois courant inclus) est aussi affiché dans
-`!status` et dans le champ `usageMonthlyHistory` de `/api/stats`.
+`!status` et dans le champ `usageMonthlyHistory` de `/api/stats`. À l'arrêt propre
+(SIGTERM/SIGINT, ex. redéploiement Railway), les compteurs en attente sont
+flushés vers MongoDB avant la sortie (timeout borné de 5 s, un second signal
+force la sortie immédiate).
 `GET /api/healthz` renvoie le statut,
 l'uptime du processus et sa mémoire RSS.
 

@@ -314,3 +314,82 @@ test("monthly alerts report labels and stay silent without Mongo", () => {
     [],
   );
 });
+
+// ── Flush on clean shutdown (fake emitter/exit, process never killed) ──────
+
+import { EventEmitter } from "node:events";
+import {
+  createUsageShutdownHandler,
+  installUsageMonthlyShutdownFlush,
+} from "../src/lib/usage-monthly.js";
+
+test("shutdown handler flushes once, then exits 0", async () => {
+  let flushes = 0;
+  const exits: number[] = [];
+  const handler = createUsageShutdownHandler({
+    flush: async () => { flushes += 1; },
+    exit: (code) => exits.push(code),
+  });
+  await handler("SIGTERM");
+  assert.equal(flushes, 1);
+  assert.deepEqual(exits, [0]);
+});
+
+test("a hanging flush cannot block shutdown past the timeout", async () => {
+  const exits: number[] = [];
+  const handler = createUsageShutdownHandler({
+    flush: () => new Promise<void>(() => {}), // never settles
+    timeoutMs: 20,
+    exit: (code) => exits.push(code),
+  });
+  await handler("SIGTERM");
+  assert.deepEqual(exits, [0]);
+});
+
+test("a failing flush still exits, and a second signal exits at once", async () => {
+  const errors: unknown[] = [];
+  const exits: number[] = [];
+  let release: () => void = () => {};
+  const handler = createUsageShutdownHandler({
+    flush: () => new Promise<void>((resolve) => { release = resolve; }),
+    timeoutMs: 60_000,
+    exit: (code) => exits.push(code),
+    onError: (error) => errors.push(error),
+  });
+  const first = handler("SIGINT");
+  await handler("SIGINT"); // second signal while flushing: immediate exit
+  assert.deepEqual(exits, [0]);
+  release();
+  await first;
+  assert.deepEqual(exits, [0, 0]);
+  assert.equal(errors.length, 0);
+
+  const failingExits: number[] = [];
+  const failing = createUsageShutdownHandler({
+    flush: async () => { throw new Error("mongo down"); },
+    exit: (code) => failingExits.push(code),
+    onError: (error) => errors.push(error),
+  });
+  await failing("SIGTERM");
+  assert.deepEqual(failingExits, [0]);
+  assert.equal(errors.length, 1);
+});
+
+test("install registers SIGTERM/SIGINT and uninstall removes them", async () => {
+  const emitter = new EventEmitter();
+  let flushes = 0;
+  const exits: number[] = [];
+  const uninstall = installUsageMonthlyShutdownFlush(emitter, {
+    flush: async () => { flushes += 1; },
+    exit: (code) => exits.push(code),
+  });
+  assert.equal(emitter.listenerCount("SIGTERM"), 1);
+  assert.equal(emitter.listenerCount("SIGINT"), 1);
+  emitter.emit("SIGTERM", "SIGTERM");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(flushes, 1);
+  assert.deepEqual(exits, [0]);
+  uninstall();
+  assert.equal(emitter.listenerCount("SIGTERM"), 0);
+  assert.equal(emitter.listenerCount("SIGINT"), 0);
+});

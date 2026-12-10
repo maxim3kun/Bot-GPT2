@@ -255,6 +255,7 @@ export function initUsageMonthlyPersistence(): void {
   if (initialized) return;
   initialized = true;
   setUsageRecorder((delta) => store.record(delta));
+  installUsageMonthlyShutdownFlush();
   // Warm the current-month cache so !status//api/stats are accurate early;
   // a missing MongoDB simply leaves monthly totals unavailable.
   void store.current().catch(() => null);
@@ -271,4 +272,74 @@ export function flushMonthlyUsage(): Promise<void> {
 /** Newest-first monthly totals (current month first); null without Mongo. */
 export function getMonthlyUsageHistory(months = 6): Promise<MonthlyUsage[] | null> {
   return store.history(months);
+}
+
+// ── Flush on clean shutdown ─────────────────────────────────────────────────
+//
+// Pending deltas flush every USAGE_MONTHLY_FLUSH_MS, so a Railway redeploy
+// (SIGTERM) could drop up to that window of counters. There was no signal
+// handler at all before: the process died immediately. This handler only
+// flushes (bounded by a timeout) and then exits 0, preserving termination;
+// a second signal exits at once. It never blocks shutdown indefinitely.
+
+export const USAGE_SHUTDOWN_FLUSH_TIMEOUT_MS = 5_000;
+
+export interface ShutdownSignalEmitter {
+  on(signal: "SIGTERM" | "SIGINT", listener: (signal: string) => void): unknown;
+  removeListener(signal: "SIGTERM" | "SIGINT", listener: (signal: string) => void): unknown;
+}
+
+export function createUsageShutdownHandler(options: {
+  flush: () => Promise<void>;
+  timeoutMs?: number;
+  exit?: (code: number) => void;
+  onError?: (error: unknown) => void;
+}): (signal: string) => Promise<void> {
+  const timeoutMs = options.timeoutMs ?? USAGE_SHUTDOWN_FLUSH_TIMEOUT_MS;
+  const exit = options.exit ?? ((code: number) => process.exit(code));
+  let shuttingDown = false;
+  return async (signal: string): Promise<void> => {
+    if (shuttingDown) { exit(0); return; } // second signal: stop waiting
+    shuttingDown = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        options.flush(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (error) {
+      options.onError?.(error);
+    } finally {
+      if (timer) clearTimeout(timer);
+      logger.info({ signal }, "Monthly provider usage shutdown flush finished");
+      exit(0);
+    }
+  };
+}
+
+/** Register SIGTERM/SIGINT flush handlers; returns an uninstaller. */
+export function installUsageMonthlyShutdownFlush(
+  emitter: ShutdownSignalEmitter = process,
+  options: {
+    flush?: () => Promise<void>;
+    timeoutMs?: number;
+    exit?: (code: number) => void;
+  } = {},
+): () => void {
+  const handler = createUsageShutdownHandler({
+    flush: options.flush ?? (() => store.flush()),
+    timeoutMs: options.timeoutMs,
+    exit: options.exit,
+    onError: (error) => logger.warn({ err: error }, "Could not flush monthly provider usage on shutdown"),
+  });
+  const listener = (signal: string): void => { void handler(signal); };
+  emitter.on("SIGTERM", listener);
+  emitter.on("SIGINT", listener);
+  return () => {
+    emitter.removeListener("SIGTERM", listener);
+    emitter.removeListener("SIGINT", listener);
+  };
 }
