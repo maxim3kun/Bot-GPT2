@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 // The offline build exports this private function for exercising the real queue path.
-import { radioStates, playYoutube, playNextFromQueue } from "../src/discord/radio.js";
+import { radioStates, playYoutube } from "../src/discord/radio.js";
+import { playNextFromQueue } from "../src/discord/radio-queue-playback.js";
 import { enqueueAuthorizedTrack } from "../src/discord/audio-queue-access.js";
 import { fixture, state, message } from "./fixtures/audio-queue.js";
 const tick = () => new Promise<void>(r => setImmediate(r));

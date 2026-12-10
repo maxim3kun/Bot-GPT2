@@ -152,7 +152,18 @@ artifacts/
         ai-persona-natural.ts      — Routage naturel et création guidée des personas
         player-profile-card-data.ts — Données de la fiche profil
         website-message.ts         — Message du site officiel
-        voice.ts, radio.ts         — Vocal, radio et YouTube
+        voice.ts                   — Vocal
+        radio.ts                   — Façade radio/YouTube (ré-exporte les modules radio-*)
+        radio-stations.ts          — Catalogue des stations et résolution de station
+        radio-state.ts             — État par serveur, callbacks, timers et volume
+        radio-stream.ts            — Flux audio HTTP, recherche YouTube rapide et caches
+        radio-embeds.ts            — Embeds et boutons « lecture en cours »
+        radio-queue-playback.ts    — Lecture de la file d’attente YouTube
+        radio-voice-connection.ts  — Connexion vocale et reprise de station
+        radio-speech.ts            — Parole par-dessus la radio (mixage TTS)
+        radio-station-playback.ts  — Démarrage/arrêt d’une station radio
+        radio-youtube.ts           — Lecture YouTube, effets sonores et recherche paginée
+        radio-controls.ts          — Skip, pause, stop, vote-skip, file et live
         transport-*.ts             — Transports temps réel et itinéraires
         casino*.ts, quests.ts      — Casino virtuel, profils et quêtes
         ai-*.ts                    — Mémoire, consentement, routage, recherche…

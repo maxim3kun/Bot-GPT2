@@ -39,9 +39,9 @@ try {
         if (Object.hasOwn(stubs, key)) return { path: key, namespace: "offline" };
       });
       build.onLoad({ filter: /.*/, namespace: "offline" }, args => ({ contents: imports + stubs[args.path], loader: "js", resolveDir: here }));
-      build.onLoad({ filter: /[/\\]discord[/\\]radio\.ts$/ }, async args => ({
+      build.onLoad({ filter: /[/\\]discord[/\\]radio-[a-z-]+\.ts$/ }, async args => ({
         contents: `const offlineTimer = () => ({});\n` + (await readFile(args.path, "utf8"))
-          .replace(/\bset(?:Interval|Timeout)\(/g, "offlineTimer(") + "\nexport { playNextFromQueue };",
+          .replace(/\bset(?:Interval|Timeout)\(/g, "offlineTimer("),
         loader: "ts", resolveDir: path.dirname(args.path),
       }));
     } }],
