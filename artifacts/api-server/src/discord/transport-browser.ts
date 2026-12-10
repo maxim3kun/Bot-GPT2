@@ -844,21 +844,37 @@ export class TransportBrowserClient {
       candidates = routes.map(route => ({ ...line, routeId: route.routeId,
         label: route.shortName || route.longName || route.routeId, mode: route.mode ?? line.mode,
         selection: undefined, allStops: true }));
-    } else if (provider.referenceRoutes && !nearbyReturn) {
-      const routes = await provider.referenceRoutes(line.resource);
-      const ids = arrival.viaTransfer && previous.connections
-        ? new Set([...previous.connections.network.visits].filter(([, visits]) =>
-          visits.some(v => v.pickup && matches(v.stopId, oldStops.get(v.stopId) ?? { id: v.stopId, name: "", parent: "" }, from)))
-          .map(([trip]) => previous.connections!.network.metadata.trips.get(trip)?.routeId)) : null;
-      candidates = routes.filter(r => ids ? ids.has(r.routeId) :
-        r.mode === line.mode && (r.routeId === line.routeId || routeMatchesRequested(r.routeId, r.shortName, r.longName, line.label)))
-        .map(r => ({ ...line, routeId: r.routeId, label: r.shortName || r.longName || r.routeId,
-          mode: r.mode ?? line.mode, selection: undefined, allStops: true }));
-      // Keep large IDFM indexes selective, with the chosen real public line.
-      for (const candidate of candidates) if (isIdfmGtfs(candidate.resource))
-        candidate.selection = { mode: candidate.mode, line: candidate.label };
+    } else if (provider.referenceRoutes) {
+      // French bus returns may use a separate route ID for the opposite
+      // direction, so reference routes are exact candidates too; the
+      // nearby-stop discovery below stays a fallback, not the only path.
+      try {
+        const routes = await provider.referenceRoutes(line.resource);
+        const ids = arrival.viaTransfer && previous.connections
+          ? new Set([...previous.connections.network.visits].filter(([, visits]) =>
+            visits.some(v => v.pickup && matches(v.stopId, oldStops.get(v.stopId) ?? { id: v.stopId, name: "", parent: "" }, from)))
+            .map(([trip]) => previous.connections!.network.metadata.trips.get(trip)?.routeId)) : null;
+        candidates = routes.filter(r => ids ? ids.has(r.routeId) :
+          r.mode === line.mode && (r.routeId === line.routeId || routeMatchesRequested(r.routeId, r.shortName, r.longName, line.label)))
+          .map(r => ({ ...line, routeId: r.routeId, label: r.shortName || r.longName || r.routeId,
+            mode: r.mode ?? line.mode, selection: undefined, allStops: true }));
+        // Keep large IDFM indexes selective, with the chosen real public line.
+        for (const candidate of candidates) if (isIdfmGtfs(candidate.resource))
+          candidate.selection = { mode: candidate.mode, line: candidate.label };
+      } catch (error) {
+        if (!nearbyReturn) throw error;
+        logger.debug({ resourceId: line.resource.id, err: error },
+          "Reference routes unavailable for return journey; checking the selected route and nearby stops");
+        candidates = [line];
+      }
     }
-    if (candidates.length > 12) throw new TransportDataError("Trop de variantes pour vérifier le retour. Précise les arrêts avec Modifier.");
+    if (candidates.length > 12) {
+      if (!nearbyReturn)
+        throw new TransportDataError("Trop de variantes pour vérifier le retour. Précise les arrêts avec Modifier.");
+      // Too many published variants to index: keep the exact selected route
+      // and let nearby-stop discovery narrow the return down instead.
+      candidates = [line];
+    }
     let empty: { line: TransportLine; index: JourneyIndex; origin: StopGroup; arrival: StopGroup } | null = null;
     for (const candidate of candidates) {
       const index = await this.index(candidate);
@@ -883,7 +899,7 @@ export class TransportBrowserClient {
     }
     if (!nearbyReturn) return empty;
 
-    // Exact station/line reversals are served above without another network lookup.
+    // Exact station/line reversals are served above.
     // Only when they fail do we inspect the nearest published stops and routes
     // in the same GTFS resource.
     let closest: {
