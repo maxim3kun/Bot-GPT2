@@ -22,6 +22,23 @@ async function choose(card: FakeCard, value: string) {
   await tick();
 }
 async function click(card: FakeCard, action: string) { await card.collector.collect(card.interaction(action).value); await tick(); }
+async function submitOptions(card: FakeCard, values: Record<string, string> = {}, stopAction = "none") {
+  let modalId = "";
+  const interaction = card.interaction("options", {
+    showModal: async (modal: any) => { modalId = modal.toJSON().custom_id; },
+    awaitModalSubmit: async () => ({
+      customId: modalId, user: { id: card.owner.author.id },
+      fields: {
+        getTextInputValue: (name: string) => values[name] ?? "",
+        getStringSelectValues: (name: string) => name === "stopAction" ? [stopAction] : [],
+      },
+      deferUpdate: async () => undefined,
+      reply: async () => undefined,
+    }),
+  });
+  await card.collector.collect(interaction.value);
+  await tick();
+}
 function store() {
   const documents = new Map<string, MetadataDocument>();
   let reads = 0, writes = 0, fail = false;
@@ -314,7 +331,7 @@ test("train results also recalculate a return journey and allow modifying both e
   await settle(() => !!card.last.embeds.length);
   await click(card, "return"); await settle(() => /09:00/.test(JSON.stringify(card.last)));
   assert.match(card.last.embeds[0].title, /Train/);
-  await click(card, "modify"); await settle(() => /arrêt d’arrivée/.test(card.last.content ?? ""));
+  await submitOptions(card, {}, "modify"); await settle(() => /arrêt d’arrivée/.test(card.last.content ?? ""));
   assert.match(card.last.content!, /Départ : Station B/);
   card.collector.stop("cancelled");
 });
@@ -341,15 +358,15 @@ test("result has one Modify control, return is single-flight, outsider and outda
   assert.match(JSON.stringify(old.replies), /plus à jour/); assert.match(card.last.content!, /Choisis une ligne/);
   await choose(card, "0"); await settle(() => /arrêt d’arrivée/.test(card.last.content ?? ""));
   await choose(card, "0"); await settle(() => !!card.last.embeds.length);
-  assert.ok(card.custom("return")); assert.ok(card.custom("modify")); assert.equal(card.custom("back"), undefined);
-  assert.equal(card.last.components.flatMap(r => r.components).filter(c => c.label === "Modifier").length, 1);
+  assert.ok(card.custom("return")); assert.ok(card.custom("options")); assert.equal(card.custom("back"), undefined);
+  assert.equal(card.custom("modify"), undefined);
   const other = card.interaction("return", { user: { id: "other" } });
   await card.collector.collect(other.value); await tick(); assert.equal(reverseCalls, 0);
   const click1 = card.interaction("return"), click2 = card.interaction("return");
   await Promise.all([card.collector.collect(click1.value), card.collector.collect(click2.value)]);
   await settle(() => reverseCalls === 1 && /09:00/.test(JSON.stringify(card.last)));
   assert.equal(reverseCalls, 1);
-  await click(card, "modify"); await settle(() => /arrêt d’arrivée/.test(card.last.content ?? ""));
+  await submitOptions(card, {}, "modify"); await settle(() => /arrêt d’arrivée/.test(card.last.content ?? ""));
   assert.equal(card.last.embeds.length, 0);
   card.collector.stop("cancelled"); await card.collector.endWork;
   await card.collector.collect(click1.value, true); await tick(); assert.equal(reverseCalls, 1);

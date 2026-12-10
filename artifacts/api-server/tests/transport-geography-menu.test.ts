@@ -80,8 +80,8 @@ test("France, Québec or Angleterre is selected once and the redundant new-searc
   assert.equal(card.last.embeds.length, 1); assert.equal(card.custom("restart"), undefined);
   assert.equal(JSON.stringify(card.last.components).includes("France / Québec"), false);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Fermer"]]);
-  assert.equal(card.last.components[0]!.components[4]!.emoji?.name, "⭐");
+    [["Retour", "Options", "Actualiser", "Favori"], ["Fermer"]]);
+  assert.equal(card.last.components[0]!.components[3]!.emoji?.name, "⭐");
   assert.doesNotMatch(card.last.content ?? "", /60000|code postal/i);
   assert.equal(card.last.components.flatMap(row => row.components)
     .some(component => component.label === "Voir la source"), false);
@@ -334,8 +334,8 @@ test("selected metro arrivals omit redundant route notes and keep result control
   await choose(card, "0");
   assert.equal(card.last.components.length, 2);
   assert.deepEqual(card.last.components.map(row => row.components.map(component => component.label)),
-    [["Retour", "Options", "Arrêts", "Actualiser", "Favori"], ["Modifier les arrêts", "Plus de départs", "Fermer"]]);
-  assert.equal(card.last.components[0]!.components[4]!.emoji?.name, "⭐");
+    [["Retour", "Options", "Actualiser", "Favori"], ["Plus de départs", "Fermer"]]);
+  assert.equal(card.last.components[0]!.components[3]!.emoji?.name, "⭐");
   card.collector.stop("cancelled");
 });
 

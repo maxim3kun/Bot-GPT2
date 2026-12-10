@@ -1018,7 +1018,7 @@ export class TransportBrowserClient {
     const pairs = journeyPairs(index, new Set(origin.ids), new Set(arrival.ids));
     if (!pairs.length) return { content: french ? "Aucun trajet direct ne relie ces deux arrêts dans ce sens."
       : "No direct journey connects these stops in this direction.", source: line.source };
-    const schedules = scheduledJourneys(index, pairs, scheduleReference)
+    const schedules = scheduledJourneys(index, pairs, scheduleReference, serviceDate ? 2 : 1)
       .filter((time) => !serviceDate || localDate(time.departureAt, timezone) === serviceDate);
     // A holiday or the last evening service must not look like a broken lookup.
     // Widen only if the ordinary window is empty, retaining the official calendar.
@@ -1039,6 +1039,10 @@ export class TransportBrowserClient {
       .filter((time) => time.departureAt >= notBefore)
       .filter((time) => time.departureAt > now + 24 * 3600 || !cancelled.has(time.tripId));
     const enriched = withArrivalApproximations(index, pairs, times, cancelled);
+    const missingArrivalCount = options.arrivalBefore === undefined ? 0 : enriched.filter((time) => {
+      const at = time.arrivalAt ?? time.arrivalApproximation?.at;
+      return at === undefined || at === null;
+    }).length;
     const arrivalFiltered = options.arrivalBefore === undefined ? enriched : enriched.filter((time) => {
       const at = time.arrivalAt ?? time.arrivalApproximation?.at;
       return at !== undefined && at !== null && at <= options.arrivalBefore!;
@@ -1056,7 +1060,7 @@ export class TransportBrowserClient {
     const dateNote = futureDate
       ? (french ? "Date future : horaires théoriques uniquement, sans temps réel." : "Future date: scheduled times only, no live data.")
       : "";
-    const arrivalNote = options.arrivalBefore !== undefined && arrivalFiltered.length < enriched.length
+    const arrivalNote = missingArrivalCount > 0
       ? (french ? "Les trajets sans heure d’arrivée publiée ou estimable ont été exclus." :
         "Journeys without a published or estimated arrival time were excluded.")
       : "";
@@ -1064,7 +1068,7 @@ export class TransportBrowserClient {
       : "Cancelled trips and skipped stops excluded.") : "";
     const disruptionNotes = traffic ? [
       !traffic.available ? (french ? "Alertes indisponibles : desserte non confirmée." : "Alerts unavailable: service not confirmed.") : "",
-      times.length !== allowed.length ? (french ? "Passages touchés par une fermeture exclus." : "Departures affected by a closure excluded.") : "",
+      arrivalFiltered.length !== allowed.length ? (french ? "Passages touchés par une fermeture exclus." : "Departures affected by a closure excluded.") : "",
       idfmLive?.cancelled ? (french ? "Passages annoncés supprimés par l’exploitant." : "Reported departures cancelled by the operator.") : "",
       ...activeRules.filter(r => !r.blocking && [...origin.ids, ...arrival.ids].some(id => stopAffected(r, index, id)))
         .slice(0, 2).map(r => r.message),
@@ -1074,12 +1078,20 @@ export class TransportBrowserClient {
         french ? "mise à jour" : "updated"} ${new Intl.DateTimeFormat(french ? "fr-FR" : "en-GB", {
           timeZone: timezone, day: "2-digit", month: "2-digit", year: "numeric",
         }).format(new Date(line.source.updated))}` : ""}` : "";
+    const emptyMessage = idfmLive?.cancelled || arrivalFiltered.length !== allowed.length
+      ? (french ? "Aucun passage confirmé pour ce trajet après prise en compte des perturbations."
+        : "No confirmed departure for this journey after accounting for disruptions.")
+      : options.arrivalBefore !== undefined && enriched.length > 0 && arrivalFiltered.length === 0
+        ? (french ? "Aucun départ ne permet d’arriver avant l’heure demandée."
+          : "No departure arrives before the requested time.")
+      : serviceDate && deduped.length === 0
+        ? (french ? "Aucun départ publié pour ce jour selon les critères choisis."
+          : "No published departure for this day matches the selected options.")
+      : empty;
     return { ...departureCards({ title: `${modeName(line.mode, line.territory)} ${line.label}`, origin: origin.label, arrival: arrival.label,
       multiPlatform: origin.ids.length > 1, stops: index.stops, times: deduped, timezone, now, french,
       realtime: deduped.some(t => t.realtime) || !!idfmLive?.cancelled,
       notes: [dateNote, arrivalNote, later, warning, cancellation, ...disruptionNotes, index.sourceWarning ?? "", attribution, ...(line.source.limitations ?? [])].filter(Boolean),
-      empty: idfmLive?.cancelled || times.length !== allowed.length || (options.arrivalBefore !== undefined && arrivalFiltered.length === 0) ? (french
-        ? "Aucun passage confirmé pour ce trajet après prise en compte des perturbations."
-        : "No confirmed departure for this journey after accounting for disruptions.") : empty }), source: line.source };
+      empty: emptyMessage }), source: line.source };
   }
 }

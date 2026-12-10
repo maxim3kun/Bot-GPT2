@@ -165,11 +165,12 @@ export class BodsTransportClient {
     const scheduleNow = futureDate ? dateStart! - 1 : now;
     const notBefore = Math.max(futureDate ? dateStart! : now, options.departureAfter ?? dateStart ?? now);
     const pairs = journeyPairs(index, new Set(origin.ids), new Set(arrival.ids));
-    const candidates = scheduledJourneys(index, pairs, scheduleNow, serviceDate ? 1 : 7)
+    const candidates = scheduledJourneys(index, pairs, scheduleNow, serviceDate ? 2 : 7)
       .filter(time => !serviceDate || localDate(time.departureAt, timezone) === serviceDate)
       .filter(time => time.departureAt >= notBefore);
-    const times = options.arrivalBefore === undefined ? candidates.slice(0, 6)
-      : candidates.filter(time => time.arrivalAt !== null && time.arrivalAt <= options.arrivalBefore).slice(0, 6);
+    const arrivalBefore = options.arrivalBefore;
+    const times = arrivalBefore === undefined ? candidates.slice(0, 6)
+      : candidates.filter(time => time.arrivalAt !== null && time.arrivalAt <= arrivalBefore).slice(0, 6);
     const notes = [index.sourceWarning ?? "", "Source : Bus Open Data Service · Open Government Licence",
       french ? "Trajets directs ; temps réel et perturbations non intégrés pour cette source."
         : "Direct journeys; live predictions and disruption alerts are not integrated for this source."];

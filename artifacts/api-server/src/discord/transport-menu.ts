@@ -1228,13 +1228,12 @@ export async function handleTransportSearch(
       fields.push(new LabelBuilder().setLabel(text("Correspondance : heure / attente min", "Transfer: time / wait min"))
         .setTextInputComponent(input("transfer", "08:30 / 10", 32, transferValue)));
     }
-    const defaultStopAction = showPreviousStops ? "hide" : "none";
     const stopAction = new StringSelectMenuBuilder().setCustomId("stopAction")
       .setPlaceholder(text("Choisir une action", "Choose an action"))
       .addOptions(
-        { label: text("Ne rien changer", "No change"), value: "none", default: defaultStopAction === "none" },
+        { label: text("Ne rien changer", "No change"), value: "none", default: true },
         { label: text("Afficher les arrêts", "Show stops"), value: "show" },
-        { label: text("Masquer les arrêts", "Hide stops"), value: "hide", default: defaultStopAction === "hide" },
+        { label: text("Masquer les arrêts", "Hide stops"), value: "hide" },
         { label: text("Modifier les arrêts", "Change stops"), value: "modify" },
       );
     fields.push(new LabelBuilder().setLabel(text("Action sur les arrêts", "Stop action"))
@@ -1249,7 +1248,6 @@ export async function handleTransportSearch(
       await submitted.reply({ content: text("Ces options ne correspondent plus au menu actuel.", "These options no longer match the current menu."), ephemeral: true });
       return;
     }
-    const now = service.currentTimeSeconds();
     const submittedAtTime = service.currentTimeSeconds();
     const selectedDate = journeyDateOption(submitted.fields.getTextInputValue("date"), submittedAtTime, timezone);
     if (!selectedDate) {
@@ -1304,13 +1302,16 @@ export async function handleTransportSearch(
     }
     busy = true;
     try { await submitted.deferUpdate(); } catch (error) { busy = false; throw error; }
-    timeOptions = {
-      serviceDate: selectedDate,
-      ...(departureAfter ? { departureAfter } : {}),
-      ...(arrivalBefore ? { arrivalBefore } : {}),
-      ...(connectionAfter ? { connectionAfter } : {}),
+    const today = localDate(submittedAtTime, timezone);
+    const nextTimeOptions: TransportTimeOptions = {
+      ...(selectedDate !== today ? { serviceDate: selectedDate } : {}),
+      ...(departureAfter !== undefined ? { departureAfter } : {}),
+      ...(arrivalBefore !== undefined ? { arrivalBefore } : {}),
+      ...(connectionAfter !== undefined ? { connectionAfter } : {}),
       ...(waitMinutes !== undefined ? { minimumWaitSeconds: waitMinutes * 60 } : {}),
     };
+    const timeOptionsChanged = JSON.stringify(timeOptions) !== JSON.stringify(nextTimeOptions);
+    timeOptions = nextTimeOptions;
     if (selectedStopAction === "modify") {
       resumeFavorite = undefined;
       showPreviousStops = false;
@@ -1319,7 +1320,7 @@ export async function handleTransportSearch(
     }
     if (selectedStopAction === "show" || selectedStopAction === "hide") {
       showPreviousStops = selectedStopAction === "show";
-      await run(() => showDepartures(false));
+      await run(() => showDepartures(timeOptionsChanged));
       return;
     }
     await run(() => showDepartures());
@@ -1567,7 +1568,7 @@ export async function handleTransportSearch(
     // A replacement must not remove the newer session's ownership entry.
     if (active.get(sessionKey) === stop) active.delete(sessionKey);
     if (reason === "favorites" || reason === "cancelled") {
-      void prompt.delete().catch(() => undefined);
+      void prompt.delete?.().catch(() => undefined);
       return;
     }
     const notice = reason === "denied" ? text("Cette recherche n’est plus autorisée.", "This lookup is no longer authorized.")

@@ -360,11 +360,11 @@ export class TflTransportClient {
     if (futureDate) notes.push(french ? "Date future : horaires théoriques uniquement, sans temps réel."
       : "Future date: scheduled times only, no live data.");
     if (options.arrivalBefore !== undefined) {
-      const beforeFilter = times.length;
+      const hadMissingArrival = times.some(time => time.arrivalAt === null);
       times = times.filter(time => time.arrivalAt !== null && time.arrivalAt <= options.arrivalBefore!);
-      if (times.length < beforeFilter) notes.push(french
-        ? "Les trajets sans heure d’arrivée publiée avant l’heure limite ont été exclus."
-        : "Journeys without a published arrival before the deadline were excluded.");
+      if (hadMissingArrival) notes.push(french
+        ? "Les trajets sans heure d’arrivée publiée ont été exclus."
+        : "Journeys without a published arrival time were excluded.");
     }
     if (times.some(t => t.arrivalAt == null)) notes.push(french
       ? "Arrivée non publiée pour le même véhicule : aucune heure d’arrivée n’est inventée."

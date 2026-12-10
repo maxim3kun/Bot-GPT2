@@ -410,6 +410,8 @@ function discordFixture() {
   } as unknown as Message;
   let modalText = "Breteuil";
   let modalValues: Record<string, string> = {};
+  let modalSelectValues: Record<string, string[]> = {};
+  let lastModal: any = null;
   let holdModalSubmit = false;
   const find = (suffix: string) => prompt.components.flatMap((row: any) => row.components)
     .find((component: any) => component.custom_id?.endsWith(`:${suffix}`));
@@ -422,21 +424,33 @@ function discordFixture() {
       isButton: () => value == null, isStringSelectMenu: () => value != null,
       async showModal(modal: any) {
         const json = modal.toJSON();
+        lastModal = json;
         assert.ok(json.title.length <= 45);
-        assert.ok(json.components[0].components[0].label.length <= 45);
+        assert.ok(json.components.length >= 1 && json.components.length <= 5);
+        for (const item of json.components) {
+          const label = item.label ?? item.components?.[0]?.label;
+          assert.ok(typeof label === "string" && label.length <= 45);
+        }
       },
       async awaitModalSubmit() {
         if (holdModalSubmit) return await new Promise<any>(() => {});
-        return { fields: { getTextInputValue: (name: string) => modalValues[name] ?? (name === "value" ? modalText : "") },
-          async deferUpdate() {}, async reply(options: any) { replies.push(options); } };
+        return {
+          fields: {
+            getTextInputValue: (name: string) => modalValues[name] ?? (name === "value" ? modalText : ""),
+            getStringSelectValues: (name: string) => modalSelectValues[name] ?? ["none"],
+          },
+          async deferUpdate() {}, async reply(options: any) { replies.push(options); },
+        };
       },
       async deferUpdate() { deferred = true; }, async reply(options: any) { replies.push(options); } };
     collector.emit("collect", event);
     await delay(5);
     return { replies, get deferred() { return deferred; } };
   }
-  return { collector, prompt, message, find, click, setModalText(value: string) { modalText = value; },
+  return { collector, prompt, message, find, click, get lastModal() { return lastModal; },
+    setModalText(value: string) { modalText = value; },
     setModalValues(values: Record<string, string>) { modalValues = values; },
+    setModalSelectValues(values: Record<string, string[]>) { modalSelectValues = values; },
     setHoldModalSubmit(value: boolean) { holdModalSubmit = value; } };
 }
 async function until(predicate: () => boolean) {
@@ -461,7 +475,9 @@ test("Discord menus distinguish the city, protect ownership and skip a single de
   await until(() => !!ui.prompt.embeds[0]?.footer?.text.includes("Horaires théoriques"));
   assert.equal(ui.prompt.content, "");
   assert.match(ui.prompt.embeds[0].description, /Amiens Gare/);
-  await ui.click("modify");
+  ui.setModalValues({});
+  ui.setModalSelectValues({ stopAction: ["modify"] });
+  await ui.click("options");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.equal(ui.prompt.embeds.length, 0, "returning to a menu must clear the previous card");
   ui.collector.stop("time");
@@ -470,7 +486,7 @@ test("Discord menus distinguish the city, protect ownership and skip a single de
   assert.match(ui.prompt.content, /expiré/);
 });
 
-test("Arrêts and modifier remain directly available from the result", async () => {
+test("Options modal integrates stop visibility, stop editing, date and arrival filters", async () => {
   const feed = connectionZip({ mode: 2, extra: {
     "routes.txt": "route_id,route_short_name,route_long_name,route_type\nB,C17,Train C17,2\nM,K10,Train K10,2\n",
   } });
@@ -496,18 +512,52 @@ test("Arrêts and modifier remain directly available from the result", async () 
   await until(() => !!ui.prompt.embeds[0]?.title);
 
   assert.ok(ui.find("options"));
-  assert.ok(ui.find("stops"));
-  await ui.click("stops");
+  assert.equal(ui.find("stops"), undefined, "stops action is integrated into the Options modal");
+  assert.equal(ui.find("modify"), undefined, "modify action is integrated into the Options modal");
+
+  ui.setModalValues({});
+  ui.setModalSelectValues({ stopAction: ["show"] });
+  await ui.click("options");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
   const stopField = ui.prompt.embeds[0].fields.find((field: any) => field.name === "Arrêts intermédiaires");
   assert.match(stopField.value, /Gare/);
   assert.doesNotMatch(stopField.value, /Breteuil Centre|Jean Jaurès/);
   assert.doesNotMatch(ui.prompt.content, /La recherche est en cours/);
-  assert.equal(ui.find("stops").label, "Masquer les arrêts");
-  await ui.click("stops");
-  await until(() => !JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
 
-  await ui.click("modify");
+  // Changing departure time with default stopAction ("none") keeps intermediate stops visible.
+  ui.setModalValues({ departure: "08:05" });
+  ui.setModalSelectValues({ stopAction: ["none"] });
+  await ui.click("options");
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Départ après 08:05"));
+  assert.ok(JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
+  const stopSelect = ui.lastModal.components.find((item: any) => item.component?.custom_id === "stopAction")?.component;
+  assert.equal(stopSelect.options.find((option: any) => option.default)?.value, "none");
+
+  // Filtering arrivalBefore excludes later arrivals cleanly.
+  ui.setModalValues({ departure: "08:05", arrival: "08:15" });
+  ui.setModalSelectValues({ stopAction: ["hide"] });
+  await ui.click("options");
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Arrivée avant 08:15"));
+  assert.ok(!JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
+  assert.match(JSON.stringify(ui.prompt.embeds), /Aucun départ ne permet d’arriver avant l’heure demandée/);
+
+  // Selecting a future date (+1 day) shows scheduled departures with the day in options.
+  ui.setModalValues({ date: "2026-11-11", departure: "", arrival: "" });
+  ui.setModalSelectValues({ stopAction: ["none"] });
+  await ui.click("options");
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Jour : 11/11/2026"));
+  assert.match(JSON.stringify(ui.prompt.embeds), /Date future/);
+
+  // Date beyond +7 days is rejected with an ephemeral message.
+  ui.setModalValues({ date: "2026-11-25" });
+  ui.setModalSelectValues({ stopAction: ["none"] });
+  const rejected = await ui.click("options");
+  assert.equal(rejected.replies[0]?.ephemeral, true);
+  assert.match(rejected.replies[0]?.content, /7 prochains jours/);
+
+  ui.setModalValues({});
+  ui.setModalSelectValues({ stopAction: ["modify"] });
+  await ui.click("options");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.doesNotMatch(ui.prompt.content, /La recherche est en cours/);
   ui.collector.stop("cancelled");
@@ -588,7 +638,7 @@ test("a server without embed permissions receives readable compact text instead 
   assert.equal(ui.prompt.embeds.length, 0);
   assert.match(ui.prompt.content, /Aujourd’hui/);
   assert.ok(ui.find("refresh"));
-  assert.ok(ui.find("modify"));
+  assert.ok(ui.find("options"));
   await ui.click("cancel");
 });
 
@@ -866,12 +916,14 @@ test("Discord can select an arrival on a second line and refresh the complete it
   assert.match(JSON.stringify(ui.prompt.embeds), /Métro A/);
   await ui.click("refresh");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Option 1"));
-  await ui.click("modify");
+  ui.setModalValues({});
+  ui.setModalSelectValues({ stopAction: ["modify"] });
+  await ui.click("options");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   ui.collector.stop("cancelled");
 });
 
-test("journey options filter start time, second-train time and requested transfer wait", async () => {
+test("journey options filter start time, arrival deadline, second-train time and requested transfer wait", async () => {
   const { client } = fixture(false, connectionZip());
   const ui = discordFixture();
   await handleTransportCommand(ui.message, ["fr", "Breteuil", "(60)"], "fr", "!", "bus", client);
@@ -884,18 +936,26 @@ test("journey options filter start time, second-train time and requested transfe
   assert.doesNotMatch(JSON.stringify(ui.prompt.embeds), /minimum officiel/);
   assert.match(JSON.stringify(ui.prompt.embeds), /Attente : 5 min/);
 
-  ui.setModalValues({ departure: "08:11", connection: "", wait: "" });
+  ui.setModalSelectValues({ stopAction: ["none"] });
+  ui.setModalValues({ departure: "08:11", arrival: "", transfer: "" });
   await ui.click("options");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Aucune correspondance vérifiable"));
   assert.doesNotMatch(JSON.stringify(ui.prompt.embeds), /Option 1/);
 
-  ui.setModalValues({ departure: "08:05", connection: "08:26", wait: "" });
+  ui.setModalValues({ departure: "08:05", arrival: "08:30", transfer: "" });
   await ui.click("options");
-  await until(() => JSON.stringify(ui.prompt.embeds).includes("Aucune correspondance vérifiable"));
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Arrivée avant 08:30"));
+  assert.match(JSON.stringify(ui.prompt.embeds), /Aucune correspondance vérifiable/);
 
-  ui.setModalValues({ departure: "08:05", connection: "08:24", wait: "6" });
+  ui.setModalValues({ departure: "08:05", arrival: "", transfer: "08:26" });
   await ui.click("options");
-  await until(() => JSON.stringify(ui.prompt.embeds).includes("Aucune correspondance vérifiable"));
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Correspondance après 08:26"));
+  assert.match(JSON.stringify(ui.prompt.embeds), /Aucune correspondance vérifiable/);
+
+  ui.setModalValues({ departure: "08:05", arrival: "", transfer: "08:24 / 6" });
+  await ui.click("options");
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Attente minimale : 6 min"));
+  assert.match(JSON.stringify(ui.prompt.embeds), /Aucune correspondance vérifiable/);
   ui.collector.stop("cancelled");
 });
 
