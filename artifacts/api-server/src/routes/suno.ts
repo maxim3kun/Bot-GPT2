@@ -1,7 +1,10 @@
 import { Router, type IRouter } from "express";
 import { generateSong, pollSong, getCredits } from "../lib/suno-client";
+import { BoundedTtlCache } from "../lib/bounded-ttl-cache.js";
 
-const callbackStore = new Map<string, unknown>();
+// Callback results are only needed until the client polls them; bound the
+// store so task IDs cannot accumulate for the whole process uptime.
+const callbackStore = new BoundedTtlCache<string, unknown>(200, 2 * 60 * 60 * 1000);
 
 function callbackUrl(): string {
   const override = process.env.SUNO_CALLBACK_URL;
@@ -58,8 +61,9 @@ router.get("/suno/songs", async (req, res): Promise<void> => {
     return;
   }
 
-  if (callbackStore.has(taskId)) {
-    res.json(callbackStore.get(taskId));
+  const stored = callbackStore.get(taskId);
+  if (stored !== undefined) {
+    res.json(stored);
     return;
   }
 

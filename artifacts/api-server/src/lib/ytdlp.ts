@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from "fs";
 import { PassThrough } from "stream";
 import type { Readable } from "stream";
 import { logger } from "./logger";
+import { BoundedTtlCache } from "./bounded-ttl-cache.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -277,13 +278,14 @@ export function ytdlpStreamWithFx(url: string, audioFilter: string): Readable {
   return pass;
 }
 
-const _searchCache = new Map<string, { results: YtSearchResult[]; expiresAt: number }>();
 const SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
+// Bounded: distinct search queries must not accumulate for the whole uptime.
+const _searchCache = new BoundedTtlCache<string, YtSearchResult[]>(100, SEARCH_CACHE_TTL_MS);
 
 export async function ytdlpSearch(query: string, count = 5): Promise<YtSearchResult[]> {
   const cacheKey = `${count}:${query}`;
   const cached = _searchCache.get(cacheKey);
-  if (cached && Date.now() < cached.expiresAt) return cached.results;
+  if (cached) return cached;
 
   const { stdout } = await execFileAsync(
     YT_DLP_BIN,
@@ -308,6 +310,6 @@ export async function ytdlpSearch(query: string, count = 5): Promise<YtSearchRes
     const isLive = parts[4]?.trim() === "True";
     return { title, url: `https://www.youtube.com/watch?v=${id}`, duration: isNaN(dur) ? 0 : dur, channel, isLive };
   });
-  _searchCache.set(cacheKey, { results, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
+  _searchCache.set(cacheKey, results);
   return results;
 }

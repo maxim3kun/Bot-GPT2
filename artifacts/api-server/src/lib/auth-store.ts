@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import type { JwtRole } from "./jwt.js";
+import { BoundedTtlCache } from "./bounded-ttl-cache.js";
 
 // ── In-memory 2FA session store ───────────────────────────────────────────────
 
@@ -13,13 +14,13 @@ interface AuthSession {
 
 const sessions = new Map<string, AuthSession>();
 
-// Clean up expired sessions every minute
+// Clean up expired sessions every minute (unref: never keep the process alive)
 setInterval(() => {
   const now = Date.now();
   for (const [id, s] of sessions) {
     if (s.expiresAt < now) sessions.delete(id);
   }
-}, 60_000);
+}, 60_000).unref();
 
 export function createAuthSession(
   discordId: string,
@@ -56,9 +57,10 @@ export function consumeAuthSession(
 // ── Rate limiter (per IP) ─────────────────────────────────────────────────────
 
 interface RateEntry { count: number; resetAt: number }
-const rateMap = new Map<string, RateEntry>();
 const RATE_WINDOW = 15 * 60 * 1000; // 15 min
 const RATE_LIMIT  = 10;
+// Bounded: one entry per source IP must not accumulate forever.
+const rateMap = new BoundedTtlCache<string, RateEntry>(5_000, RATE_WINDOW);
 
 export function checkRateLimit(ip: string): boolean {
   const now = Date.now();
