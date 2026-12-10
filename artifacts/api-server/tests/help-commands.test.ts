@@ -170,8 +170,8 @@ test("Server settings stay in admin help; setup documents only DATABASE_URL", as
     assert.ok(setup.includes("DATABASE_URL"));
     assert.equal(setup.includes("MONGODB_URI"), false);
   }
-  const botSource = readFileSync("src/bot.ts", "utf8");
-  assert.match(botSource, /const WEBSITE_URL = "https:\/\/www\.maximegpt\.com\/"/);
+  const websiteSource = readFileSync("src/discord/website-message.ts", "utf8");
+  assert.match(websiteSource, /const WEBSITE_URL = "https:\/\/www\.maximegpt\.com\/"/);
 });
 
 test("The public command overview never advertises a slash-only command with a fake message prefix", () => {

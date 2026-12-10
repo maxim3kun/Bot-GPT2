@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { AttachmentBuilder, ChannelType, Client, GatewayIntentBits, Partials, Message, EmbedBuilder, ActivityType, GuildMember, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type User } from "discord.js";
+import { AttachmentBuilder, ChannelType, Client, GatewayIntentBits, Partials, Message, EmbedBuilder, ActivityType, GuildMember, PermissionFlagsBits, MessageFlags } from "discord.js";
 import os from "os";
 import OpenAI from "openai";
 import { logger } from "./lib/logger";
@@ -14,7 +13,7 @@ import { generateMusicTrack, handleSunoBalanceCommand } from "./discord/music-ge
 import { handleBirthday, startBirthdayScheduler } from "./discord/birthdays";
 import { startQuestSetup, showQuestList, markQuestDone, markAllQuestsDone, showQuestProfile, resetQuests, setBullyMode, startQuestReminders, addQuestWithCoach, setReminderChannel, setSchedule, showQuestStats, getUserQuestData, negotiateQuests, improveActiveQuests, handleQuestReminderButton, handleQuestProposalButton, handleNaturalQuestRequest, buildQuestCommandHelp } from "./discord/quests";
 import { casinoWallet, getCasinoUserStats } from "./discord/casino-store.js";
-import { buildPlayerProfileEmbed, type PlayerProfileCardData } from "./discord/player-profile.js";
+import { buildPlayerProfileEmbed } from "./discord/player-profile.js";
 import {
   handleProfileCosmeticSlashCommand,
   handleProfilePrefixSubcommand,
@@ -42,7 +41,7 @@ import { getStoreStats, setBrandApproval, addBrandToStore, removeBrandFromStore 
 import { loadDynamicBrands } from "./discord/logo-brands";
 import { startLogoTestingJob, isTestingRunning, getTestingProgress } from "./lib/logo-tester";
 import { saveArtist, getMatchingArtists, isKnownArtist, removeArtist, listArtists } from "./discord/artist-cache";
-import { formatLatestNewsAnswer, formatSearchContext, formatSearchSources, type WebSearchResult } from "./lib/web-search.js";
+import { formatSearchContext, formatSearchSources, type WebSearchResult } from "./lib/web-search.js";
 import { COMPLIMENTS, COMPLIMENTS_FR, COMPLIMENTS_ES, COMPLIMENTS_DE, COMPLIMENTS_PT, COMPLIMENTS_IT, COMPLIMENTS_JA, COMPLIMENTS_NL, COMPLIMENTS_RU, COMPLIMENTS_PL, COMPLIMENTS_TR, JOKES, JOKES_FR, JOKES_ES, JOKES_DE, JOKES_PT, JOKES_IT, JOKES_JA, JOKES_NL, JOKES_RU, JOKES_PL, JOKES_TR, ENCOURAGEMENTS, ENCOURAGEMENTS_FR, ENCOURAGEMENTS_ES, ENCOURAGEMENTS_DE, ENCOURAGEMENTS_PT, ENCOURAGEMENTS_IT, ENCOURAGEMENTS_JA, ENCOURAGEMENTS_NL, ENCOURAGEMENTS_RU, ENCOURAGEMENTS_PL, ENCOURAGEMENTS_TR, EIGHT_BALL_RESPONSES, EIGHT_BALL_RESPONSES_FR, EIGHT_BALL_RESPONSES_ES, EIGHT_BALL_RESPONSES_DE, EIGHT_BALL_RESPONSES_PT, EIGHT_BALL_RESPONSES_IT, EIGHT_BALL_RESPONSES_JA, EIGHT_BALL_RESPONSES_NL, EIGHT_BALL_RESPONSES_RU, EIGHT_BALL_RESPONSES_PL, EIGHT_BALL_RESPONSES_TR, HUGS, HUGS_FR, HUGS_ES, HUGS_DE, HUGS_PT, HUGS_IT, HUGS_JA, HUGS_NL, HUGS_RU, HUGS_PL, HUGS_TR, MUSIC_PROMPT_EXAMPLES, getRandom, parseLanguage } from "./discord/responses.js";
 import { type HelpLanguage, resolveTopicKey, sendHelpTopic, sendHelpPaginator, sendSetupGuide, sendAdminGuide, setFavoriteCommandRunner } from "./discord/help-builders.js";
 import { createSlashMessageAdapter, replyToSlash } from "./discord/slash-message-adapter.js";
@@ -50,7 +49,6 @@ import { handleDefine } from "./discord/define.js";
 import { handleQrCreate, handleQrRead } from "./discord/qrcode.js";
 import { startEcho, stopEcho, toggleEcho, processEchoMessage } from "./discord/echo.js";
 import { handlePokemon } from "./discord/pokemon.js";
-import { buildLanguageGuardPrompt, resolveAiResponseLanguage } from "./discord/ai-language-guard.js";
 import { sendGeneratedImage } from "./discord/image-command.js";
 import { configuredImageProviders } from "./discord/image-provider.js";
 import { isSelfPhotoRequest, sendFictionalAssistantPhoto } from "./discord/persona-images.js";
@@ -72,8 +70,7 @@ import {
 import { getConsent, requireConsent } from "./discord/ai-consent.js";
 import { isFeatureEnabled } from "./bootstrap/feature-flags.js";
 import { getGuildFeatures } from "./lib/features-store.js";
-import { getAiPromptContext, handleExplicitMemoryRequest } from "./discord/ai-memory.js";
-import { AI_INTERACTION_BOUNDARIES } from "./discord/ai-interaction-boundaries.js";
+import { handleExplicitMemoryRequest } from "./discord/ai-memory.js";
 import {
   handleAiPersonaNaturalMessage,
   getPersonaRequestScope,
@@ -82,30 +79,22 @@ import {
 import { moderateMentionedMessage, wasPlayfullyProvoked } from "./discord/ai-moderation.js";
 import { normalizeResearchAnswer } from "./discord/ai-answer-format.js";
 import {
-  buildVerifiedResearchChart, buildUserProvidedChart, buildUserProvidedLinkChart,
+  buildUserProvidedChart, buildUserProvidedLinkChart,
   cancelResearchChartMeasureSelection, completeResearchChartMeasureSelection,
-  removeResearchChartMeasureQuestion, researchChartAnswer, researchChartMeasureCopy,
+  removeResearchChartMeasureQuestion, researchChartMeasureCopy,
   researchChartAvailableMeasureQuestion, researchChartNotice,
 } from "./discord/research-charts.js";
 import { chartUrlsInText, fetchUserChartUrlEvidence } from "./discord/chart-url-import.js";
 import {
-  cancelResearchChartInputPrompt, chartInputFallbackCopy, createResearchChartInputPrompt, isUserProvidedChartRequest,
+  createResearchChartInputPrompt, isUserProvidedChartRequest,
   openResearchChartInputModal, submitResearchChartInput,
 } from "./discord/research-chart-input.js";
 import { isExplicitResearchChartRequest, isUnlicensedMarketDataRequest } from "./lib/research-chart-intent.js";
 import {
-  chartContextPrompt, getChartContextFromReply, getRecentChartFollowUpContext, registerChart, rememberChartMessage,
-  type ActiveChartContext,
-} from "./discord/ai-chart-context.js";
+  chartContextPrompt, getChartContextFromReply, getRecentChartFollowUpContext, registerChart, } from "./discord/ai-chart-context.js";
 import {
-  RELEASE_CHRONOLOGY_GUIDANCE, verifiedCurrentGameOverviewAnswer,
-} from "./discord/ai-research-policy.js";
-import { attachAnswerDetailsCollector, buildAnswerDetailsRow, generateAnswerDetails, shouldOfferAnswerDetails } from "./discord/ai-answer-details.js";
-import {
-  createResearchChartMeasureRows, createSearchSourceButton, getSearchSources, sourcesForDisplay,
-} from "./discord/ai-research-sources.js";
-import { FACTUAL_ACCURACY_GUIDANCE } from "./discord/ai-completion-quality.js";
-import { buildBotCommandContext } from "./discord/ai-command-context.js";
+  createResearchChartMeasureRows, getSearchSources, } from "./discord/ai-research-sources.js";
+import { verifiedCurrentGameOverviewAnswer } from "./discord/ai-research-policy.js";
 import { handleAiActionRequest } from "./discord/ai-actions.js";
 import { handleAiActionPlanRequest } from "./discord/ai-action-plan.js";
 import {
@@ -118,40 +107,35 @@ import { commandSafety } from "./discord/ai-command-intent.js";
 import { hasAiCommandParameterReply, type CommandOptions } from "./discord/ai-command-dispatch.js";
 import { canUsePendingSearch } from "./discord/radio.js";
 import { createReliableCompletion } from "./discord/ai-reliable-completion.js";
-import { buildWritingHelpMessages } from "./discord/ai-writing-help.js";
-import { classifyAmbiguousTextIntent } from "./discord/ai-text-intent-classifier.js";
-import { createGroqTextProviderPool, GroqPoolUnavailableError, groqCooldownMs } from "./discord/groq-text-provider-pool.js";
+import { createGroqTextProviderPool } from "./discord/groq-text-provider-pool.js";
 import {
   AiInFlightRequestRegistry,
   aiInFlightNotice,
   type AiInFlightRequestIdentity,
 } from "./discord/ai-inflight-requests.js";
-import { registerAiFeedback, trackAiReplies } from "./discord/ai-feedback.js";
+import { registerAiFeedback } from "./discord/ai-feedback.js";
 import { classifyUnansweredTopic, recordOwnerLearningGap } from "./discord/ai-owner-learning.js";
 import { rememberCollectiveTurn } from "./discord/ai-collective-memory.js";
 import { startTechnicianDigest } from "./discord/technician-digest.js";
 import {
   creatorIdentityAcknowledgementReply, isReportedBotSexualizedInsult, shouldSkipConversation, stripBotMention,
-  prependReportedInsultPing, removeCasualEmDashes, uniqueReportedInsultMentionTarget,
+  uniqueReportedInsultMentionTarget,
 } from "./discord/ai-conversation-policy.js";
 import { buildSpeakerContext, clarifyMentionedRecipient, currentUserTurn } from "./discord/ai-speaker-context.js";
 import { rememberConversationTurn } from "./discord/ai-conversation-memory.js";
 import { hasPlayfulGrudge } from "./discord/ai-banter-memory.js";
 import { researchForTurn } from "./discord/ai-research-service.js";
 import { createResearchRetryPlanner } from "./discord/ai-research-retry.js";
-import { travelResearchFooter, travelResearchKind } from "./discord/ai-travel-research.js";
-import { isFactualCorrection } from "./discord/ai-correction-policy.js";
 import { multiplicationTableReply, simpleArithmeticReply } from "./discord/ai-calculator.js";
 import { getRandomFrenchVoiceGreeting } from "./discord/voice-greeting-cache.js";
 import { createFirstAudibleLatencyRecorder } from "./lib/voice-latency.js";
 import { handleCorrectionChoice } from "./discord/ai-corrections.js";
 import {
-  buildResearchQuery, classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, currentTimeAnswer,
+  classifyAiMessage, creatorClaimAcknowledgementReply, currentTimeAnswer,
   directCapabilitiesAnswer, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
-  directIdentityAnswer, isBotOpinionQuestion, isCurrentGameOverviewRequest, isLatestNewsRequest, isRecipeRequest, isWeatherRequest,
-  isAmbiguousWritingResearchRequest, isExplicitlyUncertainAnswer, isWritingHelpRequest, needsFallbackWebResearch,
-  requestedTimePlace, resolveTimeZone, type AiRoute,
-} from "./discord/ai-router.js";
+  directIdentityAnswer, isCurrentGameOverviewRequest, isLatestNewsRequest, isWeatherRequest,
+  isExplicitlyUncertainAnswer, isWritingHelpRequest, needsFallbackWebResearch,
+  requestedTimePlace, resolveTimeZone, } from "./discord/ai-router.js";
 import { classifyMultiIntentQuestion } from "./discord/ai-multi-intent.js";
 import { isPotentialMixedRequest, resolveMixedRequestWithGemini } from "./discord/ai-gemini-multi-intent.js";
 import { handlePublicTransportRequest } from "./discord/public-transport.js";
@@ -167,7 +151,6 @@ import { handleBlindtestButton, handleBlindtestMessage } from "./discord/blindte
 import { handleMgButton } from "./discord/milliongame.js";
 import { startShellGame, handleShellGameButton, showShellGameStats, handleAnimationTest } from "./discord/shellgame.js";
 import { handleCasinoButton, handleCasinoCommand } from "./discord/casino.js";
-import { getVirtualTipPromptContext } from "./discord/casino-tip-memory.js";
 import { handleAiMessageAnalysis } from "./discord/ai-message-analysis.js";
 import { handleMessageLookupConsentReply, handleMessageLookupRequest } from "./discord/ai-message-retrieval.js";
 import { handleDirectMessageRequest, handleVoiceDirectMessageRequest } from "./discord/direct-message-request.js";
@@ -194,744 +177,41 @@ import {
 } from "./discord/module-technician.js";
 import { moduleFallbackMessage, runModuleWithFallback } from "./discord/module-fallback.js";
 import { MessageEventDeduper } from "./discord/message-event-dedupe.js";
-import { sendReplySequence } from "./discord/ai-reply-sequence.js";
 import { buildCryptoPaperEmbed, cryptoPaperSimulator, getKrakenQuote, isCryptoAsset } from "./discord/crypto-simulator.js";
 import { buildCrossoverBacktestEmbed, CRYPTO_STRATEGY, getBinanceHourlyCandles, runSmaCrossoverBacktest } from "./discord/crypto-strategy.js";
 import {
   buildCryptoPaperAutopilotEmbed, cryptoPaperAutopilot, startCryptoPaperAutopilotScheduler,
 } from "./discord/crypto-paper-autopilot.js";
 import { binanceLiveConnection } from "./discord/binance-live-connection.js";
-import { DISCORD_OWNER_ID, isBotOwner } from "./discord/owner.js";
+import { isBotOwner } from "./discord/owner.js";
 import { handleCustomCommandManagement, handleNaturalCustomCommandRequest, runCustomCommand } from "./discord/custom-commands.js";
 import { handleNaturalServerAdminRequest, handleServerAdminDmCommand } from "./discord/server-admin-dm.js";
 import { openOwnerPanel } from "./discord/owner-panel.js";
+import { loadPlayerProfileCardData } from "./discord/player-profile-card-data.js";
 import {
-  buildOwnerAiPreferenceGuidance,
-  canUseOwnerKnowledgeForQuestion,
-  deliverOwnerKnowledgeAnswer,
-  findMatchingOwnerKnowledgeEntry,
-  loadOwnerKnowledgeData,
-} from "./discord/ai-owner-knowledge.js";
+  addToHistory, buildMessageResearchQuery, consumeTimeFollowUp, conversationKey,
+  getAiHistory, getAiResponseLanguage, pendingVoiceAgendaClarifications,
+  recentHistoryForModel, rememberTimeRequest, rememberVoiceConversationTurn,
+  voiceConversationLastTurn,
+} from "./discord/ai-conversation-history.js";
+import { describeAiMessageRequest, isBotMentioned } from "./discord/ai-message-request.js";
+import {
+  buildAiSystemPrompt, isPornographicSiteListRequest, PORNOGRAPHIC_SITE_REFUSAL,
+} from "./discord/ai-system-prompt.js";
+import { buildWebsiteMessage, WEBSITE_SECTIONS } from "./discord/website-message.js";
+import {
+  buildMemberMemoryContext, replyIfMarketDataIsUnlicensed, replyWithAiAnswer,
+  replyWithCompactWritingHelp, replyWithDeterministicResearchChart, replyWithLatestNews,
+  reportAiQuestionFailure, resolveAmbiguousTextRoute, tryOwnerKnowledgeResponse,
+} from "./discord/ai-reply-helpers.js";
 
 
-// ── Conversation history ──────────────────────────────────────────────────────
-
-type ChatMessage = {
-  role: "user" | "assistant";
-  content: string;
-};
-
-const conversationHistory = new Map<string, ChatMessage[]>();
-const lastResearchQueries = new Map<string, { query: string; timestamp: number }>();
-const voiceConversationLastTurn = new Map<string, number>();
-const pendingVoiceAgendaClarifications = new Map<string, { requestText: string; expiresAt: number }>();
-const MAX_HISTORY = 40;
-const MAX_AI_HISTORY_CHARS = 16_000;
-const RESEARCH_FOLLOW_UP_TTL_MS = 5 * 60 * 1000;
-const pendingTimeRequests = new Map<string, number>();
-const TIME_FOLLOW_UP_TTL_MS = 5 * 60 * 1000;
-
-async function loadPlayerProfileCardData(
-  user: User,
-  member: GuildMember | null,
-  guildId: string | null,
-  guildName: string | null,
-): Promise<PlayerProfileCardData> {
-  const language = getEffectiveLanguage(guildId, user.id);
-  let profileVisibility = { quests: false, games: false };
-  try {
-    profileVisibility = await getUserProfileVisibility(user.id);
-  } catch (err) {
-    logger.warn({ err, guildId }, "Could not load profile visibility for a private cosmetic preview");
-  }
-
-  let casino = null;
-  let casinoStatsState: PlayerProfileCardData["casinoStatsState"] = "no-server";
-  if (guildId) {
-    try {
-      casino = await getCasinoUserStats(guildId, user.id);
-      casinoStatsState = "available";
-    } catch (err) {
-      logger.warn({ err, guildId }, "Could not load game stats for a private cosmetic preview");
-      casinoStatsState = "unavailable";
-    }
-  }
-
-  return {
-    displayName: member?.displayName ?? user.username,
-    avatarUrl: user.displayAvatarURL({ size: 512 }),
-    language,
-    languageLabel: USER_LANG_LABELS[language] ?? "🇬🇧 English",
-    isSelf: true,
-    accountCreatedAt: user.createdAt,
-    guildJoinedAt: member?.joinedAt ?? null,
-    guildName,
-    roleColor: member?.displayColor,
-    quests: getUserQuestData(user.id),
-    casino,
-    casinoStatsState,
-    profileVisibility,
-  };
-}
-
-function timeRequestKey(message: Message): string {
-  return message.author.id;
-}
-
-function rememberTimeRequest(message: Message): void {
-  pendingTimeRequests.set(timeRequestKey(message), Date.now() + TIME_FOLLOW_UP_TTL_MS);
-}
-
-async function consumeTimeFollowUp(message: Message, text: string): Promise<string | null> {
-  const key = timeRequestKey(message);
-  const expiresAt = pendingTimeRequests.get(key);
-  if (!expiresAt) return null;
-  if (expiresAt < Date.now()) {
-    pendingTimeRequests.delete(key);
-    return null;
-  }
-
-  const place = requestedTimePlace(text);
-  if (!place) return null;
-  pendingTimeRequests.delete(key);
-  const timezone = resolveTimeZone(place);
-  if (timezone) await saveAiTimezone(message.author.id, place, timezone);
-  return currentTimeAnswer(text, place, getEffectiveLanguage(message.guildId, message.author.id));
-}
-
-function getHistory(channelId: string): ChatMessage[] {
-  if (!conversationHistory.has(channelId)) conversationHistory.set(channelId, []);
-  return conversationHistory.get(channelId)!;
-}
-
-function conversationKey(message: Message): string {
-  return `${message.channelId}:${message.author.id}`;
-}
-
-function rememberVoiceConversationTurn(key: string): void {
-  const now = Date.now();
-  voiceConversationLastTurn.set(key, now);
-  if (voiceConversationLastTurn.size <= 1_000) return;
-  for (const [conversation, lastTurnAt] of voiceConversationLastTurn) {
-    if (!isVoiceConversationFollowUp(lastTurnAt, now)) voiceConversationLastTurn.delete(conversation);
-  }
-  while (voiceConversationLastTurn.size > 1_000) {
-    const oldestKey = voiceConversationLastTurn.keys().next().value as string | undefined;
-    if (!oldestKey) break;
-    voiceConversationLastTurn.delete(oldestKey);
-  }
-}
-
-function getAiResponseLanguage(
-  userId: string,
-  text: string,
-  fallback: ReturnType<typeof getEffectiveLanguage>,
-): ReturnType<typeof getEffectiveLanguage> {
-  return resolveAiResponseLanguage(text, getUserLangOverride(userId), fallback);
-}
-
-function getAiHistory(channelId: string): ChatMessage[] {
-  const history = getHistory(channelId);
-  let usedChars = 0;
-  const bounded: ChatMessage[] = [];
-
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const item = history[index]!;
-    const remaining = MAX_AI_HISTORY_CHARS - usedChars;
-    if (remaining <= 0) break;
-    const content = item.content.slice(-remaining);
-    bounded.unshift({ role: item.role, content });
-    usedChars += content.length;
-  }
-
-  return bounded;
-}
-
-function addToHistory(channelId: string, role: "user" | "assistant", content: string): void {
-  const history = getHistory(channelId);
-  history.push({ role, content });
-  if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
-}
-
-const MODEL_HISTORY_MAX_TURNS = 12;
-const MODEL_HISTORY_MAX_CHARS = 5_000;
-const MODEL_OLDER_ASSISTANT_MAX_CHARS = 700;
-
-/** Keep recent context compact for Groq TPM limits while preserving full local history for lookbacks. */
-function recentHistoryForModel(history: ChatMessage[]): ChatMessage[] {
-  if (history.length <= 1) return history;
-  const recent = history.slice(-MODEL_HISTORY_MAX_TURNS);
-  const lastIndex = recent.length - 1;
-  const selected: ChatMessage[] = [];
-  let totalChars = 0;
-  for (let index = lastIndex; index >= 0; index -= 1) {
-    const entry = recent[index]!;
-    const isLatest = index === lastIndex;
-    const content = !isLatest && entry.role === "assistant" && entry.content.length > MODEL_OLDER_ASSISTANT_MAX_CHARS
-      ? `${entry.content.slice(0, MODEL_OLDER_ASSISTANT_MAX_CHARS - 1)}…`
-      : entry.content;
-    if (!isLatest && totalChars + content.length > MODEL_HISTORY_MAX_CHARS) break;
-    selected.unshift({ role: entry.role, content });
-    totalChars += content.length;
-  }
-  return selected;
-}
-
-function latestPreviousUserTurn(channelId: string, currentText: string): string {
-  let skippedCurrent = false;
-  const history = getHistory(channelId);
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const item = history[index]!;
-    if (item.role !== "user") continue;
-    let text = item.content;
-    try {
-      const parsed = JSON.parse(item.content);
-      if (typeof parsed?.text === "string") text = parsed.text;
-    } catch { /* Older history entries contain plain text. */ }
-    if (!skippedCurrent && text.trim() === currentText.trim()) {
-      skippedCurrent = true;
-      continue;
-    }
-    return text;
-  }
-  return "";
-}
-
-function buildMessageResearchQuery(message: Message, text: string): string {
-  if (isFactualCorrection(text)) return text;
-  text = text.replace(/<@!?\d+>/g, "[Discord member]");
-  const key = `${message.channelId}:${message.author.id}`;
-  if (isCurrentGameOverviewRequest(text)) {
-    const query = "GTA 6 Rockstar official release date platforms";
-    lastResearchQueries.set(key, { query, timestamp: Date.now() });
-    return query;
-  }
-  const previous = lastResearchQueries.get(key);
-  const previousQuery = previous && Date.now() - previous.timestamp <= RESEARCH_FOLLOW_UP_TTL_MS
-    ? previous.query
-    : "";
-  const previousUserTurn = latestPreviousUserTurn(conversationKey(message), text);
-  const query = buildResearchQuery(text, previousUserTurn || previousQuery);
-  lastResearchQueries.set(key, { query, timestamp: Date.now() });
-  return query;
-}
-
-function isBotMentioned(message: Message, botId: string): boolean {
-  if (message.mentions.users.has(botId)) return true;
-  return new RegExp(`<@!?${botId}>`).test(message.content);
-}
+// ── Conversation helpers kept with the bot entry point ─────────────────────
 
 function stripMentions(content: string): string {
   return stripBotMention(content, _botClient?.user?.id);
 }
 
-interface AiMessageRequestDescriptor {
-  surface: string;
-  text: string;
-  traceMode: AiRequestTraceMode;
-  personaAware: boolean;
-}
-
-function describeAiMessageRequest(
-  message: Message,
-  botId: string,
-  prefix: string,
-): AiMessageRequestDescriptor | null {
-  const content = message.content.trimStart();
-  if (content.startsWith(prefix)) {
-    const command = content.slice(prefix.length).trim().split(/\s+/, 1)[0]?.toLowerCase();
-    if (!isMessageAiCommand(command)) return null;
-    return {
-      surface: `command:${command}`,
-      text: content.slice(prefix.length).trim(),
-      traceMode: message.channel.type === ChannelType.DM ? "dm" : "command",
-      personaAware: false,
-    };
-  }
-  if (message.channel.type === ChannelType.DM) {
-    return { surface: "dm", text: content, traceMode: "dm", personaAware: true };
-  }
-  if (botId && isBotMentioned(message, botId)) {
-    return {
-      surface: "mention",
-      text: stripBotMention(content, botId),
-      traceMode: "mention",
-      personaAware: true,
-    };
-  }
-  if (hasAiCommandParameterReply(message)) {
-    return { surface: "parameter-reply", text: content, traceMode: "command", personaAware: false };
-  }
-  return null;
-}
-
-function isPornographicSiteListRequest(text: string): boolean {
-  const normalized = text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-  const adultContent = /\b(?:pornographique?s?|porno|porn|adultes?|nsfw|x-rated)\b/.test(normalized);
-  const siteRequest = /\b(?:site?s?|plateforme?s?|liens?|pages?)\b/.test(normalized);
-  const listRequest = /\b(?:liste|list|classement|top|plus connus?|plus populaires?|connus?|populaires?|meilleurs?|noms?|recommande?s?|recommandations?)\b/.test(normalized);
-  return adultContent && siteRequest && (listRequest || /\b(?:quels?|quel(?:s)?|donne(?:-moi)?|fournis?|chercher?|recherche?r?|trouve?r?)\b/.test(normalized));
-}
-
-const PORNOGRAPHIC_SITE_REFUSAL =
-  "Je ne peux pas fournir de liste, de classement, de noms ou de liens vers des sites pornographiques. " +
-  "Je peux toutefois aider avec des informations générales sur la sexualité, le consentement, la sécurité en ligne ou la confidentialité.";
-
-const AI_IDENTITY_INSTRUCTIONS =
-  AI_INTERACTION_BOUNDARIES + " " +
-  "Your name is MaximeGPT, a Discord bot created and developed by Maxime, also known as Maxim3kun. " +
-  "If asked who created or developed you, name Maxime (Maxim3kun). Never claim OpenAI created or developed this Discord bot; an AI model provider is not the bot's creator. " +
-  "MaximeGPT represents Maxim3kun's stated casual preference. This is his preference, not a claim that the AI has human feelings. " +
-  CREATOR_PREFERENCE_GUIDANCE + " Never invent a crush, romantic history, or private relationship with a specific server member. " +
-  "Recognize people only from the current message, visible Discord identity context, or the current author's own consented memory. Never expose a member's private memory to another person, imply you saw other server conversations, or pretend to know everyone in a server. " +
-  "Use recent channel messages when supplied to understand what the current speaker is referring to, including jokes and teasing. If the context clearly shows a playful tease such as calling you 'homophobe' after a neutral preference, respond lightly instead of issuing a formal apology or demanding an explanation. Do not assume a serious accusation is a joke when context does not support that. " +
-  "When the public server member directory is supplied for an explicit question, use it only for names and visible roles; do not infer a member's personality, opinions, or relationship from that directory. " +
-  "Describe only capabilities supported by the application: conversational AI, web search when routed for current information, quizzes and mini-games, quests, voice features, radio and YouTube audio, and optional Suno music generation. " +
-  "Server admins can configure settings such as prefix, language, welcome messages, and scheduled messages. Do not claim you can assign roles, ban, kick, or mute members on request. " +
-  "Some features require permissions or configuration. Never invent commands or features; if unsure, direct users to the server's help command using its configured prefix. ";
-
-const WEB_RESEARCH_ANSWER_INSTRUCTIONS =
-  "When web research is provided, answer the user's actual goal rather than summarizing the search results. Answer in the user's language and start with the answer, not a heading or preamble. " +
-  "Use the shortest complete answer to limit token use; for a simple question, usually answer in 1 or 2 short sentences. Do not repeat the question, add a long introduction or recap, or include unsolicited suggestions. For complex requests, include only the details and caveats needed to answer accurately; expand when asked, with no arbitrary word count. For latest-news requests, report only the most relevant, specific stories, usually 1 to 3 short items, and never pad the answer to reach a fixed count. " +
-  "Do not use Markdown tables, pipe characters, or HTML line breaks. Use plain paragraphs or at most 3 brief bullets. Do not list search engines or repeat source names; the clearly labelled Sources button provides links, dates and short excerpts. Never refer to sources by number or use parenthetical labels such as '(source 2)' in the answer. " +
-  "For news, every item must be a specific event supported by an article page. Never present a newspaper, publisher, search engine, homepage, or general news section (for example, 20 Minutes or Google News) as a news story. Skip generic landing pages and vague summaries. If no specific current story can be verified, say so instead of filling the answer. " +
-  "Never call a story 'today's' or 'latest' based only on its search position; use publication dates only when the supplied source metadata confirms them. If dates are missing, avoid date claims. " +
-  "For ambiguous names, do not default to the most famous meaning. Briefly distinguish meanings supported by the results, including an app or product when found, and ask one short clarification if the intended meaning is still unclear. " +
-  "For practical requests such as tutorials, recommendations, or how-to questions, choose the clearest and most reliable answer from the evidence and give it directly in a useful format. " +
-  "For a recipe, give one concise option with quantities and a few short steps; omit introductions, alternatives, and extra tips unless requested. " +
-  "Do not start with a list of websites, do not repeat search snippets, and do not mention site names unless the user asks for sources. " +
-  "If several sources agree, combine their useful details instead of presenting them separately; if they conflict, explain the relevant difference briefly. " +
-  "For video games and upcoming releases, distinguish official confirmed details from leaks and rumors. Never present rumors as facts; for release dates and platforms, rely on publisher sources when available and say when the provided evidence does not confirm them. Do not use Wikipedia or another general secondary source as confirmation when a publisher directly confirms the current release or platform. Multiple pages from one publisher are not independent sources. " +
-  `${RELEASE_CHRONOLOGY_GUIDANCE} ` +
-  "For a cooking request, prioritize one concise recipe with quantities and only the essential cooking time or temperature; skip serving advice and recipe background unless asked. " +
-  "Never use the non-French word 'adultique'; in French, say 'pornographique' or 'contenu pour adultes'. " +
-  "For requests to find, list, rank, or recommend pornographic websites, do not search, name, link, or rank any site; give a brief refusal instead. ";
-
-function buildAiSystemPrompt(
-  userText: string,
-  routeIntent: string,
-  webContext: string,
-  memoryContext = "",
-  timeContext = "",
-  language: "en" | "fr" | "es" | "de" | "pt" | "it" | "ja" | "nl" | "ru" | "pl" | "tr" = "en",
-  prefix = "!",
-  ownerPreferenceGuidance = "",
-  voiceInterruption = false,
-  voiceInput = false,
-): string {
-  const languageGuard = buildLanguageGuardPrompt(language);
-  const research = webContext
-    ? `\n\n${WEB_RESEARCH_ANSWER_INSTRUCTIONS}\nWeb research results:\n${webContext}`
-    : "";
-  const time = timeContext
-    ? `\n\nDeterministic time result for this request (use it and do not recalculate it):\n${timeContext}`
-    : "";
-  const ownerStyle = ownerPreferenceGuidance ? `\n\n${ownerPreferenceGuidance}` : "";
-  const botOpinionGuidance = isBotOpinionQuestion(userText)
-    ? "\n\nSelf-reference: the user is asking you what you think of MaximeGPT or the Discord bot. Understand that as a question about yourself unless they clearly name another bot. Answer in the first person with a brief, candid opinion grounded in capabilities and limitations you actually know; do not give a generic bot description or claim human feelings."
-    : "";
-  const recipeStyle = isRecipeRequest(userText)
-    ? "\n\nRecipe request: give one simple recipe with a short ingredients list and at most three concise steps. Include quantities and essential cooking time/temperature. No preamble, variations, background, or unsolicited tips. Keep this part compact unless the user asks for detail, and still answer any other request in the message."
-    : "";
-  const abbreviationGuidance = language === "fr" && /\b(?:\d+\s*(?:m|min|mins)\b|min\b|mins\b|rappelle|agenda|minuteur|timer|dans\b|avant\b|apr[eè]s\b)/i.test(userText)
-    ? "\n\nCompréhension du français oral et abrégé : après un nombre, « min », « mins » ou « m » peut vouloir dire minutes, surtout avec « dans », « avant », « après », « rappelle » ou « agenda ». Développe les abréviations selon le contexte sans changer le sens; « minimum » et « minuscule » ne sont pas des minutes. Si une abréviation reste réellement ambiguë et change l’action, demande une précision."
-    : "";
-  const interruptionStyle =
-    (voiceInterruption
-      ? "\n\nThe user interrupted your spoken reply. Treat this as normal: briefly acknowledge the change when natural, then answer their new words. Do not complain or apologize automatically. Treat corrections as authoritative and do not resume the cut-off answer unless asked."
-      : "") +
-    (voiceInput
-      ? "\n\nVoice answer: start with the answer and use at most two short sentences unless the user asks for detail. Avoid a preamble; speak naturally."
-      : "");
-
-  return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
-${FACTUAL_ACCURACY_GUIDANCE}${botOpinionGuidance}
-${buildBotCommandContext(userText, language, prefix)}
-Talk like a natural, sharp Discord companion, not a stiff assistant. Skip robotic acknowledgements like "Oui, je vois bien…" or "Bien sûr, voici…". Match the user's energy and adapt length to the message: 1 punchy sentence for casual banter or short remarks, 2–4 direct sentences for practical questions, and clear structure when detail is requested. Use emojis sparingly; prefer plain text or brief bullets, no Markdown tables unless asked. Answer every part of the message, including multiple questions joined by "and"/"et". Route: "${routeIntent}".
-Stay grounded: never invent facts, actions, memories, or links; never claim you searched the web or ran a Discord action unless the application confirms it; say clearly when unsure. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}${abbreviationGuidance}${interruptionStyle}`;
-}
-
-async function buildMemberMemoryContext(message: Message, currentText: string): Promise<string> {
-  const [personalMemory, tipMemory] = await Promise.all([
-    getAiPromptContext(message.guildId, message.author.id),
-    getVirtualTipPromptContext(message.author.id, currentText),
-  ]);
-  return [personalMemory, tipMemory].filter(Boolean).join("\n");
-}
-
-async function tryOwnerKnowledgeResponse(
-  message: Message,
-  prompt: string,
-  route: ReturnType<typeof classifyAiMessage>,
-  isMixed: boolean,
-  language: UserLang,
-): Promise<{ handled: boolean; preferenceGuidance: string }> {
-  const stored = await loadOwnerKnowledgeData(DISCORD_OWNER_ID);
-  if (!stored.available) return { handled: false, preferenceGuidance: "" };
-  const preferenceGuidance = buildOwnerAiPreferenceGuidance(stored.data.aiPreferences);
-  const eligible = canUseOwnerKnowledgeForQuestion({
-    routeIntent: route.intent,
-    needsResearch: route.needsResearch,
-    isMixed,
-    isTopList: isTopListQuery(prompt),
-    isWeather: isWeatherRequest(prompt),
-  }) && !commandSafety(prompt) && !isFactualCorrection(prompt);
-  if (!eligible) return { handled: false, preferenceGuidance };
-
-  const entry = findMatchingOwnerKnowledgeEntry(stripMentions(prompt), stored.data.entries);
-  if (!entry) return { handled: false, preferenceGuidance };
-  await deliverOwnerKnowledgeAnswer(message, entry, language);
-  return { handled: true, preferenceGuidance };
-}
-
-// Search results are kept briefly so the public AI answer stays compact. The
-// user can open them privately with the 🔎 button instead of filling the
-// channel with links on every researched answer.
-async function replyWithAiAnswer(
-  message: Message,
-  answer: string,
-  webResults: WebSearchResult[],
-  travelQuery?: string,
-  language: UserLang = "en",
-  detailsContext?: {
-    openai: OpenAI;
-    messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
-    prompt: string;
-    evidence: WebSearchResult[];
-    verifiedCalculations: unknown[];
-    verifiedFacts: string[];
-    verifiedTextEvidence?: boolean;
-  },
-  explicitMentionUserId?: string,
-  chartContextToCarry?: ActiveChartContext,
-): Promise<void> {
-  const chartPrompt = detailsContext?.prompt ?? travelQuery ?? "";
-  let chartAttachment: AttachmentBuilder | undefined;
-  let chartDataContext: import("./discord/research-charts.js").ResearchChartDataContext | undefined;
-  let chartInputPrompt: ReturnType<typeof createResearchChartInputPrompt> | null = null;
-  let chartInputSentToDm = false;
-  let chartStatus: "market-data-unlicensed" | "no-verified-table" | "render-failed" | "needs-measure" | "ready" | "not-requested" = "not-requested";
-  let chartMeasureRows: ReturnType<typeof createResearchChartMeasureRows> = [];
-  if (chartPrompt) {
-    try {
-      const chartSources = detailsContext?.evidence ?? webResults;
-      const chart = await buildVerifiedResearchChart(chartPrompt, chartSources, language, new Date(), message.author.id);
-      chartStatus = chart.status;
-      if (chart.status === "ready") {
-        chartDataContext = chart.dataContext;
-        chartAttachment = new AttachmentBuilder(chart.buffer, {
-          name: chart.fileName,
-          description: chart.altText,
-        });
-      } else if (chart.status === "needs-measure") {
-        chartMeasureRows = createResearchChartMeasureRows(chart.selectionId, chart.measures, language);
-      }
-    } catch (error) {
-      chartStatus = "render-failed";
-      logger.warn({ err: error, messageId: message.id }, "Verified research chart could not be rendered");
-    }
-  }
-  if (chartStatus === "no-verified-table" && isExplicitResearchChartRequest(chartPrompt)) {
-    const inputPrompt = createResearchChartInputPrompt(message.author.id, chartPrompt, language);
-    if (message.channel.type === ChannelType.DM) {
-      chartInputPrompt = inputPrompt;
-    } else {
-      try {
-        await message.author.send({
-          content: `${researchChartNotice(language, "no-verified-table")}\n\n${inputPrompt.content}`,
-          components: inputPrompt.components,
-          allowedMentions: { parse: [] },
-        });
-        chartInputSentToDm = true;
-      } catch (error) {
-        cancelResearchChartInputPrompt(inputPrompt.id);
-        logger.info({ err: error, userId: message.author.id }, "Chart data form could not be sent by DM");
-      }
-    }
-  }
-  let answerForDisplay = researchChartAnswer(
-    answer,
-    chartStatus,
-    language,
-    isExplicitlyUncertainAnswer(answer),
-    detailsContext?.verifiedTextEvidence ?? false,
-  );
-  if (chartInputPrompt) answerForDisplay = `${answerForDisplay}\n\n${chartInputPrompt.content}`;
-  else if (chartStatus === "no-verified-table" && isExplicitResearchChartRequest(chartPrompt)) {
-    answerForDisplay = `${answerForDisplay}\n\n${chartInputFallbackCopy(language, chartInputSentToDm)}`;
-  }
-  const kind = travelQuery ? travelResearchKind(travelQuery) : null;
-  const checkedOn = kind && webResults.length
-    ? new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
-      timeZone: "Europe/Paris", dateStyle: "long",
-    }).format(new Date())
-    : "";
-  const casualAnswer = webResults.length ? answerForDisplay : removeCasualEmDashes(answerForDisplay);
-  const displayAnswer = explicitMentionUserId
-    ? prependReportedInsultPing(casualAnswer, explicitMentionUserId, language)
-    : casualAnswer;
-  const sourcedAnswer = kind && webResults.length
-    ? `${displayAnswer.trim()}${travelResearchFooter(kind, checkedOn, language)}`
-    : displayAnswer;
-  const chunks = sourcedAnswer.match(/[\s\S]{1,2000}/g) ?? [sourcedAnswer];
-  const sourceResults = chartStatus === "market-data-unlicensed"
-    ? []
-    : sourcesForDisplay(webResults, detailsContext?.evidence ?? []);
-  const sourcesButton = createSearchSourceButton(sourceResults, message.author.id, language);
-  const detailsCustomId = chartStatus !== "market-data-unlicensed" && detailsContext && shouldOfferAnswerDetails(detailsContext.prompt, answerForDisplay, detailsContext.evidence.some(result => !!result.content?.trim()))
-    ? `ai_details:${randomUUID()}`
-    : null;
-  const detailsRow = detailsCustomId ? buildAnswerDetailsRow(detailsCustomId, language, sourcesButton) : null;
-  const firstAllowedMentions = explicitMentionUserId
-    ? { users: [explicitMentionUserId], parse: [] as const }
-    : { parse: [] as const };
-  const replyRows = [
-    ...chartMeasureRows,
-    ...(chartInputPrompt?.components ?? []),
-    ...(detailsRow ? [detailsRow] : sourcesButton ? [sourcesButton] : []),
-  ].slice(0, 5);
-  const firstReply = replyRows.length
-    ? { content: chunks[0]!, components: replyRows, ...(chartAttachment ? {} : { flags: ["SuppressEmbeds" as const] }) }
-    : chunks[0]!;
-
-  const payloads: Parameters<typeof message.reply>[0][] = [
-    typeof firstReply === "string"
-      ? {
-          content: firstReply,
-          ...(chartAttachment ? { files: [chartAttachment] } : {}),
-          allowedMentions: firstAllowedMentions,
-        }
-      : {
-          ...firstReply,
-          ...(chartAttachment ? { files: [chartAttachment] } : {}),
-          allowedMentions: firstAllowedMentions,
-        },
-    ...chunks.slice(1).map((chunk) => ({
-      content: chunk,
-      ...(webResults.length ? { flags: ["SuppressEmbeds" as const] } : {}),
-      allowedMentions: { parse: [] as const },
-    })),
-  ];
-  const send = (payload: Parameters<typeof message.reply>[0]) => message.reply(payload);
-  const delivery = await measureAiRequestStage("delivery", async () => {
-    const first = await measureAiRequestStage("delivery_initial", () => send(payloads[0]!));
-    const rest = payloads.length > 1
-      ? await measureAiRequestStage(
-        "delivery_followup",
-        () => sendReplySequence(payloads.slice(1), send),
-        result => result.complete ? undefined : { name: "DiscordDeliveryIncomplete" },
-      )
-      : { sent: [], complete: true };
-    return { sent: [first, ...rest.sent], complete: rest.complete };
-  }, result => result.complete ? undefined : { name: "DiscordDeliveryIncomplete" });
-  const replies = delivery.sent;
-  if (!delivery.complete) {
-    logger.warn({ messageId: message.id, deliveredChunks: replies.length, expectedChunks: payloads.length },
-      "AI answer was only partially delivered; suppressing a duplicate fallback reply");
-  }
-  if (chartDataContext && replies.length) {
-    registerChart(replies.map((reply) => reply.id), chartDataContext, message.channelId, message.author.id);
-  } else if (chartContextToCarry && replies.length) {
-    for (const reply of replies) rememberChartMessage(reply.id, chartContextToCarry);
-  }
-  if (detailsCustomId && detailsRow) {
-    try {
-      attachAnswerDetailsCollector(replies[0]!, {
-        customId: detailsCustomId,
-        userId: message.author.id,
-        language,
-        sourceRow: sourcesButton,
-        generate: () => generateAnswerDetails({
-          ...detailsContext!,
-          answer,
-          language,
-          sourceRow: sourcesButton,
-        }),
-      });
-    } catch (error) {
-      logger.warn({ messageId: message.id, error }, "AI answer details button could not be activated");
-    }
-  }
-  await trackAiReplies(replies, "bot", message.content).catch((error) => {
-    logger.warn({ messageId: message.id, error }, "AI answer delivery could not be recorded");
-  });
-}
-
-async function replyWithDeterministicResearchChart(
-  message: Message,
-  prompt: string,
-  webResults: WebSearchResult[],
-  language: UserLang,
-): Promise<void> {
-  // The chart is built from the verified table itself. A second model answer
-  // adds latency and quota use without changing the chart or its notice.
-  await replyWithAiAnswer(message, "", webResults, prompt, language);
-}
-
-async function replyWithCompactWritingHelp(
-  message: Message,
-  prompt: string,
-  openai: OpenAI,
-  language: UserLang,
-): Promise<void> {
-  const response = await createReliableCompletion(openai, {
-    model: "openai/gpt-oss-120b",
-    promptMode: "compact-writing",
-    max_completion_tokens: 180,
-    currentUserText: prompt,
-    responseLanguage: language,
-    messages: buildWritingHelpMessages(prompt),
-  });
-  if (response.intentionallySilent) return;
-  const reply = response.choices[0]?.message?.content?.trim()
-    || (language === "fr"
-      ? "Je n’ai pas réussi à reformuler ce texte. Peux-tu le renvoyer ?"
-      : "I couldn't rephrase that text. Could you send it again?");
-  addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
-  addToHistory(conversationKey(message), "assistant", reply);
-  await replyWithAiAnswer(message, reply, [], undefined, language);
-}
-
-type ResolvedTextRoute = {
-  route: AiRoute;
-  compactWritingRequest: boolean;
-  suppressWebResearch: boolean;
-  suppressActions: boolean;
-};
-
-async function resolveAmbiguousTextRoute(
-  openai: OpenAI | null,
-  text: string,
-  language: UserLang,
-  route: AiRoute,
-  compactWritingRequest: boolean,
-): Promise<ResolvedTextRoute> {
-  if (!openai || !compactWritingRequest || !isAmbiguousWritingResearchRequest(text)) {
-    return { route, compactWritingRequest, suppressWebResearch: false, suppressActions: false };
-  }
-  const category = await classifyAmbiguousTextIntent(openai, text, language);
-  if (category === "research") {
-    return {
-      route: { ...route, intent: "research", needsResearch: true },
-      compactWritingRequest: false,
-      suppressWebResearch: false,
-      suppressActions: true,
-    };
-  }
-  if (category === "general") {
-    return {
-      route: { ...route, intent: "general", needsResearch: false },
-      compactWritingRequest: false,
-      suppressWebResearch: true,
-      suppressActions: true,
-    };
-  }
-  if (category === "writing") {
-    return {
-      route: { ...route, intent: "creative", needsResearch: false },
-      compactWritingRequest: true,
-      suppressWebResearch: true,
-      suppressActions: false,
-    };
-  }
-  return { route, compactWritingRequest, suppressWebResearch: false, suppressActions: false };
-}
-
-async function replyIfMarketDataIsUnlicensed(message: Message, prompt: string, language: UserLang): Promise<boolean> {
-  if (!isUnlicensedMarketDataRequest(prompt)) return false;
-  await message.reply({
-    content: researchChartNotice(language, "market-data-unlicensed"),
-    allowedMentions: { parse: [] },
-  });
-  return true;
-}
-
-async function reportAiQuestionFailure(
-  message: Message,
-  error: unknown,
-  language: UserLang,
-  dependency?: "groq",
-): Promise<void> {
-  try {
-    await reportModuleFailure(message, "ai", error, dependency);
-  } catch (reportError) {
-    logger.warn({ messageId: message.id, reportError }, "AI failure could not be reported to diagnostics");
-  }
-  const retryAfterMs = error instanceof GroqPoolUnavailableError
-    ? error.status === 429 ? error.retryAfterMs : null
-    : error && typeof error === "object" && (error as { status?: unknown }).status === 429
-      ? groqCooldownMs(error)
-      : null;
-  const retryMessage = retryAfterMs !== null
-    ? (() => {
-      const seconds = Math.ceil(retryAfterMs / 1_000);
-      const wait = seconds < 60 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
-      return language === "fr"
-        ? `⏳ Groq limite temporairement cette demande. Réessaie dans environ ${wait}.`
-        : `⏳ Groq temporarily rate-limited this request. Try again in about ${wait}.`;
-    })()
-    : error instanceof GroqPoolUnavailableError
-      ? language === "fr"
-        ? "⚠️ Les clés IA configurées ne sont pas accessibles pour le moment. Réessaie plus tard."
-        : "⚠️ The configured AI keys are unavailable right now. Try again later."
-      : moduleFallbackMessage("ai", language);
-  await measureAiRequestStage("delivery", () => message.reply(retryMessage))
-    .catch(() => null);
-}
-
-async function replyWithLatestNews(
-  message: Message,
-  prompt: string,
-  webResults: WebSearchResult[],
-  language: string,
-): Promise<boolean> {
-  if (!isLatestNewsRequest(prompt)) return false;
-
-  const citedSources = webResults.filter((result) => formatLatestNewsAnswer([result])).slice(0, 3);
-  const answer = formatLatestNewsAnswer(citedSources);
-  if (!answer) {
-    await message.reply(language === "fr"
-      ? "Je n’ai pas trouvé d’articles récents, datés et suffisamment précis pour te présenter de vraies actualités. Essaie avec un sujet ou un pays."
-      : "I couldn't find recent, dated, specific articles to report as real news. Try asking about a topic or country.");
-    return true;
-  }
-
-  addToHistory(conversationKey(message), "assistant", answer);
-  await replyWithAiAnswer(message, answer, citedSources);
-  return true;
-}
-
-// ── Bot entry point ───────────────────────────────────────────────────────────
-
-// ── Website viewer helpers ────────────────────────────────────────────────────
-
-const WEBSITE_URL = "https://www.maximegpt.com/";
-const WEBSITE_SECTIONS = [
-  { label: "Top",    emoji: "🔝", scrollTo: 0    },
-];
-
-function buildWebsiteMessage(sectionIndex: number) {
-  const section = WEBSITE_SECTIONS[sectionIndex]!;
-
-  const embed = new EmbedBuilder()
-    .setTitle(`🌐 MaximeGPT.com ${section.emoji}`)
-    .setURL(WEBSITE_URL)
-    .setDescription("Ouvrir le site avec le bouton ci-dessous. L’aperçu automatique n’est pas affiché : la protection du site peut présenter une vérification de navigateur au lieu de la page.")
-    .setColor(0x5865f2)
-    .setFooter({ text: "Made with ❤️ by Maxime • www.maximeGPT.com" });
-
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setLabel("🌐 Open Site")
-      .setStyle(ButtonStyle.Link)
-      .setURL(WEBSITE_URL),
-  );
-
-  return { embeds: [embed], components: [row] };
-}
 
 let _botClient: Client | null = null;
 export function getBotClient(): Client | null { return _botClient; }
@@ -1305,7 +585,7 @@ export function startBot(): void {
       } else if (!chartContext && !multiIntent && await handlePublicTransportRequest(message, prompt, aiResponseLang)) return;
       const ownerKnowledge = chartContext
         ? { handled: false, preferenceGuidance: "" }
-        : await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang);
+        : await tryOwnerKnowledgeResponse(message, prompt, route, Boolean(multiIntent), aiResponseLang, _botClient?.user?.id);
       if (ownerKnowledge.handled) return;
       addToHistory(conversationKey(message), "user", currentUserTurn(message, prompt));
       const history = getAiHistory(conversationKey(message));
@@ -3232,7 +2512,7 @@ export function startBot(): void {
         await sendFictionalAssistantPhoto(
           message,
           {
-            name: "MaximeGPT3",
+            name: "MaximeGPT4",
             description: "A friendly fictional, gender-neutral AI assistant represented as an approachable adult character, with a warm expression, everyday clothing, and subtle digital details. Do not portray Maxime, the bot's creator, or any real person.",
           },
           imageLanguage,
@@ -3363,7 +2643,7 @@ export function startBot(): void {
         } else if (!chartContext && !multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
         const ownerKnowledge = chartContext
           ? { handled: false, preferenceGuidance: "" }
-          : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
+          : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang, _botClient?.user?.id);
         if (ownerKnowledge.handled) return;
         if (isSendable(message.channel)) await message.channel.sendTyping();
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
@@ -3582,7 +2862,7 @@ export function startBot(): void {
         } else if (!chartContext && !multiIntent && await handlePublicTransportRequest(message, userText, aiResponseLang)) return;
         const ownerKnowledge = chartContext
           ? { handled: false, preferenceGuidance: "" }
-          : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang);
+          : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang, _botClient?.user?.id);
         if (ownerKnowledge.handled) return;
         addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
         const history = getAiHistory(conversationKey(message));

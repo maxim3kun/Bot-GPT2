@@ -1,212 +1,148 @@
-# 🤖 Discord Bot — by Maxime
+# 🤖 MaximeGPT4 — by Maxime
 
-A full-featured Discord bot with fun commands, mini-games, AI chat, music generation, voice, radio streaming, and YouTube audio playback.
+Assistant Discord complet créé et développé par **Maxime** (Maxim3kun) : conversation IA avec mémoire, chat vocal, transports en temps réel, génération de musique et d'images, radio et YouTube, mini-jeux, casino virtuel, profils et quêtes.
 
----
+🌐 Site officiel : https://www.maximegpt.com/
 
-## 🚀 Quick Start
-
-1. Add the required environment variables (see section below)
-2. Launch the **Discord Bot** workflow on Replit
-3. Invite your bot to your Discord server and enable the required intents
+> Le préfixe par défaut des commandes est `!` (configurable par serveur). De nombreuses fonctions existent aussi en commandes slash (`/casino`, `/profile`, `/image`, `/pokemon`, `/quest`, …). La référence complète et à jour des commandes est dans Discord avec `!help`, qui s'adapte au préfixe et à la langue du serveur.
 
 ---
 
-## 🔑 Environment Variables
+## ✨ Fonctionnalités
 
-| Variable | Required | Description |
-|---|---|---|
-| `DISCORD_TOKEN` | ✅ Yes | Main bot token |
-| `GROQ_API_KEY` | Recommended | Enables AI chat, trivia, conspiracy and AI battles |
-| `GROQ_API_KEY_2` … `GROQ_API_KEY_20` | Optional | Authorized keys for round-robin text traffic and bounded failover; a 429 cools that key, and provider-wide limits may still apply |
-| `DISCORD_TOKEN_2` | Optional | Second bot for `!ai battle` |
-| `HUGGINGFACE_TOKEN` | Optional | Enables image generation (`!image`) |
-| `SUNO_API_KEY` | Optional | Enables music generation (`!music`) |
+### 🧠 IA conversationnelle
+- Chat en mention (`@MaximeGPT4 <message>`), en DM et en vocal, dans 11 langues, avec détection de la langue de la demande
+- Mémoire personnelle **optionnelle, chiffrée et cloisonnée par serveur** (`!ai remember`, `!ai memory`, `!ai forget`), mémoire collective de serveur pour les administrateurs, corrections explicites gérables en privé
+- Consentement explicite avant l'activation de la mémoire ; les souvenirs privés d'un membre ne sont jamais révélés à un autre
+- Recherche web avec sources affichées par bouton pour les questions d'actualité ou factuelles, graphiques depuis des données officielles, météo, Pokédex, dictionnaire
+- Rappels, minuteurs et agenda privé en langage naturel, avec confirmations avant suppression ou déplacement
+- Personas, débats IA entre deux bots (`!ai battle`, nécessite un second token), commandes personnalisées du propriétaire
+- Modèle principal `openai/gpt-oss-120b` via Groq, avec pool de clés et gestion des limites ; routage Gemini optionnel et consenti pour les demandes mélangées
 
-> ⚠️ In the Discord Developer Portal, enable these intents: **Message Content**, **Server Members**, and **Voice**.
+### 🎙️ Vocal
+- `!join` / `!leave` : le bot rejoint un salon vocal, écoute les membres qui activent leur écoute (`!voice chat on`) et répond à la voix
+- Transcription Groq Whisper, voix clonée ElevenLabs en français avec repli local, Google TTS pour les autres langues
+- Interruptions prises en charge, mode sous-titres seuls (`!voice stop` / `!voice resume`, `!subtitles`), commandes vocales de minuteur, rappel et message
+
+### 🚆 Transports en temps réel
+- Horaires et perturbations en temps réel, notamment en France et au Québec, en Angleterre (TfL, rail) et à Singapour
+- Itinéraires en transports en commun franciliens via le calculateur officiel Île-de-France Mobilités / PRIM, avec cartes interactives
+- Demandes en langage naturel, en mention, en DM et en vocal ; jamais d'itinéraire inventé par l'IA en cas d'erreur du fournisseur
+
+### 🎵 Musique, radio et vidéo
+- Génération de chansons Suno AI : `!music generator <prompt>`, exemples avec `!music prompt`, crédits avec `!credits`
+- Radios françaises en direct (`!radio list`, `!radio nrj`, …), audio YouTube en salon vocal avec file d'attente, karaoké, blindtest, soundboard
+
+### 🎮 Jeux, casino, profils et quêtes
+- Mini-jeux : démineur, GeoGuessr, trivia, devine le nombre, puissance 4, devine le logo, pendu…
+- Casino virtuel (`/casino`) : portefeuille global en pièces virtuelles (jamais d'argent réel), roulette, blackjack, boutique de rôles cosmétiques, classement
+- Profils joueurs avec XP, cosmétiques, boutique et inventaire (`!profile`, `/profile`)
+- Quêtes personnelles créées et améliorées avec l'IA, toujours après confirmation (`!quest`, `/quest`)
+- Commandes fun multilingues, anniversaires, messages de bienvenue et planifiés, QR codes, écho, tier lists
+
+### 🖼️ Images
+- Génération d'images FLUX via Cloudflare Workers AI, Hugging Face en secours (`!image`, `/image`)
 
 ---
 
-## 📖 Commands
+## 🚀 Démarrage rapide
 
-### 🌐 General
+Prérequis : Node.js 24 et pnpm.
 
-| Command | Description |
+```bash
+pnpm install
+pnpm --filter @workspace/api-server run dev   # serveur Express + bot Discord (port 5000)
+```
+
+Dans le portail développeur Discord, activer les intents **Message Content**, **Server Members** et **Voice**, puis inviter le bot sur le serveur.
+
+Vérifications :
+
+```bash
+pnpm --filter @workspace/api-server run typecheck
+pnpm --filter @workspace/api-server run test:ai
+pnpm --filter @workspace/api-server run test:commands
+pnpm --filter @workspace/api-server run test:transport
+pnpm --filter @workspace/api-server run test:casino
+```
+
+Il existe de nombreuses autres suites ciblées `test:*` dans `artifacts/api-server/package.json` (vocal, quêtes, images, météo, crypto simulée, etc.), ainsi que des contrôles `check:*:live` qui interrogent les fournisseurs de transport réels.
+
+---
+
+## 🔑 Variables d'environnement
+
+Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres clés. Ne jamais committer de vraies valeurs.
+
+| Variable | Rôle |
 |---|---|
-| `@bot <message>` | AI chat (also works in DMs) |
-| `!say <message>` | Bot repeats your message (yours is deleted) |
-| `!hello` / `!hi` / `!bonjour` / `!salut` | Welcome message |
-| `!image <description>` | Generate an image via HuggingFace FLUX |
-| `!credits` | Show project credits |
-| `!help` / `!help fr` / `!help es` | Paginated help (3 pages, navigate with reactions) |
+| `DISCORD_TOKEN` | Token du bot principal (**obligatoire**) |
+| `DISCORD_TOKEN_2` | Second bot pour `!ai battle` |
+| `GROQ_API_KEY` | Chat IA, transcription Whisper, trivia, débats |
+| `GROQ_API_KEY_2` … `GROQ_API_KEY_20` | Clés Groq supplémentaires : répartition de charge et relais après limite ou panne d'une clé |
+| `GEMINI_API_KEY` | Routage de secours consenti pour les demandes mélangées ; ne reçoit que le texte de la demande |
+| `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID` | Voix clonée ElevenLabs pour les réponses vocales |
+| `ACCOUNT_ID` + `TOKEN_API` | Génération d'images Cloudflare Workers AI (FLUX.1 schnell) |
+| `HUGGINGFACE_TOKEN` | Fournisseur d'images de secours |
+| `SUNO_API_KEY` | Génération musicale Suno (`!music generator`, `!credits`) |
+| `LOGO_DEV_PUBLIC_KEY` | Jeu devine le logo |
+| `DATABASE_URL` | MongoDB : stockage persistant (mémoire IA, portefeuilles, fuseaux horaires…) |
+| `ENCRYPTION_KEY` | Clé hexadécimale de 64 caractères chiffrant souvenirs et réponses classées |
+| `IDFM_PRIM_API_KEY` | Calculateur d'itinéraires Île-de-France Mobilités / PRIM |
+| `PORT` | Port du serveur Express |
 
 ---
 
-### 🎉 Fun
+## 🛠️ Stack
 
-All commands accept a language suffix: `fr` (French) or `es` (Spanish). Default: English.
-
-| Command | Description | Example |
-|---|---|---|
-| `!compliment [fr\|es]` | Receive a random compliment | `!compliment fr` |
-| `!joke [fr\|es]` | Random joke | `!joke es` |
-| `!encouragement [fr\|es]` | Encouraging message | `!encouragement` |
-| `!hug [fr\|es]` | Virtual hug | `!hug fr` |
-| `!8ball <question> [fr\|es]` | Magic 8-ball 🎱 | `!8ball Will I win?` |
-| `!dice [faces]` | Roll a die (6 sides default, max 1000) | `!dice 20` |
-| `!conspiracy [topic]` | Generate an absurd AI conspiracy theory | `!conspiracy the moon` |
-
----
-
-### 🎮 Mini-games
-
-| Command | Description |
+| Composant | Technologie |
 |---|---|
-| `!minesweeper [easy\|medium\|hard]` | Minesweeper — board revealed with Discord spoiler tags |
-| `!geo [easy\|medium\|hard]` | GeoGuessr — guess the country of a city |
-| `!geo stop` | Abandon the current GeoGuessr game |
-| `!trivia` | AI-generated general knowledge quiz (4 choices, 30s) |
-| `!guessnumber` | Guess a number between 1 and 100 (7 attempts) |
-| `!connect4 [1-7]` | Connect 4 multiplayer — play a column |
-| `!connect4 solo` | Connect 4 against the bot |
-
-**Minesweeper difficulties:**
-- `easy` — 8×8, 10 mines
-- `medium` — 9×9, 15 mines *(default)*
-- `hard` — 10×10, 20 mines
+| Runtime | Node.js 24, TypeScript 5.9, pnpm workspaces |
+| Bot | discord.js v14, commandes préfixe et slash |
+| API | Express 5, dans le même processus que le bot |
+| IA texte | Groq (`openai/gpt-oss-120b`), Gemini en routage optionnel |
+| Vocal | @discordjs/voice, Groq Whisper (STT), ElevenLabs / voix locale / Google TTS |
+| Musique | Suno AI via sunoapi.org |
+| Images | Cloudflare Workers AI FLUX.1 schnell, Hugging Face en secours |
+| Données | MongoDB, chiffrement des souvenirs |
+| Build | esbuild (bundle ESM), modules natifs externalisés |
 
 ---
 
-### 📻 Radio
-
-The bot joins your current voice channel and streams live radio. You must be in a voice channel to use radio commands.
-
-| Command | Description |
-|---|---|
-| `!radio list` | Show all available radio stations |
-| `!radio <station>` | Start playing a radio station |
-| `!radio leave` | Stop the radio and disconnect |
-
-**Available stations:**
-
-| Key | Station | Genre |
-|---|---|---|
-| `nrj` | NRJ 🔥 | Pop / Hits |
-| `fun` | Fun Radio 🎉 | Dance / Electronic |
-| `rtl` | RTL 📻 | News / Variety |
-| `europe1` | Europe 1 🌍 | News / Talk |
-| `skyrock` | Skyrock 🎤 | Hip-Hop / R&B |
-| `franceinter` | France Inter 🎙️ | Culture / Talk |
-| `musique` | France Musique 🎼 | Classical |
-| `virgin` | Virgin Radio 🎸 | Rock / Alternative |
-| `nostalgie` | Nostalgie 🕰️ | Oldies / French classics |
-| `cherie` | Chérie FM 💕 | Pop / Love songs |
-
-**Examples:** `!radio nrj` · `!radio skyrock` · `!radio franceinter`
-
----
-
-### 🎬 YouTube
-
-Stream the audio of any YouTube video directly in a voice channel. You must be in a voice channel first.
-
-| Command | Description |
-|---|---|
-| `!youtube <url>` | Play the audio of a YouTube video |
-
-**Example:** `!youtube https://www.youtube.com/watch?v=dQw4w9WgXcQ`
-
----
-
-### 🎵 Music — Suno AI
-
-| Command | Description |
-|---|---|
-| `!music generator <prompt>` | Generate a song (~30-60s) via Suno AI |
-| `!music prompt` | Show prompt examples by music style |
-| `!balance` | Show remaining Suno credits |
-
-**Style examples:**
-- `lo-fi hip hop beats, rainy day, chill, vinyl crackle`
-- `upbeat rock anthem, electric guitar riffs, powerful drums`
-- `dark synthwave, neon lights, midnight drive, 80s retro`
-- `smooth jazz, saxophone, late night club, soft brushed drums`
-
----
-
-### 🎙️ Voice — Google TTS + Groq Whisper STT
-
-| Command | Description |
-|---|---|
-| `!join` | Bot joins your voice channel, listens and replies by voice |
-| `!leave` | Bot leaves the voice channel |
-| `!voice say <text>` | Bot reads a text aloud |
-| `!voice stop` | Switch to subtitles-only mode (no speech) |
-| `!voice resume` | Re-enable full voice mode |
-| `!subtitles` | Toggle live real-time transcription |
-
-> When the bot is in a voice channel, it automatically transcribes what you say and replies by voice when mentioned with `@bot`.
-
----
-
-### ⚔️ AI Battle
-
-| Command | Description |
-|---|---|
-| `!ai battle <topic>` | Start a 3-round debate between two AI bots |
-| `!ai stop` | Stop the ongoing debate |
-
-- 🔵 **Bot 1** argues **FOR** the topic
-- 🔴 **Bot 2** argues **AGAINST** the topic
-- An **AI judge** announces the winner at the end
-- Requires `DISCORD_TOKEN_2` and `GROQ_API_KEY`
-
----
-
-## 🛠️ Tech Stack
-
-| Component | Technology |
-|---|---|
-| Runtime | Node.js 24 + TypeScript 5.9 |
-| Bot | discord.js v14 |
-| API Server | Express 5 |
-| AI Chat | Meta LLaMA 3.1 via Groq |
-| Music generation | Suno AI (sunoapi.org) |
-| Image generation | HuggingFace FLUX.1-schnell |
-| Text-to-Speech | Google Translate TTS |
-| Speech-to-Text | Groq Whisper |
-| Radio / YouTube | play-dl + ffmpeg-static |
-| Discord voice | @discordjs/voice + prism-media |
-| Build | esbuild (ESM bundle) |
-| Monorepo | pnpm workspaces |
-
----
-
-## 📁 Project Structure
+## 📁 Structure du projet
 
 ```
 artifacts/
   api-server/
     src/
-      bot.ts            — Main bot logic and commands
-      app.ts            — Express server
-      index.ts          — Entry point
-      games.ts          — Mini-games (Minesweeper, GeoGuessr, Trivia…)
-      discord/
-        voice.ts        — Voice module (TTS/STT)
-        radio.ts        — Radio & YouTube streaming
-      lib/
-        suno-client.ts  — Suno AI client
-        logger.ts       — Pino logger
-      routes/           — Express API routes
+      bot.ts                 — Point d'entrée du bot : événements Discord et orchestration
+      games.ts               — Mini-jeux
+      app.ts / index.ts      — Serveur Express et démarrage
+      bootstrap/             — Configuration et démarrage des fonctionnalités
+      discord/               — Modules par domaine, dont :
+        ai-conversation-history.ts — Historique de conversation et relances
+        ai-message-request.ts      — Classification des demandes IA entrantes
+        ai-system-prompt.ts        — Identité et instructions du prompt système
+        ai-reply-helpers.ts        — Livraison des réponses IA, graphiques, actualités
+        player-profile-card-data.ts — Données de la fiche profil
+        website-message.ts         — Message du site officiel
+        voice.ts, radio.ts         — Vocal, radio et YouTube
+        transport-*.ts             — Transports temps réel et itinéraires
+        casino*.ts, quests.ts      — Casino virtuel, profils et quêtes
+        ai-*.ts                    — Mémoire, consentement, routage, recherche…
+      lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
+      routes/                — Routes Express
+    tests/                   — Suites de tests ciblées (scripts test:*)
 lib/
-  db/                   — Drizzle ORM schema
-  api-spec/             — OpenAPI specifications
-  api-zod/              — Generated Zod schemas
+  db/                        — Schéma Drizzle
+  api-spec/                  — Spécification OpenAPI
+  api-zod/                   — Schémas Zod générés
 ```
+
+La documentation détaillée du comportement du bot (règles de mémoire, vocal, transports, économie de jeu…) vit dans [`replit.md`](replit.md).
 
 ---
 
-## 👨‍💻 Credits
+## 👨‍💻 Crédits
 
-Made with ❤️ by **Maxime**
+MaximeGPT4, fait avec ❤️ par **Maxime**.
