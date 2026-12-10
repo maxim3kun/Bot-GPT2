@@ -1,5 +1,6 @@
 import { normalizeTransitText, type TransitMode } from "./transport-query.js";
-import { modeMatches, isStaticScheduleResource, type CatalogDataset } from "./public-transport.js";
+import { modeMatches, isStaticScheduleResource } from "./public-transport-matching.js";
+import type { CatalogDataset } from "./public-transport-types.js";
 import type { TransportTerritory } from "./transport-provider.js";
 
 export interface TransportRegion {

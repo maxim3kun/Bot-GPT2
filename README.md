@@ -198,6 +198,15 @@ artifacts/
         karaoke-playback.ts        — Lancement, boucle de paroles, synchro et file d’attente
         karaoke-commands.ts        — Commandes karaoke (démarrage et arrêt)
         transport-*.ts             — Transports temps réel et itinéraires
+        public-transport.ts        — Façade transport public France (ré-exporte les modules public-transport-*)
+        public-transport-types.ts  — Types catalogue PAN, arrêts, résultats et sources
+        public-transport-http.ts   — Constantes API et URL sûres (allowlist d'hôtes)
+        public-transport-matching.ts — Correspondance modes/lignes/arrêts et classification des ressources GTFS
+        public-transport-replies.ts — Réponses temps réel/horaires théoriques et bouton source
+        public-transport-client-core.ts — Client France : cache, téléchargements GTFS, catalogue, géocodage
+        public-transport-client-bus.ts — Résolution d'arrêts et annuaires de lignes de bus
+        public-transport-client.ts — Recherche de prochains passages (temps réel et repli horaires)
+        public-transport-handlers.ts — Handlers Discord transport public et commande bus
         casino*.ts                 — Casino virtuel et profils
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
