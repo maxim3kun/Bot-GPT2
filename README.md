@@ -215,6 +215,15 @@ artifacts/
         help-paginator.ts          — Paginateur interactif de l'aide
         help-topics.ts             — Résolution et embeds d'aide par sujet
         help-guides.ts             — Guides d'installation et d'administration
+        private-agenda.ts          — Façade agenda privé (ré-exporte les modules private-agenda-*)
+        private-agenda-core.ts     — Constantes, dépendances, verrou par utilisateur et lecture agenda
+        private-agenda-ui.ts       — Textes, liste, boutons snooze et messages de rappel
+        private-agenda-parse.ts    — Parsing des options d'événement et récurrence suivante
+        private-agenda-events.ts   — Ajout/édition/suppression d'événements, snooze et report
+        private-agenda-conversation.ts — Rappels et événements créés en conversation
+        private-agenda-deletion.ts — Confirmations de suppression (boutons, minuteurs)
+        private-agenda-commands.ts — Commandes préfixées agenda et timer
+        private-agenda-scheduler.ts — Planificateur d'envoi des rappels
         ai-conversation-reminders.ts — Façade rappels conversationnels (ré-exporte les modules ai-conversation-reminders-*)
         ai-conversation-reminders-context.ts — Constantes, motifs de détection, état d'attente et références récentes
         ai-conversation-reminders-parse.ts — Parsing des demandes de rappel, d'agenda et de gestion (annulation/report/snooze)
