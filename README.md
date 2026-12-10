@@ -111,6 +111,12 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | Données | MongoDB, chiffrement des souvenirs |
 | Build | esbuild (bundle ESM), modules natifs externalisés |
 
+Fiabilité : les appels HTTP externes des commandes (dictionnaire, Open Food
+Facts, quiz, QR, TTS, OAuth Discord…) ont un timeout et les téléchargements
+d'images/audio sont plafonnés en taille ; les champs sensibles (clés API,
+tokens) sont censurés dans les logs. `GET /api/healthz` renvoie le statut,
+l'uptime du processus et sa mémoire RSS.
+
 ---
 
 ## 📁 Structure du projet

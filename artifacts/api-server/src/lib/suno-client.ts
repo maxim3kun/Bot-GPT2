@@ -141,7 +141,7 @@ export async function generateSong(options: {
     signal: AbortSignal.timeout(SUNO_REQUEST_TIMEOUT_MS),
   });
 
-  if (!res.ok) throw new Error(`Suno generate failed: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`Suno generate failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
 
   const raw: unknown = await res.json();
   const data = unwrap(raw) as Record<string, unknown>;
@@ -156,7 +156,7 @@ export async function pollSong(taskId: string): Promise<SunoTaskResult> {
     { headers: sunoHeaders(), signal: AbortSignal.timeout(SUNO_REQUEST_TIMEOUT_MS) },
   );
 
-  if (!res.ok) throw new Error(`Suno record-info failed: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`Suno record-info failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
 
   const raw: unknown = await res.json();
   const data = unwrap(raw);

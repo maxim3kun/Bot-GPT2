@@ -1,5 +1,6 @@
 import { EmbedBuilder } from "discord.js";
 import { logger } from "../lib/logger";
+import { downloadBoundedBuffer } from "../lib/http-fetch.js";
 import { getPrefix } from "./prefix-store";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { type HelpLanguage, sendHelpPaginator } from "./help-builders.js";
@@ -68,8 +69,7 @@ export async function handleSlashGeneralCommand(ctx: SlashCommandContext): Promi
           const jsQRMod = await import("jsqr");
           const jsQR = (jsQRMod as unknown as { default: typeof import("jsqr").default }).default ?? jsQRMod;
           const sharpMod = (await import("sharp")).default;
-          const res = await fetch(image.url);
-          const buf = Buffer.from(await res.arrayBuffer());
+          const buf = await downloadBoundedBuffer(image.url, { timeoutMs: 15_000 });
           const { data, info } = await sharpMod(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
           const code = (jsQR as (d: Uint8ClampedArray, w: number, h: number) => { data: string } | null)(
             new Uint8ClampedArray(data), info.width, info.height,

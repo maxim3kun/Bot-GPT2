@@ -1,5 +1,6 @@
 import app from "../app.js";
 import { logger } from "../lib/logger.js";
+import { fetchWithTimeout } from "../lib/http-fetch.js";
 
 export function startHttpServer(port: number): void {
   app.listen(port, (err) => {
@@ -19,7 +20,7 @@ function startKeepAlive(serverPort: number): void {
 
   setInterval(async () => {
     try {
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url, { timeoutMs: 5_000 });
       logger.debug({ status: res.status }, "Keep-alive ping");
     } catch (err) {
       logger.warn({ err }, "Keep-alive ping failed");

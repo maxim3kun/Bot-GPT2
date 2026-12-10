@@ -6,6 +6,7 @@ import { promisify } from "util";
 import { Message, ButtonInteraction, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import OpenAI from "openai";
 import { logger } from "../lib/logger.js";
+import { fetchWithTimeout, downloadBoundedBuffer } from "../lib/http-fetch.js";
 import { saveFoodHistory, getFoodHistory, clearFoodHistory, isMongoConnected } from "../lib/db.js";
 import { getEffectiveLanguage } from "./effective-language.js";
 
@@ -100,7 +101,7 @@ function isBarcode(query: string): boolean {
 
 async function fetchByBarcode(barcode: string): Promise<OffProduct | null> {
   try {
-    const res = await fetch(`${OFF_PRODUCT_URL}/${barcode}.json`, { headers: OFF_HEADERS });
+    const res = await fetchWithTimeout(`${OFF_PRODUCT_URL}/${barcode}.json`, { headers: OFF_HEADERS });
     if (!res.ok) return null;
     const data = await res.json() as { status: number; product?: OffProduct };
     if (data.status !== 1 || !data.product) return null;
@@ -119,7 +120,7 @@ async function searchProduct(query: string): Promise<OffProduct | null> {
       page_size: "5",
       sort_by: "popularity",
     });
-    const res = await fetch(`${OFF_SEARCH_URL}?${params.toString()}`, { headers: OFF_HEADERS });
+    const res = await fetchWithTimeout(`${OFF_SEARCH_URL}?${params.toString()}`, { headers: OFF_HEADERS });
     if (!res.ok) {
       logger.warn({ status: res.status }, "OFF search non-OK response");
       return null;
@@ -200,11 +201,10 @@ function discordResizedUrl(url: string, maxPx = 600): string {
 async function downloadImageBuffer(url: string, maxPx = 600): Promise<Buffer | null> {
   const resized = discordResizedUrl(url, maxPx);
   try {
-    const res = await fetch(resized, {
+    return await downloadBoundedBuffer(resized, {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; MaximeGPT/1.0)" },
+      timeoutMs: 15_000,
     });
-    if (!res.ok) { logger.warn({ status: res.status }, "Image download failed"); return null; }
-    return Buffer.from(await res.arrayBuffer());
   } catch (err) {
     logger.error({ err }, "downloadImageBuffer error");
     return null;

@@ -2,6 +2,7 @@ import { chooseBotColumn } from "./discord/connect4-ai.js";
 import { Message, EmbedBuilder, MessageReaction, User, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder } from "discord.js";
 import OpenAI from "openai";
 import { logger } from "./lib/logger";
+import { fetchWithTimeout, downloadBoundedBuffer } from "./lib/http-fetch.js";
 import { LogoBrand, HARDCODED_BRANDS, loadBrandsWithCache } from "./discord/logo-brands";
 import { getApprovedBrandsForTiers } from "./discord/logo-brand-store";
 import { incrementGroqCalls } from "./lib/bot-stats";
@@ -395,7 +396,7 @@ function parseGeoDifficulty(arg?: string): GeoDifficulty {
 
 async function fetchLandmarkImage(wikiTitle: string): Promise<string | null> {
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
       { headers: { "User-Agent": "DiscordBot/1.0 (educational project)" } }
     );
@@ -1177,9 +1178,7 @@ function buildLogoUrl(domain: string): string {
 async function fetchAndBlurLogo(url: string): Promise<Buffer | null> {
   try {
     const sharp = (await import("sharp")).default;
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
+    const buf = await downloadBoundedBuffer(url, { timeoutMs: 10_000 });
     return await sharp(buf).blur(5).png().toBuffer();
   } catch (err) {
     logger.warn({ err }, "fetchAndBlurLogo failed — will use original URL");

@@ -25,6 +25,7 @@ import {
 import { Readable } from "stream";
 import prism from "prism-media";
 import { logger } from "../lib/logger";
+import { downloadBoundedBuffer } from "../lib/http-fetch.js";
 import { piper, DEFAULT_VOICE, isVoiceId } from "./piper-tts.js";
 import { getElevenLabsCacheIdentity, isElevenLabsConfigured, supportsElevenLabsLanguage, synthesizeElevenLabs } from "./elevenlabs-tts.js";
 import { getBotTtsProvider, getBotVoice } from "./voice-settings.js";
@@ -57,14 +58,18 @@ async function fetchTtsChunk(text: string, lang: string): Promise<Buffer> {
   const url =
     `https://translate.google.com/translate_tts?ie=UTF-8` +
     `&q=${encodeURIComponent(text)}&tl=${lang}&client=tw-ob`;
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-      Referer: "https://translate.google.com/",
-    },
-  });
-  if (!res.ok) throw new Error(`Google TTS HTTP ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  try {
+    return await downloadBoundedBuffer(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+        Referer: "https://translate.google.com/",
+      },
+      timeoutMs: 15_000,
+      maxBytes: 5 * 1024 * 1024,
+    });
+  } catch (err) {
+    throw new Error(`Google TTS failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 export async function textToSpeech(text: string, lang = "en"): Promise<Buffer> {

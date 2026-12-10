@@ -2,6 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { signJwt, verifyJwt } from "../lib/jwt.js";
 import { createAuthSession, consumeAuthSession, checkRateLimit } from "../lib/auth-store.js";
 import { logger } from "../lib/logger.js";
+import { fetchWithTimeout } from "../lib/http-fetch.js";
 import { getBotClient } from "../bot.js";
 
 const router: IRouter = Router();
@@ -125,7 +126,7 @@ router.get("/auth/discord/callback", async (req: Request, res: Response) => {
 
   try {
     // Exchange code for access token
-    const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
+    const tokenRes = await fetchWithTimeout("https://discord.com/api/oauth2/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -146,13 +147,13 @@ router.get("/auth/discord/callback", async (req: Request, res: Response) => {
     const tokenData = await tokenRes.json() as { access_token: string };
 
     // Fetch user identity
-    const userRes = await fetch("https://discord.com/api/users/@me", {
+    const userRes = await fetchWithTimeout("https://discord.com/api/users/@me", {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
     const user = await userRes.json() as { id: string; username: string };
 
     // Fetch user's guilds
-    const guildsRes = await fetch("https://discord.com/api/users/@me/guilds", {
+    const guildsRes = await fetchWithTimeout("https://discord.com/api/users/@me/guilds", {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
     const userGuilds = await guildsRes.json() as Array<{ id: string; owner: boolean; permissions: number }>;

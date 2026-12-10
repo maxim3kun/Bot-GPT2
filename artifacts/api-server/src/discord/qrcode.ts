@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import jsQR from "jsqr";
 import sharp from "sharp";
 import { logger } from "../lib/logger.js";
+import { downloadBoundedBuffer } from "../lib/http-fetch.js";
 
 const LOCALE_STRINGS: Record<string, {
   noText: string;
@@ -108,9 +109,7 @@ export async function handleQrRead(
   const wait = await message.reply(s.reading);
 
   try {
-    const res = await fetch(attachment.url);
-    const arrayBuffer = await res.arrayBuffer();
-    const rawBuffer = Buffer.from(arrayBuffer);
+    const rawBuffer = await downloadBoundedBuffer(attachment.url, { timeoutMs: 15_000 });
 
     const { data, info } = await sharp(rawBuffer)
       .ensureAlpha()
