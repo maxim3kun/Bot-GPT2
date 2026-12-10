@@ -846,8 +846,8 @@ async function reportAiQuestionFailure(
       const seconds = Math.ceil(retryAfterMs / 1_000);
       const wait = seconds < 60 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
       return language === "fr"
-        ? `⏳ Toutes les clés IA essayées sont temporairement limitées. Réessaie dans environ ${wait}.`
-        : `⏳ The AI provider limited the keys tried. Try again in about ${wait}.`;
+        ? `⏳ Groq limite temporairement cette demande. Réessaie dans environ ${wait}.`
+        : `⏳ Groq temporarily rate-limited this request. Try again in about ${wait}.`;
     })()
     : error instanceof GroqPoolUnavailableError
       ? language === "fr"
