@@ -107,9 +107,12 @@ async function createReliableCompletionInner(openai: OpenAI, params: Params): Pr
   const verifiedCalculations: unknown[] = [];
   const includeCalculator = !compactPrompt && needsCalculationTool(currentUserText, Boolean(evidence?.length));
   const includeSilenceTool = !compactPrompt && Boolean(currentUserText && validSilenceRequest('{"reason":"no_response_needed"}', currentUserText));
+  const alreadyHasConversationGuidance = params.messages.some(
+    (msg) => msg.role === "system" && typeof msg.content === "string" && msg.content.includes(CONVERSATION_GUIDANCE),
+  );
   const systemParts = compactPrompt ? [] : [
     ...(includeCalculator ? [CALCULATION_INSTRUCTIONS] : []),
-    CONVERSATION_GUIDANCE,
+    ...(!alreadyHasConversationGuidance ? [CONVERSATION_GUIDANCE] : []),
     isBanterRetraction(currentUserText ?? "")
       ? PLAYFUL_BANTER_RETRACTION_GUIDANCE
       : reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? "")
@@ -127,7 +130,7 @@ async function createReliableCompletionInner(openai: OpenAI, params: Params): Pr
     ] : []),
     ecologyGuidanceFor(correction?.question ?? currentUserText ?? ""),
   ].filter(Boolean);
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = compactPrompt
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = compactPrompt || !systemParts.length
     ? params.messages
     : [
         { role: "system", content: systemParts.join("\n") },

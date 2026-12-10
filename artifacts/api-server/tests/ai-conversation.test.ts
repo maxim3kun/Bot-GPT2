@@ -1031,4 +1031,17 @@ test("Casual chat omits unused calculator, silence and transit tool payloads to 
   });
   const mathTools = (math.requests[0]?.tools as { function: { name: string } }[]) ?? [];
   assert.deepEqual(mathTools.map((tool) => tool.function.name), ["verified_calculation"]);
+
+  const deduped = provider([completion("Bien reçu.")]);
+  await createReliableCompletion(deduped.client, {
+    model: "openai/gpt-oss-120b",
+    currentUserText: "Salut !",
+    messages: [
+      { role: "system", content: `${CONVERSATION_GUIDANCE}\nContext` },
+      { role: "user", content: "Salut !" },
+    ],
+  });
+  const sentMessages = (deduped.requests[0]?.messages as { role: string; content: string }[]) ?? [];
+  const guidanceCount = sentMessages.filter((msg) => msg.role === "system" && msg.content.includes(CONVERSATION_GUIDANCE)).length;
+  assert.equal(guidanceCount, 1);
 });

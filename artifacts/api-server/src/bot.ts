@@ -353,6 +353,30 @@ function addToHistory(channelId: string, role: "user" | "assistant", content: st
   if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
 }
 
+const MODEL_HISTORY_MAX_TURNS = 12;
+const MODEL_HISTORY_MAX_CHARS = 5_000;
+const MODEL_OLDER_ASSISTANT_MAX_CHARS = 700;
+
+/** Keep recent context compact for Groq TPM limits while preserving full local history for lookbacks. */
+function recentHistoryForModel(history: ChatMessage[]): ChatMessage[] {
+  if (history.length <= 1) return history;
+  const recent = history.slice(-MODEL_HISTORY_MAX_TURNS);
+  const lastIndex = recent.length - 1;
+  const selected: ChatMessage[] = [];
+  let totalChars = 0;
+  for (let index = lastIndex; index >= 0; index -= 1) {
+    const entry = recent[index]!;
+    const isLatest = index === lastIndex;
+    const content = !isLatest && entry.role === "assistant" && entry.content.length > MODEL_OLDER_ASSISTANT_MAX_CHARS
+      ? `${entry.content.slice(0, MODEL_OLDER_ASSISTANT_MAX_CHARS - 1)}…`
+      : entry.content;
+    if (!isLatest && totalChars + content.length > MODEL_HISTORY_MAX_CHARS) break;
+    selected.unshift({ role: entry.role, content });
+    totalChars += content.length;
+  }
+  return selected;
+}
+
 function latestPreviousUserTurn(channelId: string, currentText: string): string {
   let skippedCurrent = false;
   const history = getHistory(channelId);
@@ -1326,9 +1350,9 @@ export function startBot(): void {
       let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
         { role: "system", content: buildAiSystemPrompt(prompt, route.intent, formatSearchContext(webResults), memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance, commandOptions.voiceInterruption, commandOptions.voiceInput) },
         { role: "system", content: speakerContext },
-        { role: "system", content: research.guidance },
+        ...(research.guidance ? [{ role: "system" as const, content: research.guidance }] : []),
         ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
-        ...history,
+        ...recentHistoryForModel(history),
       ];
       const createAnswer = (evidence: WebSearchResult[], correction: typeof research.correction) => createReliableCompletion(openai, {
         model: "openai/gpt-oss-120b",
@@ -3380,9 +3404,9 @@ export function startBot(): void {
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: speakerContext },
-          { role: "system", content: research.guidance },
+          ...(research.guidance ? [{ role: "system" as const, content: research.guidance }] : []),
           ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
-          ...history,
+          ...recentHistoryForModel(history),
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",
@@ -3599,9 +3623,9 @@ export function startBot(): void {
         const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: buildAiSystemPrompt(userText, route.intent, webContext, memoryContext, timeContext, aiResponseLang, getPrefix(message.guildId), ownerKnowledge.preferenceGuidance) },
           { role: "system", content: speakerContext },
-          { role: "system", content: research.guidance },
+          ...(research.guidance ? [{ role: "system" as const, content: research.guidance }] : []),
           ...(chartContext ? [{ role: "system" as const, content: chartContextPrompt(chartContext) }] : []),
-          ...history,
+          ...recentHistoryForModel(history),
         ];
         const response = await createReliableCompletion(openai, {
           model: "openai/gpt-oss-120b",

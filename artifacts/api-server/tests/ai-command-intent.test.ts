@@ -130,11 +130,21 @@ test("A delayed denial or unavailable access check closes the audio stream befor
 
 test("Natural conversational phrasing resolves agenda, games, music controls and bus timetables", () => {
   assert.deepEqual(selectAiCommand("c'est quoi mon agenda ?", stations), { kind: "action", action: { name: "show_private_agenda" } });
+  assert.deepEqual(selectAiCommand("j'ai quoi dans mon agenda ?", stations), { kind: "action", action: { name: "show_private_agenda" } });
   assert.deepEqual(selectAiCommand("quels sont mes prochains rappels", stations), { kind: "action", action: { name: "show_private_agenda" } });
   assert.deepEqual(selectAiCommand("on fait un démineur facile", stations), { kind: "action", action: { name: "start_minesweeper", difficulty: "easy" } });
+  assert.deepEqual(selectAiCommand("une partie de démineur difficile", stations), { kind: "action", action: { name: "start_minesweeper", difficulty: "hard" } });
   assert.deepEqual(selectAiCommand("fais-moi un puissance 4", stations), { kind: "action", action: { name: "start_connect4" } });
   assert.deepEqual(selectAiCommand("c'est quoi cette musique ?", stations), { kind: "action", action: { name: "music_current" } });
   assert.deepEqual(selectAiCommand("change de musique", stations), { kind: "action", action: { name: "music_skip" } });
+  assert.deepEqual(selectAiCommand("il fait quel temps à Paris ?", stations), {
+    kind: "action",
+    action: { name: "get_weather", place: "Paris" },
+  });
+  assert.deepEqual(selectAiCommand("est-ce qu'il va pleuvoir à Lyon ?", stations), {
+    kind: "action",
+    action: { name: "get_weather", place: "Lyon" },
+  });
   assert.deepEqual(selectAiCommand("y a-t-il un bus à Amiens ?", stations), {
     kind: "action",
     action: { name: "search_transport", mode: "bus", place: "Amiens" },

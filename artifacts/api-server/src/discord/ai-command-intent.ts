@@ -70,7 +70,7 @@ export function selectAiCommand(text: string, stations: Readonly<Record<string, 
       .replace(/^l['’]article\b/i, "Article").replace(/\bdu (code\b)/i, "$1").replace(/[?!.,]+$/g, "").trim();
     if (query.length > 2) return action({ name: "civic_lookup", section: "law", query: query.slice(0, 160) });
   }
-  if (/^(?:(?:montre|affiche|consulte|liste|voir|ouvre|show|list|open|check)\s+(?:moi\s+)?(?:mon|mes|my)?\s*(?:prochains?\s+)?(?:agenda|rappels?|reminders?)|(?:c est quoi|quels? sont|qu est ce que j ai dans|what (?:is|are))\s+(?:mon|mes|my)\s+(?:prochains?\s+)?(?:agenda|rappels?|reminders?)|(?:mon|mes|my)\s+(?:prochains?\s+)?(?:agenda|rappels?|reminders?))$/.test(n)) {
+  if (/^(?:(?:montre|affiche|consulte|liste|voir|ouvre|show|list|open|check)\s+(?:moi\s+)?(?:mon|mes|my)?\s*(?:prochains?\s+)?(?:agenda|rappels?|reminders?)|(?:c est quoi|quels? sont|qu est ce que j ai dans|j ai quoi (?:dans|comme)|what (?:is|are))\s+(?:mon|mes|my)?\s*(?:prochains?\s+)?(?:agenda|rappels?|reminders?)|(?:mon|mes|my)\s+(?:prochains?\s+)?(?:agenda|rappels?|reminders?))$/.test(n)) {
     return action({ name: "show_private_agenda" });
   }
   const station = extractRadioStationRequest(body, stations);
@@ -97,8 +97,9 @@ export function selectAiCommand(text: string, stations: Readonly<Record<string, 
       return clarify("Quel titre ou artiste veux-tu rechercher sur YouTube ?", "Which title or artist would you like on YouTube?", search ? "youtube_search" : "youtube");
     return action({ name: search ? "search_youtube" : "play_youtube", query });
   }
-  const game = n.match(/^(?:lance[r]?|demarre[r]?|joue[r]?|mets|mettre|start|launch|play|ouvre|on fait|on joue|fais[- ]moi|let s play)\s+(?:(?:une partie de|une partie du|a la|aux|au|a|un|une|le|la)\s+)?(.+)$/);
-  if (game) {
+  const game = n.match(/^(?:(?:lance[r]?|demarre[r]?|joue[r]?|mets|mettre|start|launch|play|ouvre|on fait|on joue|fais[- ]moi|faire|let s play)\s+)?(?:(?:une partie de|une partie du|a la|aux|au|a|un petit|une petite|un|une|le|la)\s+)?(.+)$/);
+  const explicitGamePrefix = /^(?:lance[r]?|demarre[r]?|joue[r]?|mets|mettre|start|launch|play|ouvre|on fait|on joue|fais[- ]moi|faire|let s play|une partie de|une partie du)\b/.test(n);
+  if (game && explicitGamePrefix) {
     const g = game[1]!, difficulty = g.match(/\s+(?:en |mode |niveau )?(facile|moyen|moyenne|difficile|easy|medium|hard)$/)?.[1];
     const clean = difficulty ? g.replace(/\s+(?:en |mode |niveau )?(facile|moyen|moyenne|difficile|easy|medium|hard)$/, "") : g;
     const diff = difficulty && /facile|easy/.test(difficulty) ? "easy" : difficulty && /difficile|hard/.test(difficulty) ? "hard" : "medium";

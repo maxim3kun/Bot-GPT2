@@ -5,7 +5,7 @@ export function weatherTurn(input: string): WeatherRequest | null {
   const lead=n.replace(/^(?:(?:bien )?et toi\s+)?(?:(?:est[- ]ce que )?tu peux|peux[- ]tu|pourrais[- ]tu|can you|could you)\s+(?:me\s+)?/,"")
     .replace(/^(?:dis moi|indique moi|montre moi|donne moi|tell me)\s+(?:par exemple\s+)?/,"")
     .replace(/^(?:la|le|les|the)\s+/,"");
-  const direct=/^(?:(?:quelle?|quels?|what(?: s| is)?|donne[r]?(?: moi)?|affiche|montre(?: moi)?|consulte|show|tell me)(?: sera| est)?(?: la| le| les| the)?\s+)?(?:meteo|weather|temperature|temps)\b|^va t il pleuvoir\b/.test(lead);
+  const direct=/^(?:(?:quelle?|quels?|what(?: s| is)?|donne[r]?(?: moi)?|affiche|montre(?: moi)?|consulte|show|tell me)(?: sera| est)?(?: la| le| les| the)?\s+)?(?:meteo|weather|temperature|temps)\b|^(?:il fait quel temps|quel temps (?:fait[- ]il|il fait)|combien (?:fait[- ]il|il fait))\b|^(?:est[- ]ce qu )?(?:il )?(?:va[- ]t?[- ]?il pleuvoir|va pleuvoir|pleut)\b/.test(lead);
   const conversational=/\b(?:dis moi|indique moi|tell me|can you|could you)\b/.test(lead) &&
     /\b(?:meteo|weather|temperature|temps)\b/.test(lead);
   if (!direct&&!conversational) return null;
