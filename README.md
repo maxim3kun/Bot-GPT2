@@ -120,7 +120,14 @@ artifacts/
       app.ts / index.ts      — Serveur Express et démarrage
       bootstrap/             — Configuration et démarrage des fonctionnalités
       discord/               — Modules par domaine, dont :
-        message-create-handler.ts  — Pipeline messageCreate : routage IA, DM, commandes préfixées
+        message-create-handler.ts  — Pipeline messageCreate : orchestration des sous-handlers
+        message-handler-context.ts — Contexte partagé du pipeline messageCreate
+        message-natural-routing.ts — Routage IA en langage naturel et raccourci image
+        message-dm-chat.ts         — Chat IA en message privé
+        message-mention-chat.ts    — Chat IA sur @mention en serveur
+        message-ambient-listeners.ts — Echo, blindtest et ajout DJ en attente
+        message-prefix-*.ts        — Commandes préfixées par domaine (dispatch, fun,
+                                     musique, radio/YouTube, communauté, aide, inconnues…)
         interaction-handlers.ts    — Autocomplete, slash commands, modales et boutons
         ai-question-answerer.ts    — Pipeline de réponse IA et graphiques de recherche
         voice-chat-turn-handler.ts — Tour de conversation vocal de bout en bout

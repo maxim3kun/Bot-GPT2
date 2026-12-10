@@ -175,17 +175,20 @@ test("Server settings stay in admin help; setup documents only DATABASE_URL", as
 });
 
 test("The public command overview never advertises a slash-only command with a fake message prefix", () => {
-  const bot = readFileSync("src/discord/message-create-handler.ts", "utf8");
-  const messageHandler = bot.slice(bot.indexOf("const command = args.shift()"));
-  const sources = [messageHandler, ...["message-ai-commands", "message-game-commands", "admin-message-commands"]
-    .map((name) => readFileSync(`src/discord/${name}.ts`, "utf8"))];
+  const messageHandler = readFileSync("src/discord/message-prefix-dispatch.ts", "utf8");
+  const sources = [messageHandler, ...[
+    "message-prefix-fun", "message-prefix-music-generation", "message-prefix-owner-setup",
+    "message-prefix-voice-dj", "message-prefix-radio-youtube", "message-prefix-community",
+    "message-prefix-help", "message-prefix-utilities", "message-prefix-unknown",
+    "message-ai-commands", "message-game-commands", "admin-message-commands",
+  ].map((name) => readFileSync(`src/discord/${name}.ts`, "utf8"))];
   const implemented = new Set(sources.flatMap((source) => [...source.matchAll(/case "([\w-]+)":/g)].map((match) => match[1])));
   if (messageHandler.includes("isTranslationCommand(command)")) implemented.add("translate");
   if (messageHandler.includes("isMemeCommand(command)")) implemented.add("meme");
   if (messageHandler.includes("isCivicCommand(command)")) for (const command of ["vote", "loi", "feries"]) implemented.add(command);
   const dataExport = readFileSync("src/discord/data-export.ts", "utf8");
   for (const match of dataExport.matchAll(/command === "(excel|pdf)"/g)) implemented.add(match[1]);
-  const transportCommands = readFileSync("src/discord/message-create-handler.ts", "utf8");
+  const transportCommands = messageHandler;
   if (transportCommands.includes("handleWeatherCommand")) implemented.add("meteo");
   if (transportCommands.includes("handleJourneyCommand")) implemented.add("trajet");
   if (transportCommands.includes("handleTransportCommand(message")) {
