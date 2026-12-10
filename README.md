@@ -181,6 +181,15 @@ artifacts/
         radio-station-playback.ts  — Démarrage/arrêt d’une station radio
         radio-youtube.ts           — Lecture YouTube, effets sonores et recherche paginée
         radio-controls.ts          — Skip, pause, stop, vote-skip, file et live
+        karaoke.ts                 — Façade karaoke (ré-exporte les modules karaoke-*)
+        karaoke-lyrics-search.ts   — Recherche de paroles synchronisées (lrclib, iTunes, Deezer)
+        karaoke-plain-lyrics.ts    — Paroles non synchronisées (lrclib, lyrics.ovh) et lecture paginée
+        karaoke-youtube.ts         — Recherche et flux audio YouTube (play-dl, yt-dlp)
+        karaoke-state.ts           — Sessions, file, source audio, offset et messages de fin
+        karaoke-embeds.ts          — Embeds d’attente, prêt et paroles en direct
+        karaoke-picker.ts          — Sélecteur de chanson paginé par réactions
+        karaoke-playback.ts        — Lancement, boucle de paroles, synchro et file d’attente
+        karaoke-commands.ts        — Commandes karaoke (démarrage et arrêt)
         transport-*.ts             — Transports temps réel et itinéraires
         casino*.ts                 — Casino virtuel et profils
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
