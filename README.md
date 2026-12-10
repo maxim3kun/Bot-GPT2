@@ -96,6 +96,7 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `PORT` | Port du serveur Express |
 | `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_SENSITIVE_PER_MINUTE` | Limites de requêtes API par IP et par minute (globale / endpoints sensibles : login, génération Suno) ; `0` désactive ; `/api/healthz` et le webhook Suno sont exemptés |
 | `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
+| `USAGE_ALERT_MONTHLY_GROQ_CALLS` / `USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS` / `USAGE_ALERT_MONTHLY_SUNO_GENERATIONS` / `USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS` | Seuils d'alerte d'usage du mois en cours (défauts : 50 000 appels Groq, 100 000 caractères ElevenLabs, 500 générations Suno, 2 000 images) affichés dans `!status` et le champ `usageMonthlyAlerts` de `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 
 ---
 

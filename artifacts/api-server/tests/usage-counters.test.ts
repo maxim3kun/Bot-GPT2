@@ -276,3 +276,41 @@ test("history formats in French for !status", () => {
   assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
   assert.match(text, /nov\. 2026/);
 });
+
+// ── Monthly alert thresholds ────────────────────────────────────────────────
+
+import {
+  DEFAULT_MONTHLY_USAGE_THRESHOLDS,
+  exceededMonthlyUsageThresholds,
+  monthlyUsageThresholdsFromEnv,
+} from "../src/lib/bot-stats.js";
+
+test("monthly thresholds default prudently, parse env, 0 disables", () => {
+  assert.deepEqual(monthlyUsageThresholdsFromEnv({}), DEFAULT_MONTHLY_USAGE_THRESHOLDS);
+  const custom = monthlyUsageThresholdsFromEnv({
+    USAGE_ALERT_MONTHLY_GROQ_CALLS: "100",
+    USAGE_ALERT_MONTHLY_SUNO_GENERATIONS: "0",
+    USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS: "bogus",
+  });
+  assert.equal(custom.groqCalls, 100);
+  assert.equal(custom.sunoGenerations, 0);
+  assert.equal(custom.imageGenerations, DEFAULT_MONTHLY_USAGE_THRESHOLDS.imageGenerations);
+  // Monthly defaults sit above the session ones (a month outlasts a session).
+  assert.ok(DEFAULT_MONTHLY_USAGE_THRESHOLDS.groqCalls > DEFAULT_USAGE_THRESHOLDS.groqCalls);
+  assert.ok(DEFAULT_MONTHLY_USAGE_THRESHOLDS.elevenLabsChars > DEFAULT_USAGE_THRESHOLDS.elevenLabsChars);
+});
+
+test("monthly alerts report labels and stay silent without Mongo", () => {
+  const monthly = {
+    groqCalls: 60_000, elevenLabsCalls: 10, elevenLabsChars: 10,
+    sunoGenerations: 500, imageGenerations: 10,
+  };
+  assert.deepEqual(exceededMonthlyUsageThresholds(monthly), ["Groq", "Suno"]);
+  assert.deepEqual(exceededMonthlyUsageThresholds(null), []);
+  assert.deepEqual(
+    exceededMonthlyUsageThresholds(monthly, {
+      groqCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0,
+    }),
+    [],
+  );
+});

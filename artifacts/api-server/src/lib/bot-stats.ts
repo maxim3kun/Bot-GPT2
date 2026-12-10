@@ -148,3 +148,37 @@ export function exceededUsageThresholds(
   if (thresholds.imageGenerations > 0 && snapshot.imageGenerations >= thresholds.imageGenerations) exceeded.push("Images");
   return exceeded;
 }
+
+// ── Monthly alert thresholds ────────────────────────────────────────────────
+//
+// Session thresholds reset on every restart, so a slow monthly drift on a
+// paid provider stayed invisible. These apply to the persisted current-month
+// totals (usage-monthly.ts); same rules: counters only, 0 disables, nothing
+// is ever blocked. Defaults are ~10x the session ones, except ElevenLabs
+// characters (100k/month is already well past small paid plans).
+
+export const DEFAULT_MONTHLY_USAGE_THRESHOLDS: UsageThresholds = {
+  groqCalls: 50_000,
+  elevenLabsChars: 100_000,
+  sunoGenerations: 500,
+  imageGenerations: 2_000,
+};
+
+export function monthlyUsageThresholdsFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): UsageThresholds {
+  return {
+    groqCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_GROQ_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.groqCalls),
+    elevenLabsChars: parseThreshold(env["USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.elevenLabsChars),
+    sunoGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_SUNO_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.sunoGenerations),
+    imageGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.imageGenerations),
+  };
+}
+
+/** Labels of monthly counters at/over their threshold; [] when unavailable. */
+export function exceededMonthlyUsageThresholds(
+  monthly: UsageSnapshot | null,
+  thresholds: UsageThresholds = monthlyUsageThresholdsFromEnv(),
+): string[] {
+  return monthly ? exceededUsageThresholds(monthly, thresholds) : [];
+}
