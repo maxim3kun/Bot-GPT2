@@ -65,6 +65,7 @@ export interface TransportTimeOptions {
   serviceDate?: string;
   departureAfter?: number;
   arrivalBefore?: number;
+  maxDurationSeconds?: number;
   connectionAfter?: number;
   minimumWaitSeconds?: number;
 }
@@ -1039,7 +1040,8 @@ export class TransportBrowserClient {
       .filter((time) => time.departureAt >= notBefore)
       .filter((time) => time.departureAt > now + 24 * 3600 || !cancelled.has(time.tripId));
     const enriched = withArrivalApproximations(index, pairs, times, cancelled);
-    const missingArrivalCount = options.arrivalBefore === undefined ? 0 : enriched.filter((time) => {
+    const needsArrivalTime = options.arrivalBefore !== undefined || options.maxDurationSeconds !== undefined;
+    const missingArrivalCount = !needsArrivalTime ? 0 : enriched.filter((time) => {
       const at = time.arrivalAt ?? time.arrivalApproximation?.at;
       return at === undefined || at === null;
     }).length;
@@ -1047,7 +1049,11 @@ export class TransportBrowserClient {
       const at = time.arrivalAt ?? time.arrivalApproximation?.at;
       return at !== undefined && at !== null && at <= options.arrivalBefore!;
     });
-    const allowed = arrivalFiltered.filter(time => !traffic || idfmTimeAllowed(traffic, index, time, origin.ids, arrival.ids));
+    const durationFiltered = options.maxDurationSeconds === undefined ? arrivalFiltered : arrivalFiltered.filter((time) => {
+      const at = time.arrivalAt ?? time.arrivalApproximation?.at;
+      return at !== undefined && at !== null && at - time.departureAt <= options.maxDurationSeconds!;
+    });
+    const allowed = durationFiltered.filter(time => !traffic || idfmTimeAllowed(traffic, index, time, origin.ids, arrival.ids));
     const deduped = [...new Map(allowed.map((time) => [`${time.tripId}:${time.departureAt}`, time])).values()]
       .sort((a, b) => a.departureAt - b.departureAt).slice(0, 6);
     const later = !estimates.length && !schedules.length && deduped.length
@@ -1068,7 +1074,7 @@ export class TransportBrowserClient {
       : "Cancelled trips and skipped stops excluded.") : "";
     const disruptionNotes = traffic ? [
       !traffic.available ? (french ? "Alertes indisponibles : desserte non confirmée." : "Alerts unavailable: service not confirmed.") : "",
-      arrivalFiltered.length !== allowed.length ? (french ? "Passages touchés par une fermeture exclus." : "Departures affected by a closure excluded.") : "",
+      durationFiltered.length !== allowed.length ? (french ? "Passages touchés par une fermeture exclus." : "Departures affected by a closure excluded.") : "",
       idfmLive?.cancelled ? (french ? "Passages annoncés supprimés par l’exploitant." : "Reported departures cancelled by the operator.") : "",
       ...activeRules.filter(r => !r.blocking && [...origin.ids, ...arrival.ids].some(id => stopAffected(r, index, id)))
         .slice(0, 2).map(r => r.message),
@@ -1078,12 +1084,15 @@ export class TransportBrowserClient {
         french ? "mise à jour" : "updated"} ${new Intl.DateTimeFormat(french ? "fr-FR" : "en-GB", {
           timeZone: timezone, day: "2-digit", month: "2-digit", year: "numeric",
         }).format(new Date(line.source.updated))}` : ""}` : "";
-    const emptyMessage = idfmLive?.cancelled || arrivalFiltered.length !== allowed.length
+    const emptyMessage = idfmLive?.cancelled || durationFiltered.length !== allowed.length
       ? (french ? "Aucun passage confirmé pour ce trajet après prise en compte des perturbations."
         : "No confirmed departure for this journey after accounting for disruptions.")
       : options.arrivalBefore !== undefined && enriched.length > 0 && arrivalFiltered.length === 0
         ? (french ? "Aucun départ ne permet d’arriver avant l’heure demandée."
           : "No departure arrives before the requested time.")
+      : options.maxDurationSeconds !== undefined && arrivalFiltered.length > 0 && durationFiltered.length === 0
+        ? (french ? "Aucun départ ne correspond à la durée maximale demandée."
+          : "No departure fits within the requested maximum duration.")
       : serviceDate && deduped.length === 0
         ? (french ? "Aucun départ publié pour ce jour selon les critères choisis."
           : "No published departure for this day matches the selected options.")

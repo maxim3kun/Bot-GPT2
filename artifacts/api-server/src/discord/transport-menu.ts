@@ -61,13 +61,28 @@ function compareRouteNumbers(a: TransportLine, b: TransportLine) {
 
 function journeyDateOption(value: string, reference: number, timezone: string): string | null {
   const input = value.trim();
-  const date = input || localDate(reference, timezone);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const start = scheduledEpoch(date, "12:00:00", timezone);
-  if (start === null) return null;
   const today = localDate(reference, timezone);
+  let date = today;
+  if (input) {
+    const frenchMatch = input.match(/^(\d{2})[/.-](\d{2})[/.-](\d{4})$/);
+    if (frenchMatch) {
+      date = `${frenchMatch[3]}-${frenchMatch[2]}-${frenchMatch[1]}`;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(input)) {
+      date = input;
+    } else {
+      return null;
+    }
+  }
+  const start = scheduledEpoch(date, "12:00:00", timezone);
+  if (start === null || localDate(start, timezone) !== date) return null;
   if (date < today || date > addDays(today, 7)) return null;
   return date;
+}
+
+function formatDateInput(date: string, language: string): string {
+  const match = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return date;
+  return language === "fr" ? `${match[3]}/${match[2]}/${match[1]}` : date;
 }
 
 function localTimeOption(value: string, date: string, timezone: string): number | null | undefined {
@@ -1085,7 +1100,8 @@ export async function handleTransportSearch(
       } else cardContent += `\n\n**${title}**\n${stopText}`;
     }
     if (timeOptions.serviceDate || timeOptions.departureAfter || timeOptions.arrivalBefore ||
-      timeOptions.connectionAfter || timeOptions.minimumWaitSeconds !== undefined) {
+      timeOptions.maxDurationSeconds !== undefined || timeOptions.connectionAfter ||
+      timeOptions.minimumWaitSeconds !== undefined) {
       const timezone = index?.metadata?.timezone || "Europe/Paris";
       const summary = [
         ...(timeOptions.serviceDate ? [text(`Jour : ${displayLocalDate(timeOptions.serviceDate, timezone, language)}`,
@@ -1094,6 +1110,8 @@ export async function handleTransportSearch(
           `Depart after ${displayLocalTime(timeOptions.departureAfter, timezone)}`)] : []),
         ...(timeOptions.arrivalBefore ? [text(`Arrivée avant ${displayLocalTime(timeOptions.arrivalBefore, timezone)}`,
           `Arrive before ${displayLocalTime(timeOptions.arrivalBefore, timezone)}`)] : []),
+        ...(timeOptions.maxDurationSeconds !== undefined ? [text(`Durée max : ${Math.round(timeOptions.maxDurationSeconds / 60)} min`,
+          `Max duration: ${Math.round(timeOptions.maxDurationSeconds / 60)} min`)] : []),
         ...(arrival?.viaTransfer ? [
           timeOptions.connectionAfter
             ? text(`Correspondance après ${displayLocalTime(timeOptions.connectionAfter, timezone)}`,
@@ -1211,8 +1229,8 @@ export async function handleTransportSearch(
     const openedAtTime = service.currentTimeSeconds();
     const serviceDate = timeOptions.serviceDate ?? localDate(openedAtTime, timezone);
     const fields: LabelBuilder[] = [
-      new LabelBuilder().setLabel(text("Jour du trajet (AAAA-MM-JJ)", "Journey date (YYYY-MM-DD)"))
-        .setTextInputComponent(input("date", "AAAA-MM-JJ", 10, serviceDate)),
+      new LabelBuilder().setLabel(text("Jour du trajet (JJ/MM/AAAA)", "Journey date (YYYY-MM-DD)"))
+        .setTextInputComponent(input("date", text("JJ/MM/AAAA", "YYYY-MM-DD"), 10, formatDateInput(serviceDate, language))),
       new LabelBuilder().setLabel(text("Départ à partir de (HH:MM)", "Departure after (HH:MM)"))
         .setTextInputComponent(input("departure", "HH:MM", 5,
           timeOptions.departureAfter ? displayLocalTime(timeOptions.departureAfter, timezone) : undefined)),
@@ -1227,6 +1245,10 @@ export async function handleTransportSearch(
       ].filter(Boolean).join(" / ");
       fields.push(new LabelBuilder().setLabel(text("Correspondance : heure / attente min", "Transfer: time / wait min"))
         .setTextInputComponent(input("transfer", "08:30 / 10", 32, transferValue)));
+    } else {
+      fields.push(new LabelBuilder().setLabel(text("Durée maximale (min)", "Maximum duration (min)"))
+        .setTextInputComponent(input("maxDuration", "45", 4,
+          timeOptions.maxDurationSeconds !== undefined ? String(Math.round(timeOptions.maxDurationSeconds / 60)) : undefined)));
     }
     const stopAction = new StringSelectMenuBuilder().setCustomId("stopAction")
       .setPlaceholder(text("Choisir une action", "Choose an action"))
@@ -1235,8 +1257,10 @@ export async function handleTransportSearch(
         { label: text("Afficher les arrêts", "Show stops"), value: "show" },
         { label: text("Masquer les arrêts", "Hide stops"), value: "hide" },
         { label: text("Modifier les arrêts", "Change stops"), value: "modify" },
+        { label: text("Changer de ligne", "Change line"), value: "lines" },
+        { label: text("Réinitialiser les horaires", "Reset times"), value: "reset" },
       );
-    fields.push(new LabelBuilder().setLabel(text("Action sur les arrêts", "Stop action"))
+    fields.push(new LabelBuilder().setLabel(text("Actions du trajet", "Journey actions"))
       .setStringSelectMenuComponent(stopAction));
     let submitted;
     await interaction.showModal(new ModalBuilder().setCustomId(modalId).setTitle(text("Options du trajet", "Journey options"))
@@ -1248,11 +1272,30 @@ export async function handleTransportSearch(
       await submitted.reply({ content: text("Ces options ne correspondent plus au menu actuel.", "These options no longer match the current menu."), ephemeral: true });
       return;
     }
+    const selectedStopAction = submitted.fields.getStringSelectValues("stopAction")[0] ?? "none";
+    if (!["none", "show", "hide", "modify", "lines", "reset"].includes(selectedStopAction)) {
+      await submitted.reply({ content: text("Action sur le trajet invalide.", "Invalid journey action."), ephemeral: true });
+      return;
+    }
+    if (selectedStopAction === "reset" || selectedStopAction === "lines") {
+      busy = true;
+      try { await submitted.deferUpdate(); } catch (error) { busy = false; throw error; }
+      timeOptions = {};
+      if (selectedStopAction === "lines") {
+        resumeFavorite = undefined;
+        showPreviousStops = false;
+        lineFilter = "";
+        await run(() => loadLines());
+        return;
+      }
+      await run(() => showDepartures(true));
+      return;
+    }
     const submittedAtTime = service.currentTimeSeconds();
     const selectedDate = journeyDateOption(submitted.fields.getTextInputValue("date"), submittedAtTime, timezone);
     if (!selectedDate) {
-      await submitted.reply({ content: text("Choisis une date entre aujourd’hui et les 7 prochains jours, au format AAAA-MM-JJ.",
-        "Choose a date from today through the next 7 days in YYYY-MM-DD format."), ephemeral: true });
+      await submitted.reply({ content: text("Choisis une date entre aujourd’hui et les 7 prochains jours, au format JJ/MM/AAAA.",
+        "Choose a date from today through the next 7 days in YYYY-MM-DD or DD/MM/YYYY format."), ephemeral: true });
       return;
     }
     const departureText = submitted.fields.getTextInputValue("departure").trim();
@@ -1270,6 +1313,17 @@ export async function handleTransportSearch(
       await submitted.reply({ content: text("Heure limite d’arrivée invalide. Utilise le format HH:MM.",
         "Invalid arrival deadline. Use HH:MM."), ephemeral: true });
       return;
+    }
+    const maxDurationText = !arrival?.viaTransfer ? submitted.fields.getTextInputValue("maxDuration").trim() : "";
+    let maxDurationMinutes: number | undefined;
+    if (maxDurationText) {
+      const parsedDuration = Number(maxDurationText);
+      if (!/^\d{1,3}$/.test(maxDurationText) || !Number.isInteger(parsedDuration) || parsedDuration < 1 || parsedDuration > 720) {
+        await submitted.reply({ content: text("La durée maximale doit être un nombre entier entre 1 et 720 minutes.",
+          "Maximum duration must be a whole number from 1 to 720 minutes."), ephemeral: true });
+        return;
+      }
+      maxDurationMinutes = parsedDuration;
     }
     const transferText = arrival?.viaTransfer ? submitted.fields.getTextInputValue("transfer") : "";
     const transferOptions = arrival?.viaTransfer ? parseTransferOptions(transferText) : {};
@@ -1295,11 +1349,6 @@ export async function handleTransportSearch(
         "Wait must be a whole number from 0 to 360 minutes."), ephemeral: true });
       return;
     }
-    const selectedStopAction = submitted.fields.getStringSelectValues("stopAction")[0] ?? "none";
-    if (!["none", "show", "hide", "modify"].includes(selectedStopAction)) {
-      await submitted.reply({ content: text("Action sur les arrêts invalide.", "Invalid stop action."), ephemeral: true });
-      return;
-    }
     busy = true;
     try { await submitted.deferUpdate(); } catch (error) { busy = false; throw error; }
     const today = localDate(submittedAtTime, timezone);
@@ -1307,6 +1356,7 @@ export async function handleTransportSearch(
       ...(selectedDate !== today ? { serviceDate: selectedDate } : {}),
       ...(departureAfter !== undefined ? { departureAfter } : {}),
       ...(arrivalBefore !== undefined ? { arrivalBefore } : {}),
+      ...(maxDurationMinutes !== undefined ? { maxDurationSeconds: maxDurationMinutes * 60 } : {}),
       ...(connectionAfter !== undefined ? { connectionAfter } : {}),
       ...(waitMinutes !== undefined ? { minimumWaitSeconds: waitMinutes * 60 } : {}),
     };

@@ -359,9 +359,15 @@ export class TflTransportClient {
     }
     if (futureDate) notes.push(french ? "Date future : horaires théoriques uniquement, sans temps réel."
       : "Future date: scheduled times only, no live data.");
-    if (options.arrivalBefore !== undefined) {
+    const needsArrivalTime = options.arrivalBefore !== undefined || options.maxDurationSeconds !== undefined;
+    if (needsArrivalTime) {
       const hadMissingArrival = times.some(time => time.arrivalAt === null);
-      times = times.filter(time => time.arrivalAt !== null && time.arrivalAt <= options.arrivalBefore!);
+      if (options.arrivalBefore !== undefined) {
+        times = times.filter(time => time.arrivalAt !== null && time.arrivalAt <= options.arrivalBefore!);
+      }
+      if (options.maxDurationSeconds !== undefined) {
+        times = times.filter(time => time.arrivalAt !== null && time.arrivalAt - time.departureAt <= options.maxDurationSeconds!);
+      }
       if (hadMissingArrival) notes.push(french
         ? "Les trajets sans heure d’arrivée publiée ont été exclus."
         : "Journeys without a published arrival time were excluded.");

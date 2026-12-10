@@ -541,25 +541,54 @@ test("Options modal integrates stop visibility, stop editing, date and arrival f
   assert.ok(!JSON.stringify(ui.prompt.embeds).includes("Arrêts intermédiaires"));
   assert.match(JSON.stringify(ui.prompt.embeds), /Aucun départ ne permet d’arriver avant l’heure demandée/);
 
-  // Selecting a future date (+1 day) shows scheduled departures with the day in options.
-  ui.setModalValues({ date: "2026-11-11", departure: "", arrival: "" });
+  // Selecting a future date (+1 day) in French DD/MM/YYYY format shows scheduled departures with the day in options.
+  const dateField = ui.lastModal.components.find((item: any) => item.component?.custom_id === "date");
+  assert.match(dateField.label, /JJ\/MM\/AAAA/);
+  assert.equal(dateField.component.value, "10/11/2026");
+
+  ui.setModalValues({ date: "11/11/2026", departure: "", arrival: "", maxDuration: "" });
   ui.setModalSelectValues({ stopAction: ["none"] });
   await ui.click("options");
   await until(() => JSON.stringify(ui.prompt.embeds).includes("Jour : 11/11/2026"));
   assert.match(JSON.stringify(ui.prompt.embeds), /Date future/);
 
-  // Date beyond +7 days is rejected with an ephemeral message.
-  ui.setModalValues({ date: "2026-11-25" });
+  // Maximum duration filters out longer journeys and displays the option in the summary.
+  ui.setModalValues({ date: "10/11/2026", departure: "", arrival: "", maxDuration: "5" });
+  ui.setModalSelectValues({ stopAction: ["none"] });
+  await ui.click("options");
+  await until(() => JSON.stringify(ui.prompt.embeds).includes("Durée max : 5 min"));
+  assert.match(JSON.stringify(ui.prompt.embeds), /durée maximale demandée/);
+
+  // Resetting options clears all time, date and duration filters.
+  ui.setModalValues({});
+  ui.setModalSelectValues({ stopAction: ["reset"] });
+  await ui.click("options");
+  await until(() => !JSON.stringify(ui.prompt.embeds).includes("Options du trajet"));
+
+  // Date beyond +7 days or impossible calendar date is rejected with an ephemeral message.
+  ui.setModalValues({ date: "25/11/2026" });
   ui.setModalSelectValues({ stopAction: ["none"] });
   const rejected = await ui.click("options");
   assert.equal(rejected.replies[0]?.ephemeral, true);
-  assert.match(rejected.replies[0]?.content, /7 prochains jours/);
+  assert.match(rejected.replies[0]?.content, /JJ\/MM\/AAAA/);
+
+  ui.setModalValues({ date: "31/02/2026" });
+  const impossibleDate = await ui.click("options");
+  assert.equal(impossibleDate.replies[0]?.ephemeral, true);
 
   ui.setModalValues({});
   ui.setModalSelectValues({ stopAction: ["modify"] });
   await ui.click("options");
   await until(() => ui.prompt.content.includes("arrêt d’arrivée"));
   assert.doesNotMatch(ui.prompt.content, /La recherche est en cours/);
+
+  // Re-open result and jump directly back to line selection via "Changer de ligne".
+  await ui.click("choose", destination.value);
+  await until(() => !!ui.prompt.embeds[0]?.title);
+  ui.setModalValues({});
+  ui.setModalSelectValues({ stopAction: ["lines"] });
+  await ui.click("options");
+  await until(() => ui.prompt.content.includes("Choisis une ligne"));
   ui.collector.stop("cancelled");
 });
 

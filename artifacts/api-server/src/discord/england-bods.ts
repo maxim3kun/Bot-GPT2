@@ -169,8 +169,11 @@ export class BodsTransportClient {
       .filter(time => !serviceDate || localDate(time.departureAt, timezone) === serviceDate)
       .filter(time => time.departureAt >= notBefore);
     const arrivalBefore = options.arrivalBefore;
-    const times = arrivalBefore === undefined ? candidates.slice(0, 6)
-      : candidates.filter(time => time.arrivalAt !== null && time.arrivalAt <= arrivalBefore).slice(0, 6);
+    const maxDurationSeconds = options.maxDurationSeconds;
+    const filtered = candidates
+      .filter(time => arrivalBefore === undefined || (time.arrivalAt !== null && time.arrivalAt <= arrivalBefore))
+      .filter(time => maxDurationSeconds === undefined || (time.arrivalAt !== null && time.arrivalAt - time.departureAt <= maxDurationSeconds));
+    const times = filtered.slice(0, 6);
     const notes = [index.sourceWarning ?? "", "Source : Bus Open Data Service · Open Government Licence",
       french ? "Trajets directs ; temps réel et perturbations non intégrés pour cette source."
         : "Direct journeys; live predictions and disruption alerts are not integrated for this source."];

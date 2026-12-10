@@ -654,9 +654,13 @@ export class SingaporeDataMallTransportClient implements TransportProvider {
     let allTimes = [...times, ...live].sort((a, b) => a.departureAt - b.departureAt)
       .filter((item, i, values) => values.findIndex(other => Math.abs(other.departureAt - item.departureAt) < 60) === i)
       .slice(0, 6);
-    const missingArrivalCount = options.arrivalBefore === undefined ? 0 : allTimes.filter(item => item.arrivalAt == null).length;
+    const needsArrivalTime = options.arrivalBefore !== undefined || options.maxDurationSeconds !== undefined;
+    const missingArrivalCount = !needsArrivalTime ? 0 : allTimes.filter(item => item.arrivalAt == null).length;
     if (options.arrivalBefore !== undefined) {
       allTimes = allTimes.filter(item => item.arrivalAt !== null && item.arrivalAt <= options.arrivalBefore!);
+    }
+    if (options.maxDurationSeconds !== undefined) {
+      allTimes = allTimes.filter(item => item.arrivalAt !== null && item.arrivalAt - item.departureAt <= options.maxDurationSeconds!);
     }
     const frequency = [service?.AM_Peak_Freq, service?.AM_Offpeak_Freq, service?.PM_Peak_Freq, service?.PM_Offpeak_Freq]
       .filter(Boolean).join(" · ");
