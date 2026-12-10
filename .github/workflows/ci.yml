@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck and offline tests (api-server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # No packageManager field in the root package.json; lockfile is v9,
+          # which pnpm 10 reads fine.
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      # Filtered install: only @workspace/api-server and its workspace
+      # dependencies (@workspace/api-zod, @workspace/db), plus the workspace
+      # root (which provides tsc). The full workspace typecheck is not run
+      # here because other artifacts (e.g. lib/api-client-react) are not
+      # installed by this filtered install.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter @workspace/api-server...
+
+      - name: Typecheck api-server
+        run: pnpm --filter @workspace/api-server run typecheck
+
+      # Offline suites only, no secrets required (see the test:ci script in
+      # artifacts/api-server/package.json). Deliberately excluded:
+      # - test:voices: needs the local Piper voice worker installed.
+      # - check:*:live and test:crypto-live-connection: call live external
+      #   providers (transport, weather, Binance) and need network/secrets.
+      # - transport suites (test:transport*): not yet verified offline in CI.
+      - name: Run offline test suites
+        run: pnpm --filter @workspace/api-server run test:ci
