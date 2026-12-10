@@ -4,9 +4,15 @@ import pinoHttp from "pino-http";
 import path from "path";
 import { fileURLToPath } from "url";
 import router from "./routes";
+import { createApiRateLimit } from "./middlewares/rate-limit.js";
 import { logger } from "./lib/logger";
 
 const app: Express = express();
+
+// Railway terminates TLS in front of the app (one proxy hop). Without this,
+// req.ip is the proxy address for every client, which silently turned the
+// per-IP login/Activity limits into global ones.
+app.set("trust proxy", 1);
 
 app.use(
   pinoHttp({
@@ -83,7 +89,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, "..", "public");
 const activityDir = path.join(publicDir, "activity");
 
-app.use("/api", router);
+app.use("/api", createApiRateLimit(), router);
 app.use("/activity", express.static(activityDir, { index: false }));
 app.get(/^\/activity(?:\/[^/]+)?\/?$/, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
