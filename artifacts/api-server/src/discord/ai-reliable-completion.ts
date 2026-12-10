@@ -86,61 +86,86 @@ function beginsWithShortSafetyRefusal(text: string, language: string): boolean {
   return refusalStarts[language]?.test(normalized) ?? false;
 }
 
+function needsCalculationTool(text: string | undefined, hasEvidence: boolean): boolean {
+  if (!text || hasEvidence) return true;
+  if (/\d|[+\-*/%=×÷]/.test(text)) return true;
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /\b(?:calcul\w*|combien|somme|total|moyenne|pourcent\w*|percent\w*|ratio|convert\w*|gramme?s?|kilo\w*|tonnes?|kg|co2|carbone|carbon|plus|moins|fois|divis\w*|multipli\w*|add|subtract|multiply|divide|sum|average|half|double|triple|moitie|tiers|quart)\b/.test(normalized);
+}
+
+function needsTransitBoundary(text: string | undefined): boolean {
+  if (!text) return false;
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /\b(?:bus|autobus|metro|tram\w*|train|rer|ter|tgv|sncf|ratp|idfm|tfl|bods|gare|station|arret|ligne|horaire\w*|trajet\w*|itineraire\w*|correspondance\w*|transport\w*|transit|route|schedule|timetable|departure\w*|arrival\w*)\b/.test(normalized);
+}
+
 /** The model gets a bounded calculator, never command execution or arbitrary code. */
 async function createReliableCompletionInner(openai: OpenAI, params: Params): Promise<ReliableCompletion> {
   const { currentUserText, evidence, correction, responseLanguage, verifiedFacts = [], playfulProvocation, reportedBotInsult,
     latencyContext: _latencyContext, promptMode, ...request } = params;
   const compactPrompt = promptMode !== undefined;
   const verifiedCalculations: unknown[] = [];
+  const includeCalculator = !compactPrompt && needsCalculationTool(currentUserText, Boolean(evidence?.length));
+  const includeSilenceTool = !compactPrompt && Boolean(currentUserText && validSilenceRequest('{"reason":"no_response_needed"}', currentUserText));
+  const systemParts = compactPrompt ? [] : [
+    ...(includeCalculator ? [CALCULATION_INSTRUCTIONS] : []),
+    CONVERSATION_GUIDANCE,
+    isBanterRetraction(currentUserText ?? "")
+      ? PLAYFUL_BANTER_RETRACTION_GUIDANCE
+      : reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? "")
+        ? REPORTED_BOT_INSULT_GUIDANCE
+        : playfulRoastGuidanceFor(currentUserText ?? "") ||
+          (playfulProvocation ? PLAYFUL_BOT_PROVOCATION_GUIDANCE : ""),
+    ...(needsTransitBoundary(currentUserText) ? [
+      "Never invent public-transit routes, line directions, transfers, station counts or travel times from memory. " +
+      "Verified route guidance is handled separately by the official transport integration. If a navigation question " +
+      "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
+      "Never claim that a route calculation or a real-time lookup occurred when it did not.",
+    ] : []),
+    ...(isCondescendingRemark(currentUserText ?? "") ? [
+      "The current message includes condescension. Give a short response in the active persona's voice; a dry, pointed, playful reply is allowed. Keep any jab about the wording or behavior, not the person's worth. If there is a useful question or request, answer it directly rather than focusing only on tone.",
+    ] : []),
+    ecologyGuidanceFor(correction?.question ?? currentUserText ?? ""),
+  ].filter(Boolean);
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = compactPrompt
     ? params.messages
     : [
-        { role: "system", content: CALCULATION_INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE + "\n" +
-          (isBanterRetraction(currentUserText ?? "")
-            ? PLAYFUL_BANTER_RETRACTION_GUIDANCE
-            : reportedBotInsult || isReportedBotSexualizedInsult(currentUserText ?? "")
-              ? REPORTED_BOT_INSULT_GUIDANCE
-              : playfulRoastGuidanceFor(currentUserText ?? "") ||
-                (playfulProvocation ? PLAYFUL_BOT_PROVOCATION_GUIDANCE : "")) + "\n" +
-          "Never invent public-transit routes, line directions, transfers, station counts or travel times from memory. " +
-          "Verified route guidance is handled separately by the official transport integration. If a navigation question " +
-          "reaches you without verified transport evidence, ask for the departure and destination or say you cannot verify it. " +
-          "Never claim that a route calculation or a real-time lookup occurred when it did not.\n" +
-          (isCondescendingRemark(currentUserText ?? "")
-            ? "The current message includes condescension. Give a short response in the active persona's voice; a dry, pointed, playful reply is allowed. Keep any jab about the wording or behavior, not the person's worth. If there is a useful question or request, answer it directly rather than focusing only on tone.\n"
-            : "") +
-          ecologyGuidanceFor(correction?.question ?? currentUserText ?? "") },
+        { role: "system", content: systemParts.join("\n") },
         ...params.messages,
       ];
+  const activeTools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+    ...(includeCalculator ? [{
+      type: "function" as const,
+      function: {
+        name: "verified_calculation",
+        description: "Verify bounded arithmetic or g/kg/t conversion. Does not validate source data.",
+        parameters: {
+          type: "object", additionalProperties: false, required: ["operation", "values"],
+          properties: {
+            operation: { type: "string", enum: ["add", "subtract", "multiply", "divide", "convert_mass"] },
+            values: { type: "array", minItems: 1, maxItems: 16, items: { type: "number" } },
+            from: { type: "string", enum: ["g", "kg", "t"] },
+            to: { type: "string", enum: ["g", "kg", "t"] },
+          },
+        },
+      },
+    }] : []),
+    ...(includeSilenceTool ? [{
+      type: "function" as const,
+      function: {
+        name: "choose_silence",
+        description: "Choose zero messages only when the user explicitly asked for no reply, or sent a short acknowledgement with nothing to answer. Rudeness is not a reason for silence.",
+        parameters: {
+          type: "object", additionalProperties: false, required: ["reason"],
+          properties: { reason: { type: "string", enum: ["no_response_needed"] } },
+        },
+      },
+    }] : []),
+  ];
   for (let round = 0; round < (compactPrompt ? 1 : 3); round++) {
     const completion = await withOneTransientProviderRetry(() => openai.chat.completions.create({
       ...request, messages,
-      ...(!compactPrompt && round < 2 ? { tools: [{
-        type: "function" as const,
-        function: {
-          name: "verified_calculation",
-          description: "Verify bounded arithmetic or g/kg/t conversion. Does not validate source data.",
-          parameters: {
-            type: "object", additionalProperties: false, required: ["operation", "values"],
-            properties: {
-              operation: { type: "string", enum: ["add", "subtract", "multiply", "divide", "convert_mass"] },
-              values: { type: "array", minItems: 1, maxItems: 16, items: { type: "number" } },
-              from: { type: "string", enum: ["g", "kg", "t"] },
-              to: { type: "string", enum: ["g", "kg", "t"] },
-            },
-          },
-        },
-      }, ...(currentUserText ? [{
-        type: "function" as const,
-        function: {
-          name: "choose_silence",
-          description: "Choose zero messages only when the user explicitly asked for no reply, or sent a short acknowledgement with nothing to answer. Rudeness is not a reason for silence.",
-          parameters: {
-            type: "object", additionalProperties: false, required: ["reason"],
-            properties: { reason: { type: "string", enum: ["no_response_needed"] } },
-          },
-        },
-      }] : [])], parallel_tool_calls: false } : {}),
+      ...(!compactPrompt && round < 2 && activeTools.length ? { tools: activeTools, parallel_tool_calls: false } : {}),
     }));
     incrementGroqCalls();
     const choice = completion.choices[0];

@@ -127,3 +127,16 @@ test("A delayed denial or unavailable access check closes the audio stream befor
   assert.equal(await authorizeAudioStream({ destroy: () => { destroyed = true; } }, async () => true), true);
   assert.equal(destroyed, false);
 });
+
+test("Natural conversational phrasing resolves agenda, games, music controls and bus timetables", () => {
+  assert.deepEqual(selectAiCommand("c'est quoi mon agenda ?", stations), { kind: "action", action: { name: "show_private_agenda" } });
+  assert.deepEqual(selectAiCommand("quels sont mes prochains rappels", stations), { kind: "action", action: { name: "show_private_agenda" } });
+  assert.deepEqual(selectAiCommand("on fait un démineur facile", stations), { kind: "action", action: { name: "start_minesweeper", difficulty: "easy" } });
+  assert.deepEqual(selectAiCommand("fais-moi un puissance 4", stations), { kind: "action", action: { name: "start_connect4" } });
+  assert.deepEqual(selectAiCommand("c'est quoi cette musique ?", stations), { kind: "action", action: { name: "music_current" } });
+  assert.deepEqual(selectAiCommand("change de musique", stations), { kind: "action", action: { name: "music_skip" } });
+  assert.deepEqual(selectAiCommand("y a-t-il un bus à Amiens ?", stations), {
+    kind: "action",
+    action: { name: "search_transport", mode: "bus", place: "Amiens" },
+  });
+});

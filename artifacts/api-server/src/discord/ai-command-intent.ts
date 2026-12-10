@@ -38,7 +38,7 @@ const none: CommandIntent = { kind: "none" };
 export const hasRouteRequest = (text: string) => /\b(?:itineraire|trajet|correspondance|chemin|comment.*(?:aller|rendre|rejoindre)|quel(?:le)?s?.*(?:prendre|emprunter)|quelle direction|route from|how.*get)\b/.test(actionText(text));
 export function isTimetableSearch(text: string) {
   const n = actionText(requestBody(text));
-  return !hasRouteRequest(n) && /^(?:(?:quels? (?:sont )?(?:les? )?|donne[r]?(?: moi)? |montre[r]?(?: moi)? |affiche[r]?(?: moi)? |cherche[r]? |recherche[r]? |consulte[r]? |ouvre |ouvrir |trouve[r]? |show |search )?(?:les? |une? |la |des? )?)(?:horaires?|prochains? (?:passages?|departs?|bus|metros?|trains?|trams?)|recherche (?:de )?transports?|autobus|bus|metro|tram|train|rer)\b/.test(n);
+  return !hasRouteRequest(n) && /^(?:(?:quels? (?:sont |est )?(?:les? |le |la )?|y a[- ]t[- ]il (?:un |une |des )?|il y a (?:un |une |des )?|donne[r]?(?: moi)? |montre[r]?(?: moi)? |affiche[r]?(?: moi)? |cherche[r]? |recherche[r]? |consulte[r]? |ouvre |ouvrir |trouve[r]? |show |search )?(?:les? |une? |la |le |des? |du )?)(?:horaires?|prochains? (?:passages?|departs?|bus|metros?|trains?|trams?)|recherche (?:de )?transports?|autobus|bus|metro|tram|train|rer)\b/.test(n);
 }
 export function selectAiCommand(text: string, stations: Readonly<Record<string, { name: string }>>): CommandIntent {
   const safety = commandSafety(text);
@@ -70,7 +70,7 @@ export function selectAiCommand(text: string, stations: Readonly<Record<string, 
       .replace(/^l['’]article\b/i, "Article").replace(/\bdu (code\b)/i, "$1").replace(/[?!.,]+$/g, "").trim();
     if (query.length > 2) return action({ name: "civic_lookup", section: "law", query: query.slice(0, 160) });
   }
-  if (/^(?:(?:montre|affiche|consulte|liste|voir|ouvre|show|list|open)\s+(?:moi\s+)?(?:mon|mes|my)?\s*(?:agenda|rappels?|reminders?)|(?:mon|mes|my)\s+(?:agenda|rappels?))$/.test(n)) {
+  if (/^(?:(?:montre|affiche|consulte|liste|voir|ouvre|show|list|open|check)\s+(?:moi\s+)?(?:mon|mes|my)?\s*(?:prochains?\s+)?(?:agenda|rappels?|reminders?)|(?:c est quoi|quels? sont|qu est ce que j ai dans|what (?:is|are))\s+(?:mon|mes|my)\s+(?:prochains?\s+)?(?:agenda|rappels?|reminders?)|(?:mon|mes|my)\s+(?:prochains?\s+)?(?:agenda|rappels?|reminders?))$/.test(n)) {
     return action({ name: "show_private_agenda" });
   }
   const station = extractRadioStationRequest(body, stations);
@@ -82,10 +82,10 @@ export function selectAiCommand(text: string, stations: Readonly<Record<string, 
   if (/^(?:(?:mets|mettre|fais|faire)\s+(?:la |le |en )?)?pause(?: (?:la |le |de la )?(?:musique|lecture|son|radio))?$/.test(n) ||
     /^(?:mets|mettre) (?:la |le )?(?:musique|lecture|son|radio) en pause$/.test(n)) return action({ name: "music_pause" });
   if (/^(?:reprends|reprendre|reprend|relance|resume)(?: (?:la |le |de la )?(?:musique|lecture|son|radio))?$/.test(n)) return action({ name: "music_resume" });
-  if (/^(?:suivant|suivante|skip|passe (?:au |a la )?(?:morceau |titre |chanson )?suivant(?:e)?|(?:morceau|titre|chanson) suivant(?:e)?)$/.test(n)) return action({ name: "music_skip" });
+  if (/^(?:suivant|suivante|skip|passe (?:au |a la |la )?(?:morceau |titre |chanson |musique )?(?:suivant(?:e)?)?|change de (?:musique|chanson|morceau|titre)|(?:morceau|titre|chanson) suivant(?:e)?)$/.test(n)) return action({ name: "music_skip" });
   if (/^(?:arrete|arreter|stop|stoppe|coupe|couper)(?: (?:la |le |de la )?(?:musique|lecture|son|radio))$/.test(n)) return action({ name: "music_stop" });
   if (/^(?:(?:montre|affiche|voir|show) (?:moi )?(?:la |le )?)?(?:file d attente|queue)(?: (?:musicale|musique))?$/.test(n)) return action({ name: "music_queue" });
-  if (/^(?:quel(?:le)? (?:est |est le |est la )?(?:le |la )?(?:titre|morceau|chanson|musique)(?: (?:actuel(?:le)?|en cours|qui joue|joue))?|qu est ce qui joue|what s playing|now playing|titre en cours)$/.test(n)) return action({ name: "music_current" });
+  if (/^(?:(?:quel(?:le)? (?:est |est le |est la )?(?:le |la )?|c est quoi (?:ce |cette |le |la )?)(?:titre|morceau|chanson|musique|son)(?: (?:actuel(?:le)?|en cours|qui joue|joue))?|qu est ce qui joue|what s playing|now playing|titre en cours)$/.test(n)) return action({ name: "music_current" });
   const youtube = body.match(/^(?:joue[r]?|mets|mettre|lance[r]?|[eé]coute[r]?|play)\s+(?:(?:sur\s+)?YouTube\s+)?(.+?)(?:\s+sur\s+YouTube)?$/i);
   const search = body.match(/^(?:cherche[r]?|recherche[r]?|search)\s+(?:sur\s+YouTube\s+(.+)|(.+?)\s+sur\s+YouTube)$/i);
   if (/^(?:cherche[r]?|recherche[r]?|search)\s+(?:sur\s+)?YouTube$/i.test(body))
@@ -97,7 +97,7 @@ export function selectAiCommand(text: string, stations: Readonly<Record<string, 
       return clarify("Quel titre ou artiste veux-tu rechercher sur YouTube ?", "Which title or artist would you like on YouTube?", search ? "youtube_search" : "youtube");
     return action({ name: search ? "search_youtube" : "play_youtube", query });
   }
-  const game = n.match(/^(?:lance[r]?|demarre[r]?|joue[r]?|mets|mettre|start|launch|play|ouvre)\s+(?:(?:une partie de|une partie du|a la|aux|au|a|un|une|le|la)\s+)?(.+)$/);
+  const game = n.match(/^(?:lance[r]?|demarre[r]?|joue[r]?|mets|mettre|start|launch|play|ouvre|on fait|on joue|fais[- ]moi|let s play)\s+(?:(?:une partie de|une partie du|a la|aux|au|a|un|une|le|la)\s+)?(.+)$/);
   if (game) {
     const g = game[1]!, difficulty = g.match(/\s+(?:en |mode |niveau )?(facile|moyen|moyenne|difficile|easy|medium|hard)$/)?.[1];
     const clean = difficulty ? g.replace(/\s+(?:en |mode |niveau )?(facile|moyen|moyenne|difficile|easy|medium|hard)$/, "") : g;

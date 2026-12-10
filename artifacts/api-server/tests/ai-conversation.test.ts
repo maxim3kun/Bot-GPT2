@@ -1011,3 +1011,24 @@ test("Private historical questions are not sent to public search, simple calcula
   assert.match(result.immediateReply!, /= 4/);
   assert.doesNotMatch(result.immediateReply!, /raison|excuse/);
 });
+
+test("Casual chat omits unused calculator, silence and transit tool payloads to save Groq tokens", async () => {
+  const casual = provider([completion("Salut !")]);
+  await createReliableCompletion(casual.client, {
+    model: "openai/gpt-oss-120b",
+    currentUserText: "I love Peith",
+    messages: [{ role: "user", content: "I love Peith" }],
+  });
+  assert.equal(casual.requests[0]?.tools, undefined);
+  const casualSystem = String((casual.requests[0]?.messages as { content: string }[])[0]?.content ?? "");
+  assert.doesNotMatch(casualSystem, /verified_calculation|public-transit routes/);
+
+  const math = provider([completion("42")]);
+  await createReliableCompletion(math.client, {
+    model: "openai/gpt-oss-120b",
+    currentUserText: "Combien font 21 * 2 ?",
+    messages: [{ role: "user", content: "Combien font 21 * 2 ?" }],
+  });
+  const mathTools = (math.requests[0]?.tools as { function: { name: string } }[]) ?? [];
+  assert.deepEqual(mathTools.map((tool) => tool.function.name), ["verified_calculation"]);
+});
