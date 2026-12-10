@@ -609,30 +609,37 @@ export class SingaporeDataMallTransportClient implements TransportProvider {
     if (!serviceNo) throw new TransportDataError("Identifiant de ligne bus LTA invalide.");
     const stopId = origin.ids[0]!;
     const now = Math.floor(this.now() / 1000), french = language === "fr";
+    const today = localDate(now, TIMEZONE);
+    const serviceDate = options.serviceDate;
+    const dateStart = serviceDate ? scheduledEpoch(serviceDate, "00:00:00", TIMEZONE) : undefined;
+    if (serviceDate && dateStart == null) throw new TransportDataError("La date du trajet est invalide.");
+    const futureDate = !!serviceDate && serviceDate > today;
+    const day = serviceDate ?? today;
+    const notBefore = Math.max(futureDate ? dateStart! : now, options.departureAfter ?? dateStart ?? now);
     const directionRows = (await this.busRoutesForService(serviceNo, routeId.split(":").at(-1)))
       .sort((a, b) => Number(a.StopSequence) - Number(b.StopSequence));
     const routeRows = directionRows.filter(row => row.BusStopCode === stopId);
     const row = routeRows[0];
     const stop = index.stops.get(stopId);
     if (!row || !stop) throw new TransportDataError("LTA ne publie plus l’arrêt choisi dans cette direction.");
-    const weekday = new Intl.DateTimeFormat("en", { timeZone: TIMEZONE, weekday: "short" }).format(new Date(now * 1000));
+    const weekday = new Intl.DateTimeFormat("en", { timeZone: TIMEZONE, weekday: "short" })
+      .format(new Date((dateStart ?? now) * 1000));
     const fields = weekday === "Sat" ? ["SAT_FirstBus", "SAT_LastBus"] :
       weekday === "Sun" ? ["SUN_FirstBus", "SUN_LastBus"] : ["WD_FirstBus", "WD_LastBus"];
-    const day = localDate(now, TIMEZONE);
     const times: JourneyTime[] = [];
     for (const field of fields) {
       const raw = String(row[field as keyof BusRouteRow] ?? "").trim();
       if (!/^\d{4}$/.test(raw)) continue;
       const clock = `${raw.slice(0, 2)}:${raw.slice(2)}:00`;
       const at = scheduledEpoch(day, clock, TIMEZONE);
-      if (at !== null && at >= Math.max(now, options.departureAfter ?? now)) {
+      if (at !== null && at >= notBefore) {
         times.push({ tripId: `lta:${serviceNo}:${routeId}:${field}:${day}`, departureAt: at,
           arrivalAt: null, realtime: false, departureStopId: stopId, arrivalStopId: arrival.ids[0] });
       }
     }
     const serviceData = await this.busServices();
     const service = serviceData.find(item => item.ServiceNo === serviceNo && String(item.Direction) === routeId.split(":").at(-1));
-    const response = await this.apiJson<BusArrivalResponse>(`/v3/BusArrival?BusStopCode=${encodeURIComponent(stopId)}&ServiceNo=${encodeURIComponent(serviceNo)}`);
+    const response = futureDate ? { Services: [] } : await this.apiJson<BusArrivalResponse>(`/v3/BusArrival?BusStopCode=${encodeURIComponent(stopId)}&ServiceNo=${encodeURIComponent(serviceNo)}`);
     const live = (response.Services ?? []).filter(item => item.ServiceNo === serviceNo)
       .flatMap(item => [item.NextBus, item.NextBus2, item.NextBus3].filter((bus): bus is BusArrivalItem => !!bus))
       .flatMap((bus, index) => {
@@ -644,18 +651,30 @@ export class SingaporeDataMallTransportClient implements TransportProvider {
         return [{ tripId: `lta-arrival:${serviceNo}:${stopId}:${index}:${at}`, departureAt: at, arrivalAt: null,
           realtime: monitored, departureStopId: stopId, arrivalStopId: arrival.ids[0] }];
       });
-    const allTimes = [...times, ...live].sort((a, b) => a.departureAt - b.departureAt)
+    let allTimes = [...times, ...live].sort((a, b) => a.departureAt - b.departureAt)
       .filter((item, i, values) => values.findIndex(other => Math.abs(other.departureAt - item.departureAt) < 60) === i)
       .slice(0, 6);
+    const missingArrivalCount = options.arrivalBefore === undefined ? 0 : allTimes.filter(item => item.arrivalAt == null).length;
+    if (options.arrivalBefore !== undefined) {
+      allTimes = allTimes.filter(item => item.arrivalAt !== null && item.arrivalAt <= options.arrivalBefore!);
+    }
     const frequency = [service?.AM_Peak_Freq, service?.AM_Offpeak_Freq, service?.PM_Peak_Freq, service?.PM_Offpeak_Freq]
       .filter(Boolean).join(" · ");
     const note = french
       ? `LTA publie ici les premiers/derniers départs et une fréquence, pas l’horaire complet de chaque bus.${frequency ? ` Fréquences publiées (min) : ${frequency}.` : ""} Les arrivées consultées à l’arrêt sont marquées prévu ou temps réel selon LTA; aucune heure d’arrivée à destination n’est inventée.`
       : `LTA publishes the first/last departures and service frequency here, not a complete timetable for every bus.${frequency ? ` Published frequencies (min): ${frequency}.` : ""} Stop arrivals are marked scheduled or real-time according to LTA; no destination arrival time is invented.`;
+    const dateNote = futureDate
+      ? (french ? "Date future : seuls les premiers et derniers départs publiés sont disponibles, sans temps réel."
+        : "Future date: only published first and last departures are available, without live data.")
+      : "";
+    const arrivalNote = missingArrivalCount
+      ? (french ? "LTA ne publie pas l’heure d’arrivée à destination : ces bus ne répondent pas au critère d’arrivée."
+        : "LTA does not publish destination arrival times: these buses cannot match the arrival deadline.")
+      : "";
     const source = { ...line.source, limitations: [note] };
     return { ...departureCards({ title: `Bus ${serviceNo}`, origin: origin.label, arrival: arrival.label,
       multiPlatform: false, stops: index.stops, times: allTimes, timezone: TIMEZONE, now, french,
-      realtime: true, notes: [note], empty: french
+      realtime: !futureDate, notes: [note, dateNote, arrivalNote].filter(Boolean), empty: french
         ? "Aucun premier/dernier départ ni bus annoncé prochainement par LTA pour cet arrêt."
         : "No first/last departure or upcoming bus is currently published by LTA for this stop." }), source };
   }

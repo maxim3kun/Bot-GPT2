@@ -1,12 +1,18 @@
 import type { APIEmbed } from "discord.js";
 import { connectionPaths, type ConnectionPath } from "./gtfs-connections.js";
 import { decodeJourneyFeed, realtimeJourneys, scheduledJourneys, type JourneyIndex, type JourneyPair, type JourneyTime, type JourneyRealtimeFeed } from "./gtfs-journey.js";
-import { isFreshGtfsRealtimeTimestamp, routeTypeToMode } from "./gtfs-realtime.js";
+import { addDays, isFreshGtfsRealtimeTimestamp, localDate, routeTypeToMode, scheduledEpoch } from "./gtfs-realtime.js";
 import type { StopGroup, TransportLine } from "./transport-browser.js";
 import { TRANSPORT_CARD_COLOR } from "./transport-presentation.js";
 
 export interface ConnectedJourney { path: ConnectionPath; first: JourneyTime; second: JourneyTime }
-export interface ConnectionTimeFilters { departureAfter?: number; connectionAfter?: number; minimumWaitSeconds?: number }
+export interface ConnectionTimeFilters {
+  serviceDate?: string;
+  departureAfter?: number;
+  arrivalBefore?: number;
+  connectionAfter?: number;
+  minimumWaitSeconds?: number;
+}
 const modeNames = { bus: "Bus", metro: "Métro", tram: "Tram", rail: "Train" };
 export function connectionRouteLabel(route: { shortName: string; longName: string; type: number | null }) {
   const mode = routeTypeToMode(route.type);
@@ -20,9 +26,20 @@ export function connectionRouteLabel(route: { shortName: string; longName: strin
 }
 
 /** Merge estimates per service instance; an unrelated live trip must not hide scheduled services. */
-function legTimes(index: JourneyIndex, pair: JourneyPair, feeds: JourneyRealtimeFeed[], now: number): JourneyTime[] {
-  const scheduled = scheduledJourneys(index, [pair], now);
-  const updates = feeds.map((feed) => realtimeJourneys(feed, [pair], now, index.metadata)).filter((update) => update.fresh);
+function legTimes(index: JourneyIndex, pair: JourneyPair, feeds: JourneyRealtimeFeed[], now: number,
+  serviceDate?: string): JourneyTime[] {
+  const timezone = index.metadata.timezone || "Europe/Paris";
+  const today = localDate(now, timezone);
+  const futureDate = !!serviceDate && serviceDate > today;
+  const dateStart = serviceDate ? scheduledEpoch(serviceDate, "00:00:00", timezone) : null;
+  const scheduleReference = futureDate && dateStart !== null ? dateStart - 1 : now;
+  const scheduled = scheduledJourneys(index, [pair], scheduleReference, serviceDate ? 3 : 1)
+    .filter((time) => !serviceDate || (
+      localDate(time.departureAt, timezone) >= serviceDate &&
+      localDate(time.departureAt, timezone) <= addDays(serviceDate, 1)
+    ));
+  const updates = (futureDate ? [] : feeds)
+    .map((feed) => realtimeJourneys(feed, [pair], now, index.metadata)).filter((update) => update.fresh);
   if (updates.some((update) => update.cancelled.has(pair.tripId))) return [];
   const estimates = updates.flatMap((update) => update.results);
   const replacements = new Map<JourneyTime, JourneyTime>();
@@ -74,20 +91,26 @@ export function connectedJourneys(index: JourneyIndex, origin: StopGroup, arriva
   const times = (pair: JourneyPair) => {
     const key = `${pair.tripId}:${pair.origin.sequence}:${pair.destination.sequence}`;
     if (cache.has(key)) return cache.get(key)!;
-    const result = legTimes(network, pair, decoded, now);
+    const result = legTimes(network, pair, decoded, now, filters.serviceDate);
     cache.set(key, result);
     return result;
   };
+  const timezone = network.metadata.timezone || "Europe/Paris";
+  const journeyLimit = filters.serviceDate
+    ? scheduledEpoch(addDays(filters.serviceDate, 2), "00:00:00", timezone) ?? now + 24 * 3600
+    : now + 24 * 3600;
   const results = new Map<string, ConnectedJourney>();
   const rank = (a: ConnectedJourney, b: ConnectedJourney) =>
     a.second.arrivalAt! - b.second.arrivalAt! || a.first.departureAt - b.first.departureAt;
   connectionPaths(index, new Set(origin.ids), new Set(arrival.ids), (path) => {
     for (const first of times(path.first)) {
+      if (filters.serviceDate && localDate(first.departureAt, timezone) !== filters.serviceDate) continue;
       if (first.arrivalAt === null || first.departureAt < Math.max(now, filters.departureAfter ?? now)) continue;
       for (const second of times(path.second)) {
         if (second.departureAt - first.arrivalAt < Math.max(path.rule.minimum ?? 0, filters.minimumWaitSeconds ?? 0) ||
           (filters.connectionAfter !== undefined && second.departureAt < filters.connectionAfter) ||
-          second.arrivalAt === null || second.arrivalAt > now + 24 * 3600) continue;
+          second.arrivalAt === null || second.arrivalAt > journeyLimit ||
+          (filters.arrivalBefore !== undefined && second.arrivalAt > filters.arrivalBefore)) continue;
         const result = { path, first, second };
         const key = `${first.tripId}:${first.departureAt}:${path.first.destination.stopId}:${second.tripId}:${second.departureAt}`;
         if (results.has(key)) continue;

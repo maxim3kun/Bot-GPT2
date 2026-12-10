@@ -11,6 +11,7 @@ import { appendTxc, element, elements, value, xmlDocument, type BankHoliday } fr
 import { journeyPairs, scheduledJourneys } from "./gtfs-journey.js";
 import { departureCards } from "./transport-presentation.js";
 import { normalizeTransitText } from "./transport-query.js";
+import { localDate, scheduledEpoch } from "./gtfs-realtime.js";
 
 interface Dataset {
   id: number; operatorName: string; name: string; status: string; modified: string; extension: string;
@@ -155,15 +156,33 @@ export class BodsTransportClient {
   departures(line: TransportLine, index: JourneyIndex, origin: StopGroup, arrival: StopGroup, language: string,
     options: TransportTimeOptions = {}) {
     const now = Math.floor(this.now() / 1000), french = language === "fr";
+    const timezone = "Europe/London";
+    const today = localDate(now, timezone);
+    const serviceDate = options.serviceDate;
+    const dateStart = serviceDate ? scheduledEpoch(serviceDate, "00:00:00", timezone) : undefined;
+    if (serviceDate && dateStart == null) throw new TransportDataError("La date du trajet est invalide.");
+    const futureDate = !!serviceDate && serviceDate > today;
+    const scheduleNow = futureDate ? dateStart! - 1 : now;
+    const notBefore = Math.max(futureDate ? dateStart! : now, options.departureAfter ?? dateStart ?? now);
     const pairs = journeyPairs(index, new Set(origin.ids), new Set(arrival.ids));
-    const times = scheduledJourneys(index, pairs, now, 7)
-      .filter(time => time.departureAt >= Math.max(now, options.departureAfter ?? now)).slice(0, 6);
+    const candidates = scheduledJourneys(index, pairs, scheduleNow, serviceDate ? 1 : 7)
+      .filter(time => !serviceDate || localDate(time.departureAt, timezone) === serviceDate)
+      .filter(time => time.departureAt >= notBefore);
+    const times = options.arrivalBefore === undefined ? candidates.slice(0, 6)
+      : candidates.filter(time => time.arrivalAt !== null && time.arrivalAt <= options.arrivalBefore).slice(0, 6);
+    const notes = [index.sourceWarning ?? "", "Source : Bus Open Data Service · Open Government Licence",
+      french ? "Trajets directs ; temps réel et perturbations non intégrés pour cette source."
+        : "Direct journeys; live predictions and disruption alerts are not integrated for this source."];
+    if (futureDate) notes.push(french ? "Date future : horaires théoriques uniquement."
+      : "Future date: scheduled times only.");
+    if (options.arrivalBefore !== undefined && times.length < candidates.length) {
+      notes.push(french ? "Les trajets sans heure d’arrivée publiée avant l’heure limite ont été exclus."
+        : "Journeys without a published arrival before the deadline were excluded.");
+    }
     return { ...departureCards({ title: `Bus ${line.label}`, origin: origin.label, arrival: arrival.label,
       multiPlatform: origin.ids.length > 1, stops: index.stops, times, timezone: "Europe/London", now, french, realtime: false,
-      notes: [index.sourceWarning ?? "", "Source : Bus Open Data Service · Open Government Licence",
-        french ? "Trajets directs ; temps réel et perturbations non intégrés pour cette source."
-          : "Direct journeys; live predictions and disruption alerts are not integrated for this source."].filter(Boolean),
-      empty: french ? "Aucun départ vérifié dans les 7 prochains jours selon les calendriers interprétables de la source. La ligne peut avoir d’autres courses non prises en charge."
-        : "No verified departure within the next 7 days in supported source calendars. Other services may not be supported." }), source: line.source };
+      notes: notes.filter(Boolean),
+      empty: french ? "Aucun départ ne correspond à ces critères selon les calendriers interprétables de la source."
+        : "No departure matches these criteria in the supported source calendars." }), source: line.source };
   }
 }

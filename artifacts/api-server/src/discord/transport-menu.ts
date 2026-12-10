@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, StringSelectMenuBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, LabelBuilder, ModalBuilder, StringSelectMenuBuilder,
   TextInputBuilder, TextInputStyle,
    type APIEmbed,
    type Message, type MessageComponentInteraction, type MessageCreateOptions,
@@ -59,22 +59,54 @@ function compareRouteNumbers(a: TransportLine, b: TransportLine) {
     a.routeId.localeCompare(b.routeId, "fr", { numeric: true, sensitivity: "base" });
 }
 
-function localTimeOption(value: string, reference: number, timezone: string): number | null | undefined {
+function journeyDateOption(value: string, reference: number, timezone: string): string | null {
+  const input = value.trim();
+  const date = input || localDate(reference, timezone);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const start = scheduledEpoch(date, "12:00:00", timezone);
+  if (start === null) return null;
+  const today = localDate(reference, timezone);
+  if (date < today || date > addDays(today, 7)) return null;
+  return date;
+}
+
+function localTimeOption(value: string, date: string, timezone: string): number | null | undefined {
   const input = value.trim();
   if (!input) return undefined;
   const match = input.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
   if (!match) return null;
-  const time = `${match[1]}:${match[2]}:00`;
-  const today = localDate(reference, timezone);
-  let result = scheduledEpoch(today, time, timezone);
-  if (result === null) return null;
-  if (result < reference) result = scheduledEpoch(addDays(today, 1), time, timezone);
+  return scheduledEpoch(date, `${match[1]}:${match[2]}:00`, timezone);
+}
+
+function localTimeAfter(value: string, reference: number, timezone: string): number | null | undefined {
+  const date = localDate(reference, timezone);
+  let result = localTimeOption(value, date, timezone);
+  if (result !== undefined && result !== null && result < reference)
+    result = localTimeOption(value, addDays(date, 1), timezone);
   return result;
 }
 
 function displayLocalTime(epoch: number, timezone: string) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     .format(new Date(epoch * 1000));
+}
+
+function displayLocalDate(date: string, timezone: string, language: string) {
+  const at = scheduledEpoch(date, "12:00:00", timezone);
+  return at === null ? date : new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
+    timeZone: timezone, day: "2-digit", month: "2-digit", year: "numeric",
+  }).format(new Date(at * 1000));
+}
+
+function parseTransferOptions(value: string): { connectionTime?: string; waitMinutes?: number } | null {
+  const input = value.trim();
+  if (!input) return {};
+  const match = input.match(/^\s*(?:(\d{2}:\d{2})(?:\s*[/,;]\s*|\s+)?)?(?:(\d{1,3})\s*(?:min(?:ute)?s?)?)?\s*$/i);
+  if (!match) return null;
+  return {
+    ...(match[1] ? { connectionTime: match[1] } : {}),
+    ...(match[2] ? { waitMinutes: Number(match[2]) } : {}),
+  };
 }
 
 export async function transportDeadline<T>(work: Promise<T>, milliseconds = 45_000): Promise<T> {
@@ -568,7 +600,7 @@ export async function handleTransportSearch(
             const reference = timeRequest.kind === "connection"
               ? timeOptions.departureAfter ?? service.currentTimeSeconds()
               : service.currentTimeSeconds();
-            const epoch = localTimeOption(timeRequest.time, reference, timezone);
+            const epoch = localTimeAfter(timeRequest.time, reference, timezone);
             if (epoch === null || epoch === undefined) {
               await voiceOptions.speak(text("Heure invalide. Dis une heure entre 0 h et 23 h 59.",
                 "Invalid time. Say a time between 00:00 and 23:59."));
@@ -1027,11 +1059,9 @@ export async function handleTransportSearch(
     const primary = new ActionRowBuilder<ButtonBuilder>().addComponents(
       button("return", text("Retour", "Return journey")),
       button("options", text("Options", "Options"), ButtonStyle.Primary),
-      button("stops", showPreviousStops ? text("Masquer les arrêts", "Hide stops") : text("Arrêts", "Stops")),
       button("refresh", text("Actualiser", "Refresh")),
       ...(favoriteButton ? [favoriteButton] : []));
     const secondary = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      button("modify", text("Modifier les arrêts", "Change stops")),
       ...(result.hasMore ? [button("more", expanded ? text("Réduire les départs", "Show fewer departures")
         : text("Plus de départs", "More departures"))] : []),
       button("cancel", text("Fermer", "Close")));
@@ -1054,13 +1084,16 @@ export async function handleTransportSearch(
         cardEmbed = { ...cardEmbed, fields: [...(cardEmbed.fields ?? []).slice(0, 24), { name: title, value: stopText.slice(0, 1024), inline: false }] };
       } else cardContent += `\n\n**${title}**\n${stopText}`;
     }
-    if (timeOptions.departureAfter || timeOptions.connectionAfter || timeOptions.minimumWaitSeconds !== undefined) {
+    if (timeOptions.serviceDate || timeOptions.departureAfter || timeOptions.arrivalBefore ||
+      timeOptions.connectionAfter || timeOptions.minimumWaitSeconds !== undefined) {
       const timezone = index?.metadata?.timezone || "Europe/Paris";
       const summary = [
-        timeOptions.departureAfter
-          ? text(`Départ à partir de ${displayLocalTime(timeOptions.departureAfter, timezone)}`,
-            `Depart after ${displayLocalTime(timeOptions.departureAfter, timezone)}`)
-          : text("Départs à partir de maintenant", "Departures from now"),
+        ...(timeOptions.serviceDate ? [text(`Jour : ${displayLocalDate(timeOptions.serviceDate, timezone, language)}`,
+          `Day: ${displayLocalDate(timeOptions.serviceDate, timezone, language)}`)] : []),
+        ...(timeOptions.departureAfter ? [text(`Départ après ${displayLocalTime(timeOptions.departureAfter, timezone)}`,
+          `Depart after ${displayLocalTime(timeOptions.departureAfter, timezone)}`)] : []),
+        ...(timeOptions.arrivalBefore ? [text(`Arrivée avant ${displayLocalTime(timeOptions.arrivalBefore, timezone)}`,
+          `Arrive before ${displayLocalTime(timeOptions.arrivalBefore, timezone)}`)] : []),
         ...(arrival?.viaTransfer ? [
           timeOptions.connectionAfter
             ? text(`Correspondance après ${displayLocalTime(timeOptions.connectionAfter, timezone)}`,
@@ -1169,27 +1202,46 @@ export async function handleTransportSearch(
     const generation = ++modalGeneration, openedAtRevision = revision;
     const modalId = `${id}:modal:${randomUUID()}`;
     const timezone = index.metadata.timezone || "Europe/Paris";
-    const input = (customId: string, label: string, placeholder: string, current?: string) => {
-      const field = new TextInputBuilder().setCustomId(customId).setLabel(label)
-        .setStyle(TextInputStyle.Short).setMaxLength(5).setRequired(false).setPlaceholder(placeholder);
+    const input = (customId: string, placeholder: string, maxLength: number, current?: string) => {
+      const field = new TextInputBuilder().setCustomId(customId)
+        .setStyle(TextInputStyle.Short).setMaxLength(maxLength).setRequired(false).setPlaceholder(placeholder);
       if (current) field.setValue(current);
-      return new ActionRowBuilder<TextInputBuilder>().addComponents(field);
+      return field;
     };
-    const rows = [
-      input("departure", text("Départ à partir de (HH:MM)", "Departure after (HH:MM)"), "HH:MM",
-        timeOptions.departureAfter ? displayLocalTime(timeOptions.departureAfter, timezone) : undefined),
+    const openedAtTime = service.currentTimeSeconds();
+    const serviceDate = timeOptions.serviceDate ?? localDate(openedAtTime, timezone);
+    const fields: LabelBuilder[] = [
+      new LabelBuilder().setLabel(text("Jour du trajet (AAAA-MM-JJ)", "Journey date (YYYY-MM-DD)"))
+        .setTextInputComponent(input("date", "AAAA-MM-JJ", 10, serviceDate)),
+      new LabelBuilder().setLabel(text("Départ à partir de (HH:MM)", "Departure after (HH:MM)"))
+        .setTextInputComponent(input("departure", "HH:MM", 5,
+          timeOptions.departureAfter ? displayLocalTime(timeOptions.departureAfter, timezone) : undefined)),
+      new LabelBuilder().setLabel(text("Arriver avant (HH:MM)", "Arrive before (HH:MM)"))
+        .setTextInputComponent(input("arrival", "HH:MM", 5,
+          timeOptions.arrivalBefore ? displayLocalTime(timeOptions.arrivalBefore, timezone) : undefined)),
     ];
     if (arrival?.viaTransfer) {
-      rows.push(input("connection", text("Second train après (HH:MM)", "Second train after (HH:MM)"), "HH:MM",
-        timeOptions.connectionAfter ? displayLocalTime(timeOptions.connectionAfter, timezone) : undefined));
-      const wait = new TextInputBuilder().setCustomId("wait").setLabel(text("Attente min souhaitée (min)", "Preferred minimum wait (min)"))
-        .setStyle(TextInputStyle.Short).setMaxLength(3).setRequired(false).setPlaceholder("10");
-      if (timeOptions.minimumWaitSeconds !== undefined) wait.setValue(String(Math.round(timeOptions.minimumWaitSeconds / 60)));
-      rows.push(new ActionRowBuilder<TextInputBuilder>().addComponents(wait));
+      const transferValue = [
+        timeOptions.connectionAfter ? displayLocalTime(timeOptions.connectionAfter, timezone) : "",
+        timeOptions.minimumWaitSeconds !== undefined ? String(Math.round(timeOptions.minimumWaitSeconds / 60)) : "",
+      ].filter(Boolean).join(" / ");
+      fields.push(new LabelBuilder().setLabel(text("Correspondance : heure / attente min", "Transfer: time / wait min"))
+        .setTextInputComponent(input("transfer", "08:30 / 10", 32, transferValue)));
     }
+    const defaultStopAction = showPreviousStops ? "hide" : "none";
+    const stopAction = new StringSelectMenuBuilder().setCustomId("stopAction")
+      .setPlaceholder(text("Choisir une action", "Choose an action"))
+      .addOptions(
+        { label: text("Ne rien changer", "No change"), value: "none", default: defaultStopAction === "none" },
+        { label: text("Afficher les arrêts", "Show stops"), value: "show" },
+        { label: text("Masquer les arrêts", "Hide stops"), value: "hide", default: defaultStopAction === "hide" },
+        { label: text("Modifier les arrêts", "Change stops"), value: "modify" },
+      );
+    fields.push(new LabelBuilder().setLabel(text("Action sur les arrêts", "Stop action"))
+      .setStringSelectMenuComponent(stopAction));
     let submitted;
     await interaction.showModal(new ModalBuilder().setCustomId(modalId).setTitle(text("Options du trajet", "Journey options"))
-      .addComponents(...rows));
+      .addLabelComponents(...fields));
     submitted = await interaction.awaitModalSubmit({ time: 5 * 60_000,
       filter: (event) => event.customId === modalId && event.user.id === message.author.id }).catch(() => null);
     if (!submitted) return;
@@ -1198,32 +1250,78 @@ export async function handleTransportSearch(
       return;
     }
     const now = service.currentTimeSeconds();
-    const departureAfter = localTimeOption(submitted.fields.getTextInputValue("departure"), now, timezone);
+    const submittedAtTime = service.currentTimeSeconds();
+    const selectedDate = journeyDateOption(submitted.fields.getTextInputValue("date"), submittedAtTime, timezone);
+    if (!selectedDate) {
+      await submitted.reply({ content: text("Choisis une date entre aujourd’hui et les 7 prochains jours, au format AAAA-MM-JJ.",
+        "Choose a date from today through the next 7 days in YYYY-MM-DD format."), ephemeral: true });
+      return;
+    }
+    const departureText = submitted.fields.getTextInputValue("departure").trim();
+    const departureAfter = localTimeOption(departureText, selectedDate, timezone);
     if (departureAfter === null) {
       await submitted.reply({ content: text("Heure de départ invalide. Utilise le format HH:MM.", "Invalid departure time. Use HH:MM."), ephemeral: true });
       return;
     }
-    const connectionText = arrival?.viaTransfer ? submitted.fields.getTextInputValue("connection") : "";
-    const connectionAfter = connectionText ? localTimeOption(connectionText, departureAfter ?? now, timezone) : undefined;
-    if (connectionAfter === null) {
-      await submitted.reply({ content: text("Heure du second train invalide. Utilise le format HH:MM.", "Invalid second-train time. Use HH:MM."), ephemeral: true });
+    const arrivalText = submitted.fields.getTextInputValue("arrival").trim();
+    const departureClock = departureText || (selectedDate === localDate(submittedAtTime, timezone)
+      ? displayLocalTime(submittedAtTime, timezone) : "00:00");
+    const arrivalDate = arrivalText && arrivalText < departureClock ? addDays(selectedDate, 1) : selectedDate;
+    const arrivalBefore = localTimeOption(arrivalText, arrivalDate, timezone);
+    if (arrivalBefore === null) {
+      await submitted.reply({ content: text("Heure limite d’arrivée invalide. Utilise le format HH:MM.",
+        "Invalid arrival deadline. Use HH:MM."), ephemeral: true });
       return;
     }
-    const waitText = arrival?.viaTransfer ? submitted.fields.getTextInputValue("wait").trim() : "";
-    const waitMinutes = waitText ? Number(waitText) : undefined;
-    if (waitMinutes !== undefined && (!/^\d{1,3}$/.test(waitText) || !Number.isInteger(waitMinutes) || waitMinutes < 0 || waitMinutes > 360)) {
+    const transferText = arrival?.viaTransfer ? submitted.fields.getTextInputValue("transfer") : "";
+    const transferOptions = arrival?.viaTransfer ? parseTransferOptions(transferText) : {};
+    if (transferOptions === null) {
+      await submitted.reply({ content: text("Pour une correspondance, indique l’heure et l’attente sous la forme 08:30 / 10.",
+        "For a transfer, enter time and wait as 08:30 / 10."), ephemeral: true });
+      return;
+    }
+    const connectionDate = transferOptions?.connectionTime && transferOptions.connectionTime < departureClock
+      ? addDays(selectedDate, 1)
+      : selectedDate;
+    const connectionAfter = transferOptions?.connectionTime
+      ? localTimeOption(transferOptions.connectionTime, connectionDate, timezone)
+      : undefined;
+    if (connectionAfter === null) {
+      await submitted.reply({ content: text("Heure de correspondance invalide. Utilise le format HH:MM.",
+        "Invalid connection time. Use HH:MM."), ephemeral: true });
+      return;
+    }
+    const waitMinutes = transferOptions?.waitMinutes;
+    if (waitMinutes !== undefined && (!Number.isInteger(waitMinutes) || waitMinutes < 0 || waitMinutes > 360)) {
       await submitted.reply({ content: text("L’attente doit être un nombre entier entre 0 et 360 minutes.",
         "Wait must be a whole number from 0 to 360 minutes."), ephemeral: true });
+      return;
+    }
+    const selectedStopAction = submitted.fields.getStringSelectValues("stopAction")[0] ?? "none";
+    if (!["none", "show", "hide", "modify"].includes(selectedStopAction)) {
+      await submitted.reply({ content: text("Action sur les arrêts invalide.", "Invalid stop action."), ephemeral: true });
       return;
     }
     busy = true;
     try { await submitted.deferUpdate(); } catch (error) { busy = false; throw error; }
     timeOptions = {
+      serviceDate: selectedDate,
       ...(departureAfter ? { departureAfter } : {}),
+      ...(arrivalBefore ? { arrivalBefore } : {}),
       ...(connectionAfter ? { connectionAfter } : {}),
       ...(waitMinutes !== undefined ? { minimumWaitSeconds: waitMinutes * 60 } : {}),
     };
-    showPreviousStops = false;
+    if (selectedStopAction === "modify") {
+      resumeFavorite = undefined;
+      showPreviousStops = false;
+      await run(() => loadOrigins());
+      return;
+    }
+    if (selectedStopAction === "show" || selectedStopAction === "hide") {
+      showPreviousStops = selectedStopAction === "show";
+      await run(() => showDepartures(false));
+      return;
+    }
     await run(() => showDepartures());
   }
 

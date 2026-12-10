@@ -311,30 +311,40 @@ export class TflTransportClient {
   async departures(line: TransportLine, index: JourneyIndex, origin: StopGroup, arrival: StopGroup, language: string,
     options: TransportTimeOptions = {}) {
     const french = language === "fr", id = lineId(line), now = Math.floor(this.now() / 1000);
-    const notBefore = Math.max(now, options.departureAfter ?? now);
+    const timezone = "Europe/London";
+    const today = localDate(now, timezone);
+    const serviceDate = options.serviceDate;
+    const dateStart = serviceDate ? scheduledEpoch(serviceDate, "00:00:00", timezone) : undefined;
+    if (serviceDate && dateStart == null) throw new TransportDataError("La date du trajet est invalide.");
+    const futureDate = !!serviceDate && serviceDate > today;
+    const scheduleNow = futureDate ? dateStart! - 1 : now;
+    const notBefore = Math.max(futureDate ? dateStart! : now, options.departureAfter ?? dateStart ?? now);
     const stops = [...new Set([...origin.ids, ...arrival.ids])];
     if (stops.length > 12) throw new TransportDataError("Trop de quais TfL sélectionnés. Précise les arrêts.");
-    let traffic: Awaited<ReturnType<TflTransportClient["traffic"]>>;
-    try { traffic = await this.traffic(line, stops); }
-    catch { throw new TransportDataError("Perturbations TfL indisponibles : aucun trajet n’est confirmé pour le moment."); }
-    const suspended = traffic.statuses.some(s => s.statusSeverity === 2);
+    let traffic: Awaited<ReturnType<TflTransportClient["traffic"]>> | null = null;
+    if (!futureDate) {
+      try { traffic = await this.traffic(line, stops); }
+      catch { throw new TransportDataError("Perturbations TfL indisponibles : aucun trajet n’est confirmé pour le moment."); }
+    }
+    const suspended = traffic?.statuses.some(s => s.statusSeverity === 2) ?? false;
     // A line cannot be inferred from prose: a stop closure with no verified line
     // scope blocks confirmation conservatively instead of closing another line.
-    const closed = traffic.disruptions.some(d => /^(?:closure|stopclosed|stationclosed)$/i.test(d.type ?? ""));
+    const closed = traffic?.disruptions.some(d => /^(?:closure|stopclosed|stationclosed)$/i.test(d.type ?? "")) ?? false;
     if (suspended || closed) return { content: french
       ? "Trajet non confirmé : fermeture ou interruption signalée par TfL aux arrêts choisis."
       : "Journey not confirmed: TfL reports a closure or suspension at the selected stops.", source: line.source };
-    const predictions = await Promise.all(stops.map(stop =>
+    const predictions = futureDate ? [] : await Promise.all(stops.map(stop =>
       this.http.json<Prediction[]>(`/Line/${id}/Arrivals/${encoded(stop)}`)));
     const all = predictions.flat();
     let times = tflTimes(index, origin, arrival, all, all, now).filter(time => time.departureAt >= notBefore);
     const notes = [...new Set([
-      ...traffic.statuses.filter(s => s.statusSeverity !== 10).map(s => s.reason || s.statusSeverityDescription),
-      ...traffic.disruptions.map(d => d.description ?? ""),
+      ...(traffic?.statuses ?? []).filter(s => s.statusSeverity !== 10).map(s => s.reason || s.statusSeverityDescription),
+      ...(traffic?.disruptions ?? []).map(d => d.description ?? ""),
     ].filter(Boolean))].slice(0, 3).map(s => s.slice(0, 350));
     if (!times.length && line.mode === "bus") {
-      const fallback = await this.fixedBusTimes(line, index, origin, arrival, now);
-      times = fallback.times.filter(time => time.departureAt >= notBefore);
+      const fallback = await this.fixedBusTimes(line, index, origin, arrival, scheduleNow);
+      times = fallback.times.filter(time => time.departureAt >= notBefore &&
+        (!serviceDate || localDate(time.departureAt, timezone) === serviceDate));
       if (times.length) notes.push(french ? "Horaires fixes publiés par TfL · non temps réel." : "TfL published timetable · not real time.");
       else if (!fallback.checked) notes.push(french
         ? "Horaires fixes TfL indisponibles pour cette recherche." : "TfL fixed timetable unavailable for this search.");
@@ -346,6 +356,15 @@ export class TflTransportClient {
       else notes.push(french
         ? "Aucun départ prévu dans les 7 prochains jours selon les horaires TfL publiés."
         : "No departure is scheduled in the next 7 days in the published TfL timetable.");
+    }
+    if (futureDate) notes.push(french ? "Date future : horaires théoriques uniquement, sans temps réel."
+      : "Future date: scheduled times only, no live data.");
+    if (options.arrivalBefore !== undefined) {
+      const beforeFilter = times.length;
+      times = times.filter(time => time.arrivalAt !== null && time.arrivalAt <= options.arrivalBefore!);
+      if (times.length < beforeFilter) notes.push(french
+        ? "Les trajets sans heure d’arrivée publiée avant l’heure limite ont été exclus."
+        : "Journeys without a published arrival before the deadline were excluded.");
     }
     if (times.some(t => t.arrivalAt == null)) notes.push(french
       ? "Arrivée non publiée pour le même véhicule : aucune heure d’arrivée n’est inventée."
