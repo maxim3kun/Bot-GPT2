@@ -19,6 +19,22 @@ function callbackUrl(): string {
 
 const router: IRouter = Router();
 
+// Upstream Suno errors can embed the provider response body or config
+// hints (e.g. a missing API key); never forward them to clients. The full
+// error stays in the server logs (secret-redacted by the logger).
+export type SunoRouteError = "generate" | "poll" | "credits";
+
+export function sunoErrorBody(kind: SunoRouteError): { error: string; message: string } {
+  switch (kind) {
+    case "generate":
+      return { error: "suno_generate_failed", message: "La génération Suno a échoué. Réessaie dans quelques instants." };
+    case "poll":
+      return { error: "suno_poll_failed", message: "Impossible de récupérer le résultat Suno pour le moment. Réessaie dans quelques instants." };
+    case "credits":
+      return { error: "suno_credits_failed", message: "Impossible de récupérer le solde de crédits Suno pour le moment." };
+  }
+}
+
 router.post("/suno/generate", async (req, res): Promise<void> => {
   const { prompt, make_instrumental, tags, title } = req.body as {
     prompt?: string;
@@ -46,7 +62,7 @@ router.post("/suno/generate", async (req, res): Promise<void> => {
     });
   } catch (err) {
     req.log.error({ err }, "Suno generate error");
-    res.status(502).json({ error: String(err) });
+    res.status(502).json(sunoErrorBody("generate"));
     return;
   }
 
@@ -74,7 +90,7 @@ router.get("/suno/songs", async (req, res): Promise<void> => {
     res.json(result);
   } catch (err) {
     req.log.error({ err }, "Suno poll error");
-    res.status(502).json({ error: String(err) });
+    res.status(502).json(sunoErrorBody("poll"));
   }
 });
 
@@ -86,7 +102,7 @@ router.get("/suno/credits", async (req, res): Promise<void> => {
     res.json({ credits_left: credits });
   } catch (err) {
     req.log.error({ err }, "Suno credits error");
-    res.status(502).json({ error: String(err) });
+    res.status(502).json(sunoErrorBody("credits"));
   }
 });
 

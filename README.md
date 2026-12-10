@@ -118,7 +118,9 @@ Facts, quiz, QR, TTS, OAuth Discord…) ont un timeout, les GET idempotents
 vers les API publiques réessaient de façon bornée (erreur réseau ou
 502/503/504, backoff), et les téléchargements
 d'images/audio sont plafonnés en taille ; les champs sensibles (clés API,
-tokens) sont censurés dans les logs. L'usage de session Groq, ElevenLabs
+tokens) sont censurés dans les logs, et les routes Suno renvoient un code
+d'erreur générique (`suno_generate_failed`, etc.) avec un message clair,
+le détail du fournisseur restant dans les logs. L'usage de session Groq, ElevenLabs
 (appels et caractères), Suno et images est compté et visible dans `!status`
 (propriétaire) et `/api/stats`, avec seuils d'alerte configurables.
 `GET /api/healthz` renvoie le statut,
