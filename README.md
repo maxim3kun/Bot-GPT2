@@ -182,7 +182,16 @@ artifacts/
         ai-persona-natural.ts      — Routage naturel et création guidée des personas
         player-profile-card-data.ts — Données de la fiche profil
         website-message.ts         — Message du site officiel
-        voice.ts                   — Vocal
+        voice.ts                   — Façade vocale (ré-exporte les modules voice-*)
+        voice-synthesis.ts         — Synthèse vocale (Google TTS, ElevenLabs, Piper)
+        voice-transcription.ts     — Transcription Groq Whisper et anti-hallucinations
+        voice-state.ts             — État vocal par serveur et handler de tour de chat
+        voice-playback.ts          — Lecture TTS, bouche Activity, chime et interruption
+        voice-chat-access.ts       — Accès au chat vocal (consentement, réglages serveur)
+        voice-receiver.ts          — Capture autorisée, transcription et dispatch des tours
+        voice-chat.ts              — Activation/désactivation du chat vocal par membre
+        voice-connection.ts        — Join/leave, coupure/reprise des réponses, sous-titres
+        voice-speech.ts            — Réponses parlées (speakText, Activity/live, personas)
         radio.ts                   — Façade radio/YouTube (ré-exporte les modules radio-*)
         radio-stations.ts          — Catalogue des stations et résolution de station
         radio-state.ts             — État par serveur, callbacks, timers et volume
