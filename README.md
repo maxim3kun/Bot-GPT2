@@ -128,7 +128,14 @@ artifacts/
         message-ambient-listeners.ts — Echo, blindtest et ajout DJ en attente
         message-prefix-*.ts        — Commandes préfixées par domaine (dispatch, fun,
                                      musique, radio/YouTube, communauté, aide, inconnues…)
-        interaction-handlers.ts    — Autocomplete, slash commands, modales et boutons
+        interaction-handlers.ts    — Enregistrement des interactions (orchestration)
+        interaction-context.ts     — Contexte partagé des handlers d'interactions
+        interaction-autocomplete.ts — Autocomplete /bus et /youtube
+        interaction-slash-*.ts     — Commandes slash par domaine (général, musique,
+                                     communauté, crypto, fun) et pipeline d'exécution
+        interaction-chart-modal.ts — Modale de graphique de recherche
+        interaction-buttons*.ts    — Boutons par domaine (IA, agenda/quêtes,
+                                     consentement, jeux, lecture en cours…)
         ai-question-answerer.ts    — Pipeline de réponse IA et graphiques de recherche
         voice-chat-turn-handler.ts — Tour de conversation vocal de bout en bout
         ai-conversation-history.ts — Historique de conversation et relances
