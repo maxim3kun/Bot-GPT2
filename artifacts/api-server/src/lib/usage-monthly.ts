@@ -35,6 +35,50 @@ export interface UsageMonthlyCollection {
 
 export const USAGE_MONTHLY_FLUSH_MS = 30_000;
 
+// ── History length (months shown in !status and /api/stats) ─────────────────
+// Fixed at 6 before; the owner may want a shorter glance or a full year+.
+// USAGE_HISTORY_MONTHS sets the default, `!status <months>` and
+// /api/stats?months=<months> override it per request. Bounds keep the
+// Mongo reads and the Discord embed sane; invalid values fall back to the
+// configured/default length instead of erroring.
+export const DEFAULT_USAGE_HISTORY_MONTHS = 6;
+export const MIN_USAGE_HISTORY_MONTHS = 1;
+export const MAX_USAGE_HISTORY_MONTHS = 24;
+
+/**
+ * Parse a history-length value: finite numbers are floored and clamped to
+ * [1, 24]; anything else (absent, blank, non-numeric, NaN/Infinity) yields
+ * `fallback` (itself clamped, default 6).
+ */
+export function parseUsageHistoryMonths(
+  raw: string | number | undefined | null,
+  fallback: number = DEFAULT_USAGE_HISTORY_MONTHS,
+): number {
+  const safeFallback = Number.isFinite(fallback)
+    ? Math.max(MIN_USAGE_HISTORY_MONTHS, Math.min(MAX_USAGE_HISTORY_MONTHS, Math.floor(fallback)))
+    : DEFAULT_USAGE_HISTORY_MONTHS;
+  if (raw === undefined || raw === null) return safeFallback;
+  if (typeof raw === "string" && raw.trim() === "") return safeFallback;
+  const value = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(value)) return safeFallback;
+  return Math.max(MIN_USAGE_HISTORY_MONTHS, Math.min(MAX_USAGE_HISTORY_MONTHS, Math.floor(value)));
+}
+
+/** Configured default history length from USAGE_HISTORY_MONTHS (default 6). */
+export function usageHistoryMonthsFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseUsageHistoryMonths(env["USAGE_HISTORY_MONTHS"]);
+}
+
+/** Per-request override (`!status 12`, ?months=12) over the env default. */
+export function resolveUsageHistoryMonths(
+  override: string | number | undefined | null,
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseUsageHistoryMonths(override, usageHistoryMonthsFromEnv(env));
+}
+
 const ZERO: UsageSnapshot = {
   groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0,
@@ -53,7 +97,7 @@ export function usageMonthKey(date: Date = new Date()): string {
 /** The `count` most recent month keys, newest first (current month first). */
 export function usageMonthKeys(count: number, date: Date = new Date()): string[] {
   const [year, month] = usageMonthKey(date).split("-").map(Number);
-  const total = Math.max(1, Math.min(24, Math.floor(count) || 1));
+  const total = parseUsageHistoryMonths(count, MIN_USAGE_HISTORY_MONTHS);
   return Array.from({ length: total }, (_, i) => {
     const index = year * 12 + (month - 1) - i;
     const y = Math.floor(index / 12);
@@ -80,6 +124,33 @@ export function formatMonthlyUsageHistoryFr(history: MonthlyUsage[]): string {
       `ElevenLabs **${entry.elevenLabsChars}** car. • Suno **${entry.sunoGenerations}** • ` +
       `Images **${entry.imageGenerations}**`)
     .join("\n");
+}
+
+/** Discord embed field values are capped at 1024 characters. */
+export const EMBED_FIELD_VALUE_LIMIT = 1024;
+
+/**
+ * History as embed field values, chunked so no value exceeds Discord's
+ * 1024-char field limit (24 months would overflow a single field and the
+ * whole !status reply would be rejected). Every month stays visible.
+ */
+export function formatMonthlyUsageHistoryFieldsFr(
+  history: MonthlyUsage[],
+  limit: number = EMBED_FIELD_VALUE_LIMIT,
+): string[] {
+  const fields: string[] = [];
+  let current = "";
+  for (const line of formatMonthlyUsageHistoryFr(history).split("\n")) {
+    if (!line) continue;
+    if (current && current.length + 1 + line.length > limit) {
+      fields.push(current);
+      current = line;
+    } else {
+      current = current ? `${current}\n${line}` : line;
+    }
+  }
+  if (current) fields.push(current);
+  return fields;
 }
 
 function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
@@ -196,7 +267,7 @@ export function createUsageMonthlyStore(options: {
     return total;
   }
 
-  async function history(months = 6): Promise<MonthlyUsage[] | null> {
+  async function history(months = DEFAULT_USAGE_HISTORY_MONTHS): Promise<MonthlyUsage[] | null> {
     const collection = options.getCollection();
     if (!collection) return null;
     const keys = usageMonthKeys(months, now());
@@ -269,9 +340,14 @@ export function flushMonthlyUsage(): Promise<void> {
   return store.flush();
 }
 
-/** Newest-first monthly totals (current month first); null without Mongo. */
-export function getMonthlyUsageHistory(months = 6): Promise<MonthlyUsage[] | null> {
-  return store.history(months);
+/**
+ * Newest-first monthly totals (current month first); null without Mongo.
+ * Without an explicit length, USAGE_HISTORY_MONTHS applies (default 6).
+ */
+export function getMonthlyUsageHistory(
+  months: number = usageHistoryMonthsFromEnv(),
+): Promise<MonthlyUsage[] | null> {
+  return store.history(parseUsageHistoryMonths(months));
 }
 
 // ── Flush on clean shutdown ─────────────────────────────────────────────────

@@ -206,7 +206,13 @@ test("recordUsage feeds the recorder hook and survives a throwing recorder", () 
 // ── Monthly history (previous months) ───────────────────────────────────────
 
 import {
+  DEFAULT_USAGE_HISTORY_MONTHS,
+  EMBED_FIELD_VALUE_LIMIT,
+  formatMonthlyUsageHistoryFieldsFr,
   formatMonthlyUsageHistoryFr,
+  parseUsageHistoryMonths,
+  resolveUsageHistoryMonths,
+  usageHistoryMonthsFromEnv,
   usageMonthKeys,
   usageMonthLabelFr,
 } from "../src/lib/usage-monthly.js";
@@ -275,6 +281,58 @@ test("history formats in French for !status", () => {
   ]);
   assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
   assert.match(text, /nov\. 2026/);
+});
+
+test("history length defaults to 6, parses env, clamps to 1-24", () => {
+  assert.equal(DEFAULT_USAGE_HISTORY_MONTHS, 6);
+  assert.equal(usageHistoryMonthsFromEnv({}), 6);
+  assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: "12" }), 12);
+  assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: " 3 " }), 3);
+  assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: "0" }), 1);
+  assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: "-4" }), 1);
+  assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: "100" }), 24);
+  assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: "7.9" }), 7);
+  for (const bogus of ["", "  ", "abc", "NaN", "Infinity", "12months"]) {
+    assert.equal(usageHistoryMonthsFromEnv({ USAGE_HISTORY_MONTHS: bogus }), 6, bogus);
+  }
+  assert.equal(parseUsageHistoryMonths(undefined), 6);
+  assert.equal(parseUsageHistoryMonths(null), 6);
+  assert.equal(parseUsageHistoryMonths(Number.NaN), 6);
+  assert.equal(parseUsageHistoryMonths(24), 24);
+});
+
+test("per-request history length overrides env, invalid keeps env/default", () => {
+  assert.equal(resolveUsageHistoryMonths("12", {}), 12);
+  assert.equal(resolveUsageHistoryMonths(undefined, { USAGE_HISTORY_MONTHS: "3" }), 3);
+  assert.equal(resolveUsageHistoryMonths("bogus", { USAGE_HISTORY_MONTHS: "3" }), 3);
+  assert.equal(resolveUsageHistoryMonths("", {}), 6);
+  assert.equal(resolveUsageHistoryMonths("999", {}), 24);
+  assert.equal(resolveUsageHistoryMonths("0", {}), 1);
+});
+
+test("default history length is 6 months in the store", async () => {
+  const fake = fakeCollection();
+  const store = createUsageMonthlyStore({
+    getCollection: () => fake.collection,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  assert.equal((await store.history())?.length, 6);
+  assert.equal((await store.history(24))?.length, 24);
+});
+
+test("24 months of history chunk into embed fields within Discord's limit", () => {
+  const history = usageMonthKeys(24, new Date("2026-12-10T12:00:00Z")).map((month) => ({
+    month, groqCalls: 12345, elevenLabsCalls: 100, elevenLabsChars: 98765,
+    sunoGenerations: 500, imageGenerations: 2000,
+  }));
+  assert.ok(formatMonthlyUsageHistoryFr(history).length > EMBED_FIELD_VALUE_LIMIT);
+  const fields = formatMonthlyUsageHistoryFieldsFr(history);
+  assert.ok(fields.length >= 2);
+  for (const field of fields) assert.ok(field.length <= EMBED_FIELD_VALUE_LIMIT, field.length);
+  // No month is dropped by chunking.
+  assert.equal(fields.join("\n"), formatMonthlyUsageHistoryFr(history));
+  assert.deepEqual(formatMonthlyUsageHistoryFieldsFr([]), []);
 });
 
 // ── Monthly alert thresholds ────────────────────────────────────────────────

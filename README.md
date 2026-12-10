@@ -96,6 +96,7 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `PORT` | Port du serveur Express |
 | `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_SENSITIVE_PER_MINUTE` | Limites de requêtes API par IP et par minute (globale / endpoints sensibles : login, génération Suno) ; `0` désactive ; `/api/healthz` et le webhook Suno sont exemptés |
 | `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
+| `USAGE_HISTORY_MONTHS` | Nombre de mois d'historique d'usage des fournisseurs affichés dans `!status` et `/api/stats` (défaut : 6, borné entre 1 et 24 ; valeur invalide = défaut) ; surchargeable par requête avec `!status <mois>` ou `/api/stats?months=<mois>` |
 | `USAGE_ALERT_MONTHLY_GROQ_CALLS` / `USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS` / `USAGE_ALERT_MONTHLY_SUNO_GENERATIONS` / `USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS` | Seuils d'alerte d'usage du mois en cours (défauts : 50 000 appels Groq, 100 000 caractères ElevenLabs, 500 générations Suno, 2 000 images) affichés dans `!status` et le champ `usageMonthlyAlerts` de `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 
 ---
@@ -128,8 +129,11 @@ totaux du mois en cours sont en plus persistés dans MongoDB (collection
 `provider_usage_monthly`, un document par mois, écritures regroupées) et
 affichés dans `!status` et le champ `usageMonthly` de `/api/stats`
 (`null` si MongoDB est absent, les compteurs de session restent alors seuls) ;
-l'historique des 6 derniers mois (mois courant inclus) est aussi affiché dans
-`!status` et dans le champ `usageMonthlyHistory` de `/api/stats`. À l'arrêt propre
+l'historique des derniers mois (6 par défaut, mois courant inclus,
+configurable via `USAGE_HISTORY_MONTHS`, `!status <mois>` ou
+`/api/stats?months=<mois>`, borné entre 1 et 24) est aussi affiché dans
+`!status` et dans le champ `usageMonthlyHistory` de `/api/stats`
+(avec `usageMonthlyHistoryMonths` pour la longueur retenue). À l'arrêt propre
 (SIGTERM/SIGINT, ex. redéploiement Railway), les compteurs en attente sont
 flushés vers MongoDB avant la sortie (timeout borné de 5 s, un second signal
 force la sortie immédiate).
