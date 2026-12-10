@@ -26,9 +26,105 @@ export function getUptimeSeconds(): number {
   return Math.floor((Date.now() - stats.startedAt) / 1000);
 }
 
-// ── Groq API call counter ─────────────────────────────────────────────────────
+// ── Provider usage counters (this process/session only) ─────────────────────
+//
+// Groq calls were already counted; ElevenLabs, Suno and image generation
+// were not, so the owner had no visibility on the paid/quota-limited
+// providers between restarts. Counters only: nothing is blocked here.
+// Optional alert thresholds (per session) are surfaced in !status and
+// /api/stats; they never stop a request.
 
-let _groqCalls = 0;
+export type UsageProvider = "groq" | "elevenlabs" | "suno" | "images";
 
-export function incrementGroqCalls(): void { _groqCalls++; }
-export function getGroqCallCount(): number { return _groqCalls; }
+export interface UsageSnapshot {
+  groqCalls: number;
+  elevenLabsCalls: number;
+  /** Characters sent to ElevenLabs TTS (its billing unit). */
+  elevenLabsChars: number;
+  sunoGenerations: number;
+  imageGenerations: number;
+}
+
+const usage: UsageSnapshot = {
+  groqCalls: 0,
+  elevenLabsCalls: 0,
+  elevenLabsChars: 0,
+  sunoGenerations: 0,
+  imageGenerations: 0,
+};
+
+/** Record one successful provider use. `units` is characters for ElevenLabs. */
+export function recordUsage(provider: UsageProvider, units = 1): void {
+  const amount = Number.isFinite(units) && units > 0 ? Math.floor(units) : 1;
+  switch (provider) {
+    case "groq": usage.groqCalls += amount; break;
+    case "elevenlabs":
+      usage.elevenLabsCalls += 1;
+      usage.elevenLabsChars += amount;
+      break;
+    case "suno": usage.sunoGenerations += amount; break;
+    case "images": usage.imageGenerations += amount; break;
+  }
+}
+
+/** Backwards-compatible Groq wrappers (existing call sites). */
+export function incrementGroqCalls(): void { recordUsage("groq"); }
+export function getGroqCallCount(): number { return usage.groqCalls; }
+
+export function getUsageSnapshot(): UsageSnapshot {
+  return { ...usage };
+}
+
+/** Test helper: counters are process-global, so suites reset them first. */
+export function resetUsageCounters(): void {
+  usage.groqCalls = 0;
+  usage.elevenLabsCalls = 0;
+  usage.elevenLabsChars = 0;
+  usage.sunoGenerations = 0;
+  usage.imageGenerations = 0;
+}
+
+export interface UsageThresholds {
+  groqCalls: number;
+  elevenLabsChars: number;
+  sunoGenerations: number;
+  imageGenerations: number;
+}
+
+/** Prudent per-session defaults; override via USAGE_ALERT_* (0 disables). */
+export const DEFAULT_USAGE_THRESHOLDS: UsageThresholds = {
+  groqCalls: 5_000,
+  elevenLabsChars: 50_000,
+  sunoGenerations: 50,
+  imageGenerations: 200,
+};
+
+function parseThreshold(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
+export function usageThresholdsFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): UsageThresholds {
+  return {
+    groqCalls: parseThreshold(env["USAGE_ALERT_GROQ_CALLS"], DEFAULT_USAGE_THRESHOLDS.groqCalls),
+    elevenLabsChars: parseThreshold(env["USAGE_ALERT_ELEVENLABS_CHARS"], DEFAULT_USAGE_THRESHOLDS.elevenLabsChars),
+    sunoGenerations: parseThreshold(env["USAGE_ALERT_SUNO_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.sunoGenerations),
+    imageGenerations: parseThreshold(env["USAGE_ALERT_IMAGE_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.imageGenerations),
+  };
+}
+
+/** Labels of counters at/over their alert threshold (0 = disabled). */
+export function exceededUsageThresholds(
+  snapshot: UsageSnapshot = getUsageSnapshot(),
+  thresholds: UsageThresholds = usageThresholdsFromEnv(),
+): string[] {
+  const exceeded: string[] = [];
+  if (thresholds.groqCalls > 0 && snapshot.groqCalls >= thresholds.groqCalls) exceeded.push("Groq");
+  if (thresholds.elevenLabsChars > 0 && snapshot.elevenLabsChars >= thresholds.elevenLabsChars) exceeded.push("ElevenLabs");
+  if (thresholds.sunoGenerations > 0 && snapshot.sunoGenerations >= thresholds.sunoGenerations) exceeded.push("Suno");
+  if (thresholds.imageGenerations > 0 && snapshot.imageGenerations >= thresholds.imageGenerations) exceeded.push("Images");
+  return exceeded;
+}

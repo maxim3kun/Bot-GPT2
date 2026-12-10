@@ -94,6 +94,7 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `ENCRYPTION_KEY` | Clé hexadécimale de 64 caractères chiffrant souvenirs et réponses classées |
 | `IDFM_PRIM_API_KEY` | Calculateur d'itinéraires Île-de-France Mobilités / PRIM |
 | `PORT` | Port du serveur Express |
+| `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 
 ---
 
@@ -114,7 +115,10 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 Fiabilité : les appels HTTP externes des commandes (dictionnaire, Open Food
 Facts, quiz, QR, TTS, OAuth Discord…) ont un timeout et les téléchargements
 d'images/audio sont plafonnés en taille ; les champs sensibles (clés API,
-tokens) sont censurés dans les logs. `GET /api/healthz` renvoie le statut,
+tokens) sont censurés dans les logs. L'usage de session Groq, ElevenLabs
+(appels et caractères), Suno et images est compté et visible dans `!status`
+(propriétaire) et `/api/stats`, avec seuils d'alerte configurables.
+`GET /api/healthz` renvoie le statut,
 l'uptime du processus et sa mémoire RSS.
 
 ---

@@ -1,4 +1,5 @@
 import { recordModuleFailureState, recordModuleSuccess } from "./module-technician.js";
+import { recordUsage } from "../lib/bot-stats.js";
 import { setTimeout as delay } from "node:timers/promises";
 
 export const CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
@@ -171,6 +172,7 @@ export async function generateImage(prompt: string, seed?: number) {
   for (const provider of providers) {
     try {
       const result = await requestImage(provider, prompt, seed);
+      recordUsage("images");
       recordModuleSuccess("image", provider);
       return result;
     } catch (error) {

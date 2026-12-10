@@ -25,7 +25,11 @@ const stubs = {
       }
       return features();
     };`,
-  "bot-stats.js": `export const incrementGroqCalls = () => {};`,
+  "bot-stats.js": `export const incrementGroqCalls = () => {};
+    export const recordUsage = () => {};
+    export const getGroqCallCount = () => 0;
+    export const getUsageSnapshot = () => ({ groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0 });
+    export const exceededUsageThresholds = () => [];`,
   "logger.js": `export const logger = { error() {}, warn() {} };`,
   "ai-consent.js": `
     export const getConsent = async () => fixture.consent;

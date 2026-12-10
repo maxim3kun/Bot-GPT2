@@ -1,3 +1,5 @@
+import { recordUsage } from "../lib/bot-stats.js";
+
 const ELEVENLABS_ENDPOINT = "https://api.elevenlabs.io/v1/text-to-speech";
 const ELEVENLABS_MODEL = "eleven_multilingual_v2";
 const MAX_SPEECH_TEXT_LENGTH = 3_000;
@@ -70,5 +72,6 @@ export async function synthesizeElevenLabs(
 
   const audio = Buffer.from(await response.arrayBuffer());
   if (!audio.length || audio.length > MAX_AUDIO_BYTES) throw new Error("Invalid ElevenLabs audio response");
+  recordUsage("elevenlabs", text.length);
   return audio;
 }

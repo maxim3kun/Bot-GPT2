@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { getBotStats, getUptimeSeconds, getGroqCallCount } from "../lib/bot-stats.js";
+import { getBotStats, getUptimeSeconds, getGroqCallCount, getUsageSnapshot, exceededUsageThresholds } from "../lib/bot-stats.js";
 import { verifyJwt } from "../lib/jwt.js";
 import { getGlobalEnabledCount, ALL_FEATURES } from "../lib/features-store.js";
 
@@ -27,6 +27,9 @@ router.get("/stats", (req, res) => {
     enabledCount:  getGlobalEnabledCount(),
     totalCount:    ALL_FEATURES.length,
     groqCalls:     getGroqCallCount(),
+    // Per-session provider usage (counters only, reset on restart)
+    usage:         getUsageSnapshot(),
+    usageAlerts:   exceededUsageThresholds(),
   });
 });
 

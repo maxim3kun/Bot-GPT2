@@ -2,7 +2,7 @@ import { EmbedBuilder, PermissionFlagsBits } from "discord.js";
 import os from "os";
 import { commandSuggestText } from "./command-suggest-i18n.js";
 import { isMongoConnected, getDbStats } from "../lib/db";
-import { getGroqCallCount } from "../lib/bot-stats";
+import { getGroqCallCount, getUsageSnapshot, exceededUsageThresholds } from "../lib/bot-stats";
 import { saveArtist, removeArtist, listArtists } from "./artist-cache";
 import { sendSetupGuide } from "./help-builders.js";
 import { configuredImageProviders } from "./image-provider.js";
@@ -76,11 +76,26 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
         mongoValue   = `✅ ${usedMb} MB / ${MONGO_LIMIT_MB} MB\n${bar} **${pct.toFixed(1)}%**\n${dbSt.objects} docs • ${dbSt.collections} collections`;
       }
 
-      // Groq call count
+      // Provider usage this session (counters only; thresholds just warn)
+      const usage = getUsageSnapshot();
+      const usageAlerts = exceededUsageThresholds(usage);
       const groqCalls = getGroqCallCount();
       const groqValue = groqOk
         ? `✅ Active\n**${groqCalls}** appel${groqCalls !== 1 ? "s" : ""} cette session`
         : "❌ Désactivée";
+      const elevenLabsOk = !!(process.env["ELEVENLABS_API_KEY"] && process.env["ELEVENLABS_VOICE_ID"]);
+      const elevenLabsValue = elevenLabsOk
+        ? `✅ Active\n**${usage.elevenLabsCalls}** appel${usage.elevenLabsCalls !== 1 ? "s" : ""} • **${usage.elevenLabsChars}** caractères cette session`
+        : "❌ Désactivée";
+      const sunoValue = sunoOk
+        ? `✅ Active\n**${usage.sunoGenerations}** génération${usage.sunoGenerations !== 1 ? "s" : ""} cette session`
+        : "❌ Désactivée";
+      const imagesValue = imageProviders.length
+        ? `✅ ${imageProviders.join(" → ")}\n**${usage.imageGenerations}** génération${usage.imageGenerations !== 1 ? "s" : ""} cette session`
+        : "❌ Désactivée";
+      const usageAlertValue = usageAlerts.length
+        ? `⚠️ Seuil d'alerte atteint : ${usageAlerts.join(", ")} (compteurs seulement, rien n'est bloqué)`
+        : "✅ Aucun seuil d'alerte atteint cette session";
 
       // RAM bar
       const ramPct    = Math.min(Math.round((memMb / memMax) * 100), 100);
@@ -97,8 +112,11 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
           { name: "🗄️ MongoDB",       value: mongoValue,                                  inline: true },
           { name: "🧠 Groq IA",        value: groqValue,                                   inline: true },
           SP,
-          { name: "🎵 Suno",           value: sunoOk   ? "✅ Active" : "❌ Désactivée",   inline: true },
-          { name: "🖼️ Images", value: imageProviders.length ? `✅ ${imageProviders.join(" → ")}` : "❌ Désactivée", inline: true },
+          { name: "🎵 Suno",           value: sunoValue,                                  inline: true },
+          { name: "🖼️ Images",         value: imagesValue,                                inline: true },
+          SP,
+          { name: "🗣️ ElevenLabs",     value: elevenLabsValue,                            inline: true },
+          { name: "📊 Alertes usage",  value: usageAlertValue,                            inline: true },
           SP,
           { name: "⚔️ AI Battle",      value: token2Ok ? "✅ Active" : "❌ Désactivée",   inline: true },
           { name: "🏠 Serveurs",        value: `**${guilds}** serveur${guilds !== 1 ? "s" : ""}\n${users} membres`,  inline: true },

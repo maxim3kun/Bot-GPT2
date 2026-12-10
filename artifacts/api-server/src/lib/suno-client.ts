@@ -1,3 +1,5 @@
+import { recordUsage } from "./bot-stats.js";
+
 const SUNO_BASE_URL = "https://api.sunoapi.org";
 const SUNO_REQUEST_TIMEOUT_MS = 20_000;
 
@@ -147,6 +149,7 @@ export async function generateSong(options: {
   const data = unwrap(raw) as Record<string, unknown>;
   const taskId = String(data?.taskId ?? data?.task_id ?? data?.id ?? "");
   if (!taskId) throw new Error("No taskId in Suno response");
+  recordUsage("suno");
   return taskId;
 }
 
