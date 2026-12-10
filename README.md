@@ -213,6 +213,15 @@ artifacts/
         karaoke-playback.ts        — Lancement, boucle de paroles, synchro et file d’attente
         karaoke-commands.ts        — Commandes karaoke (démarrage et arrêt)
         transport-*.ts             — Transports temps réel et itinéraires
+        transport-browser.ts       — Façade navigateur transport (ré-exporte les modules transport-browser-*)
+        transport-browser-types.ts — Types lignes/arrêts/départs et noms de modes
+        transport-browser-catalog.ts — Ressources horaires publiques, régions déclarées, modes publiés
+        transport-browser-stops.ts — Regroupement d'arrêts, points/distances, options départ/arrivée
+        transport-browser-client-core.ts — Client transport : fournisseurs, trafic/alertes, villes
+        transport-browser-client-regions.ts — Régions administratives et réseaux par ville
+        transport-browser-client-lines.ts — Découverte et listage des lignes près d'une ville
+        transport-browser-client-journey.ts — Index d'horaires et trajet retour (reverse)
+        transport-browser-client-departures.ts — Prochains départs directs et avec correspondance
         public-transport.ts        — Façade transport public France (ré-exporte les modules public-transport-*)
         public-transport-types.ts  — Types catalogue PAN, arrêts, résultats et sources
         public-transport-http.ts   — Constantes API et URL sûres (allowlist d'hôtes)
