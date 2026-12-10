@@ -134,9 +134,12 @@ configurable via `USAGE_HISTORY_MONTHS`, `!status <mois>` ou
 `/api/stats?months=<mois>`, borné entre 1 et 24) est aussi affiché dans
 `!status` et dans le champ `usageMonthlyHistory` de `/api/stats`
 (avec `usageMonthlyHistoryMonths` pour la longueur retenue). À l'arrêt propre
-(SIGTERM/SIGINT, ex. redéploiement Railway), les compteurs en attente sont
-flushés vers MongoDB avant la sortie (timeout borné de 5 s, un second signal
-force la sortie immédiate).
+(SIGTERM/SIGINT, ex. redéploiement Railway), la fermeture est coordonnée :
+le serveur HTTP cesse d'accepter de nouvelles connexions, les clients
+Discord sont détruits, les compteurs en attente sont flushés vers MongoDB,
+puis les requêtes HTTP en cours se terminent dans un délai borné avant
+fermeture forcée (timeout global de 10 s, un second signal force la sortie
+immédiate).
 `GET /api/healthz` renvoie le statut,
 l'uptime du processus et sa mémoire RSS.
 

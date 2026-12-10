@@ -37,7 +37,9 @@ function stripMentions(content: string): string {
 let _botClient: Client | null = null;
 export function getBotClient(): Client | null { return _botClient; }
 
-export function startBot(): void {
+export interface BotHandle { destroy(): Promise<void> }
+
+export function startBot(): BotHandle | null {
   setAiRequestTraceRecorder(recordAiRequestTraceEvent);
   const token = process.env["DISCORD_TOKEN"];
   const token2 = process.env["DISCORD_TOKEN_2"];
@@ -47,7 +49,7 @@ export function startBot(): void {
 
   if (!token) {
     logger.warn("DISCORD_TOKEN not set — bot will not start");
-    return;
+    return null;
   }
 
   const openai = groqPool?.client ?? null;
@@ -195,4 +197,12 @@ export function startBot(): void {
   client.login(token).catch((err) => {
     logger.error({ err }, "Failed to connect to Discord");
   });
+
+  return {
+    /** Destroy both gateway clients (graceful shutdown); idempotent-ish. */
+    async destroy(): Promise<void> {
+      if (_botClient === client) _botClient = null;
+      await Promise.allSettled([client.destroy(), client2?.destroy()]);
+    },
+  };
 }
