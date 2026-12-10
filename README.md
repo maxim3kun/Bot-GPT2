@@ -186,6 +186,13 @@ artifacts/
         help-paginator.ts          — Paginateur interactif de l'aide
         help-topics.ts             — Résolution et embeds d'aide par sujet
         help-guides.ts             — Guides d'installation et d'administration
+        ai-conversation-reminders.ts — Façade rappels conversationnels (ré-exporte les modules ai-conversation-reminders-*)
+        ai-conversation-reminders-context.ts — Constantes, motifs de détection, état d'attente et références récentes
+        ai-conversation-reminders-parse.ts — Parsing des demandes de rappel, d'agenda et de gestion (annulation/report/snooze)
+        ai-conversation-reminders-ui.ts — Boutons et textes de clarification des rappels et de l'agenda
+        ai-conversation-reminders-agenda.ts — Gestion des événements d'agenda et clarifications d'ajout
+        ai-conversation-reminders-management.ts — Annulation, déplacement et snooze des rappels existants
+        ai-conversation-reminders-handlers.ts — Demandes explicites, clarifications et propositions de rappel
         ai-*.ts                    — Mémoire, consentement, routage, recherche…
       lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
       routes/                — Routes Express
