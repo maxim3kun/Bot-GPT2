@@ -179,6 +179,13 @@ artifacts/
         quest-proposals.ts         — Propositions de quêtes à confirmer (boutons)
         quest-commands.ts          — Commandes quêtes (liste, profil, stats, reset…)
         quest-coach.ts             — Création/édition de quêtes assistée par IA
+        help-builders.ts           — Façade aide (ré-exporte les modules help-*)
+        help-context.ts            — Types, catalogue des favoris et textes d'aide multilingues
+        help-favorites.ts          — Navigation, favoris et lignes d'aide personas
+        help-pages.ts              — Embed des pages d'aide principales
+        help-paginator.ts          — Paginateur interactif de l'aide
+        help-topics.ts             — Résolution et embeds d'aide par sujet
+        help-guides.ts             — Guides d'installation et d'administration
         ai-*.ts                    — Mémoire, consentement, routage, recherche…
       lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
       routes/                — Routes Express
