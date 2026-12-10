@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { getBotStats, getUptimeSeconds, getGroqCallCount, getUsageSnapshot, exceededUsageThresholds } from "../lib/bot-stats.js";
 import { verifyJwt } from "../lib/jwt.js";
 import { getGlobalEnabledCount, ALL_FEATURES } from "../lib/features-store.js";
-import { getMonthlyUsage } from "../lib/usage-monthly.js";
+import { getMonthlyUsage, getMonthlyUsageHistory } from "../lib/usage-monthly.js";
 
 const router: IRouter = Router();
 
@@ -33,6 +33,8 @@ router.get("/stats", async (req, res) => {
     usageAlerts:   exceededUsageThresholds(),
     // Persisted current-month totals (null when MongoDB is unavailable)
     usageMonthly:  await getMonthlyUsage().catch(() => null),
+    // Newest-first monthly totals, current month first (null without Mongo)
+    usageMonthlyHistory: await getMonthlyUsageHistory(6).catch(() => null),
   });
 });
 

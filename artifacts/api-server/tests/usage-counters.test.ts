@@ -202,3 +202,77 @@ test("recordUsage feeds the recorder hook and survives a throwing recorder", () 
   }
   assert.equal(getUsageSnapshot().imageGenerations, 1);
 });
+
+// ── Monthly history (previous months) ───────────────────────────────────────
+
+import {
+  formatMonthlyUsageHistoryFr,
+  usageMonthKeys,
+  usageMonthLabelFr,
+} from "../src/lib/usage-monthly.js";
+
+test("month keys walk backwards across year boundaries, newest first", () => {
+  assert.deepEqual(
+    usageMonthKeys(4, new Date("2027-01-15T12:00:00Z")),
+    ["2027-01", "2026-12", "2026-11", "2026-10"],
+  );
+  assert.deepEqual(usageMonthKeys(1, new Date("2026-12-10T12:00:00Z")), ["2026-12"]);
+  assert.equal(usageMonthKeys(100, new Date("2026-12-10T12:00:00Z")).length, 24);
+});
+
+test("history returns previous months, zeros for missing, pending included", async () => {
+  const fake = fakeCollection({
+    "2026-12": { groqCalls: 10, sunoGenerations: 1 },
+    "2026-10": { groqCalls: 7, elevenLabsChars: 900, imageGenerations: 4 },
+  });
+  const store = createUsageMonthlyStore({
+    getCollection: () => fake.collection,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  store.record(DELTA); // not flushed yet: must appear in December exactly once
+  const history = await store.history(3);
+  assert.deepEqual(history?.map((entry) => entry.month), ["2026-12", "2026-11", "2026-10"]);
+  assert.equal(history?.[0]?.groqCalls, 12);
+  assert.equal(history?.[0]?.sunoGenerations, 2);
+  assert.deepEqual(history?.[1], {
+    month: "2026-11", groqCalls: 0, elevenLabsCalls: 0,
+    elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0,
+  });
+  assert.equal(history?.[2]?.elevenLabsChars, 900);
+  await store.flush();
+  assert.equal((await store.history(1))?.[0]?.groqCalls, 12);
+});
+
+test("history is null without Mongo and on read failure", async () => {
+  const noMongo = createUsageMonthlyStore({
+    getCollection: () => null,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  assert.equal(await noMongo.history(), null);
+
+  const errors: unknown[] = [];
+  const failing = createUsageMonthlyStore({
+    getCollection: () => ({
+      updateOne: async () => ({}),
+      findOne: async () => { throw new Error("mongo down"); },
+    }),
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+    onError: (error) => errors.push(error),
+  });
+  assert.equal(await failing.history(2), null);
+  assert.equal(errors.length, 1);
+});
+
+test("history formats in French for !status", () => {
+  assert.equal(usageMonthLabelFr("2026-12"), "déc. 2026");
+  assert.equal(usageMonthLabelFr("bogus"), "bogus");
+  const text = formatMonthlyUsageHistoryFr([
+    { month: "2026-12", groqCalls: 12, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 2, imageGenerations: 3 },
+    { month: "2026-11", groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0 },
+  ]);
+  assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
+  assert.match(text, /nov\. 2026/);
+});

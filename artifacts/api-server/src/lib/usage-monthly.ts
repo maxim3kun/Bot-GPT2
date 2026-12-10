@@ -50,6 +50,38 @@ export function usageMonthKey(date: Date = new Date()): string {
   return `${year}-${month}`;
 }
 
+/** The `count` most recent month keys, newest first (current month first). */
+export function usageMonthKeys(count: number, date: Date = new Date()): string[] {
+  const [year, month] = usageMonthKey(date).split("-").map(Number);
+  const total = Math.max(1, Math.min(24, Math.floor(count) || 1));
+  return Array.from({ length: total }, (_, i) => {
+    const index = year * 12 + (month - 1) - i;
+    const y = Math.floor(index / 12);
+    const m = (index % 12) + 1;
+    return `${y}-${String(m).padStart(2, "0")}`;
+  });
+}
+
+/** "déc. 2026" for a "YYYY-MM" key (falls back to the raw key). */
+export function usageMonthLabelFr(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1));
+  return new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "UTC", month: "short", year: "numeric",
+  }).format(date);
+}
+
+/** One French line per month for the owner-only !status embed. */
+export function formatMonthlyUsageHistoryFr(history: MonthlyUsage[]): string {
+  return history
+    .map((entry) =>
+      `${usageMonthLabelFr(entry.month)} : Groq **${entry.groqCalls}** • ` +
+      `ElevenLabs **${entry.elevenLabsChars}** car. • Suno **${entry.sunoGenerations}** • ` +
+      `Images **${entry.imageGenerations}**`)
+    .join("\n");
+}
+
 function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
   target.groqCalls += delta.groqCalls;
   target.elevenLabsCalls += delta.elevenLabsCalls;
@@ -67,6 +99,8 @@ export interface UsageMonthlyStore {
   flush(): Promise<void>;
   /** Current month totals (persisted + not-yet-flushed), null if unavailable. */
   current(): Promise<MonthlyUsage | null>;
+  /** Newest-first totals for the last `months` months, null if unavailable. */
+  history(months?: number): Promise<MonthlyUsage[] | null>;
   pendingSnapshot(): UsageSnapshot;
 }
 
@@ -162,13 +196,41 @@ export function createUsageMonthlyStore(options: {
     return total;
   }
 
+  async function history(months = 6): Promise<MonthlyUsage[] | null> {
+    const collection = options.getCollection();
+    if (!collection) return null;
+    const keys = usageMonthKeys(months, now());
+    try {
+      const docs = await Promise.all(keys.map((month) => collection.findOne({ _id: month })));
+      return keys.map((month, i) => {
+        const doc = docs[i];
+        const total: MonthlyUsage = {
+          month,
+          groqCalls: doc?.groqCalls ?? 0,
+          elevenLabsCalls: doc?.elevenLabsCalls ?? 0,
+          elevenLabsChars: doc?.elevenLabsChars ?? 0,
+          sunoGenerations: doc?.sunoGenerations ?? 0,
+          imageGenerations: doc?.imageGenerations ?? 0,
+        };
+        // Include this process's not-yet-flushed deltas (also for a
+        // previous month credited just before midnight on the 1st).
+        const bucket = pending.get(month);
+        if (bucket) addInto(total, bucket);
+        return total;
+      });
+    } catch (error) {
+      options.onError?.(error);
+      return null;
+    }
+  }
+
   function pendingSnapshot(): UsageSnapshot {
     const total = { ...ZERO };
     for (const delta of pending.values()) addInto(total, delta);
     return total;
   }
 
-  return { record, flush, current, pendingSnapshot };
+  return { record, flush, current, history, pendingSnapshot };
 }
 
 // ── Process-wide store wired to the real collection ─────────────────────────
@@ -204,4 +266,9 @@ export function getMonthlyUsage(): Promise<MonthlyUsage | null> {
 
 export function flushMonthlyUsage(): Promise<void> {
   return store.flush();
+}
+
+/** Newest-first monthly totals (current month first); null without Mongo. */
+export function getMonthlyUsageHistory(months = 6): Promise<MonthlyUsage[] | null> {
+  return store.history(months);
 }
