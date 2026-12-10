@@ -129,3 +129,41 @@ export async function awaitWithGrace(
   try { onTimeout?.(); } catch { /* force-close is best-effort */ }
   await wait(Math.min(graceMs, 1_000));
 }
+
+// ── Process-level error handlers ────────────────────────────────────────────
+//
+// There were none: an unhandled rejection crashed the process with Node's
+// default dump (no structured log, no usage flush), and an uncaught
+// exception did the same. Now a stray rejection is logged with its stack
+// and the bot keeps serving (one failed command must not take the whole
+// bot down), while an uncaught exception — state no longer trustworthy —
+// logs and runs the coordinated shutdown with exit code 1 so Railway
+// restarts a clean process after flushing counters.
+
+export interface ProcessErrorEmitter {
+  on(event: "unhandledRejection", listener: (reason: unknown) => void): unknown;
+  on(event: "uncaughtException", listener: (error: Error) => void): unknown;
+  removeListener(event: "unhandledRejection", listener: (reason: unknown) => void): unknown;
+  removeListener(event: "uncaughtException", listener: (error: Error) => void): unknown;
+}
+
+export function installProcessErrorHandlers(
+  shutdown: ShutdownHandler,
+  emitter: ProcessErrorEmitter = process,
+  log: (level: "error", payload: Record<string, unknown>, message: string) => void =
+    (_level, payload, message) => logger.error(payload, message),
+): () => void {
+  const onRejection = (reason: unknown): void => {
+    log("error", { err: reason }, "Unhandled promise rejection (bot keeps running)");
+  };
+  const onException = (error: Error): void => {
+    log("error", { err: error }, "Uncaught exception; shutting down");
+    void shutdown("uncaughtException", 1);
+  };
+  emitter.on("unhandledRejection", onRejection);
+  emitter.on("uncaughtException", onException);
+  return () => {
+    emitter.removeListener("unhandledRejection", onRejection);
+    emitter.removeListener("uncaughtException", onException);
+  };
+}

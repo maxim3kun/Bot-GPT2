@@ -139,7 +139,7 @@ le serveur HTTP cesse d'accepter de nouvelles connexions, les clients
 Discord sont détruits, les compteurs en attente sont flushés vers MongoDB,
 puis les requêtes HTTP en cours se terminent dans un délai borné avant
 fermeture forcée (timeout global de 10 s, un second signal force la sortie
-immédiate).
+immédiate). Une promesse rejetée non gérée est loggée sans arrêter le bot ; une exception non rattrapée déclenche la même fermeture coordonnée avec un code de sortie 1 (redémarrage propre par Railway).
 `GET /api/healthz` renvoie le statut,
 l'uptime du processus et sa mémoire RSS.
 

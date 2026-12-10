@@ -6,6 +6,7 @@ import { initializeRuntime } from "./startup.js";
 import {
   awaitWithGrace,
   installGracefulShutdown,
+  installProcessErrorHandlers,
   HTTP_CLOSE_GRACE_MS,
 } from "../lib/graceful-shutdown.js";
 import { flushMonthlyUsage } from "../lib/usage-monthly.js";
@@ -22,7 +23,7 @@ export async function bootstrap(): Promise<void> {
   let http: HttpServerHandle | null = null;
   let bot: BotHandle | null = null;
   let httpClosed: Promise<void> | null = null;
-  installGracefulShutdown({
+  const { handler: shutdown } = installGracefulShutdown({
     steps: [
       { name: "http-stop-accepting", run: () => { httpClosed = http?.beginClose() ?? null; } },
       { name: "discord-destroy", run: async () => { await bot?.destroy(); } },
@@ -33,6 +34,9 @@ export async function bootstrap(): Promise<void> {
       },
     ],
   });
+  // Stray rejections are logged and survived; an uncaught exception runs
+  // the same coordinated shutdown with exit code 1 (Railway restarts us).
+  installProcessErrorHandlers(shutdown);
 
   await initializeRuntime();
   http = startHttpServer(port);

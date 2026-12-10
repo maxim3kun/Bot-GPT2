@@ -5,6 +5,7 @@ import {
   awaitWithGrace,
   createGracefulShutdownHandler,
   installGracefulShutdown,
+  installProcessErrorHandlers,
   type ShutdownStep,
 } from "../src/lib/graceful-shutdown.js";
 
@@ -131,4 +132,47 @@ test("awaitWithGrace force-closes after the grace, then stops waiting", async ()
   const never = new Promise<void>(() => {});
   await awaitWithGrace(never, 20, () => { forced = true; });
   assert.ok(Date.now() - started < 2_000);
+});
+
+test("unhandled rejection is logged, bot keeps running (no shutdown)", () => {
+  const emitter = new EventEmitter();
+  const logs: string[] = [];
+  let shutdowns = 0;
+  const uninstall = installProcessErrorHandlers(
+    async () => { shutdowns += 1; },
+    emitter,
+    (_level, _payload, message) => logs.push(message),
+  );
+  emitter.emit("unhandledRejection", new Error("stray"));
+  assert.equal(shutdowns, 0);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0]!, /Unhandled promise rejection/);
+  uninstall();
+  assert.equal(emitter.listenerCount("unhandledRejection"), 0);
+  assert.equal(emitter.listenerCount("uncaughtException"), 0);
+});
+
+test("uncaught exception logs and shuts down with exit code 1", async () => {
+  const emitter = new EventEmitter();
+  const logs: string[] = [];
+  const calls: Array<[string, number | undefined]> = [];
+  installProcessErrorHandlers(
+    async (signal, exitCode) => { calls.push([signal, exitCode]); },
+    emitter,
+    (_level, _payload, message) => logs.push(message),
+  );
+  emitter.emit("uncaughtException", new Error("boom"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(calls, [["uncaughtException", 1]]);
+  assert.match(logs[0]!, /Uncaught exception/);
+});
+
+test("shutdown handler honours a non-zero exit code", async () => {
+  const exits: number[] = [];
+  const handler = createGracefulShutdownHandler({
+    steps: [],
+    exit: (code) => exits.push(code),
+  });
+  await handler("uncaughtException", 1);
+  assert.deepEqual(exits, [1]);
 });
