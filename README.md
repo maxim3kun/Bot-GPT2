@@ -126,7 +126,14 @@ artifacts/
   api-server/
     src/
       bot.ts                 — Point d'entrée du bot : création des clients et orchestration
-      games.ts               — Mini-jeux
+      games.ts               — Façade mini-jeux (ré-exporte les modules games-*)
+      games-shared.ts        — Helpers partagés des mini-jeux (normalisation, canal envoyable)
+      games-minesweeper.ts   — Démineur en spoilers
+      games-geoguessr.ts     — GeoGuessr : pays, indices et images de monuments
+      games-trivia.ts        — Quiz IA à choix multiples
+      games-guess-number.ts  — Nombre mystère
+      games-connect4.ts      — Puissance 4 (joueur contre joueur ou bot)
+      games-guess-logo.ts    — Devine le logo (pool de marques dynamique, bouton rejouer)
       app.ts / index.ts      — Serveur Express et démarrage
       bootstrap/             — Configuration et démarrage des fonctionnalités
       discord/               — Modules par domaine, dont :

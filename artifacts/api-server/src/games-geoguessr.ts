@@ -1,0 +1,440 @@
+import { Message, EmbedBuilder } from "discord.js";
+import { fetchWithTimeout } from "./lib/http-fetch.js";
+import { normalize, toSendable } from "./games-shared.js";
+
+// ─────────────────────────────────────────
+// GEOGUESSR
+// ─────────────────────────────────────────
+
+interface Country {
+  name: string;
+  aliases: string[];
+  flag: string;
+  landmark: string;
+  landmarkName: string;
+  hints: string[];
+}
+
+const COUNTRIES: Country[] = [
+  {
+    name: "France", aliases: ["france"], flag: "🇫🇷",
+    landmark: "Eiffel_Tower", landmarkName: "Eiffel Tower",
+    hints: [
+      "This country covers about 551,000 km² and lies in Western Europe.",
+      "Its official language is spoken by over 300 million people worldwide.",
+      "It borders Spain, Italy, Switzerland, Germany, Belgium, and Luxembourg.",
+      "It is world-famous for its cuisine, wines, and fashion industry.",
+      "Its capital is one of the most visited cities on Earth.",
+      "Its capital city is Paris. 🗼",
+    ],
+  },
+  {
+    name: "Japan", aliases: ["japan", "japon"], flag: "🇯🇵",
+    landmark: "Mount_Fuji", landmarkName: "Mount Fuji",
+    hints: [
+      "This country is an archipelago of over 6,800 islands in the Pacific.",
+      "It is one of the world's largest economies, famous for its car industry.",
+      "Its cuisine includes sushi, ramen, and tempura.",
+      "Samurai and ninja are part of its legendary history.",
+      "Its highest peak is a snow-capped volcano and a national symbol.",
+      "Its capital is Tokyo. 🗾",
+    ],
+  },
+  {
+    name: "Brazil", aliases: ["brazil", "brasil"], flag: "🇧🇷",
+    landmark: "Christ_the_Redeemer_(statue)", landmarkName: "Christ the Redeemer",
+    hints: [
+      "This is the largest country in South America, covering 8.5 million km².",
+      "It is home to the world's largest tropical rainforest.",
+      "Its official language is Portuguese.",
+      "Its carnival is one of the most famous celebrations in the world.",
+      "It has won the FIFA World Cup a record 5 times.",
+      "Its capital is Brasília, but Rio de Janeiro is its most iconic city. 🗿",
+    ],
+  },
+  {
+    name: "Australia", aliases: ["australia"], flag: "🇦🇺",
+    landmark: "Sydney_Opera_House", landmarkName: "Sydney Opera House",
+    hints: [
+      "This country is both a nation and an entire continent in the Southern Hemisphere.",
+      "It is surrounded by the Indian and Pacific Oceans.",
+      "It is home to kangaroos, koalas, and wombats.",
+      "The Great Barrier Reef lies off its northeastern coast.",
+      "Its most populous city is Sydney, which is not its capital.",
+      "Its capital is Canberra. 🦘",
+    ],
+  },
+  {
+    name: "Germany", aliases: ["germany", "deutschland"], flag: "🇩🇪",
+    landmark: "Brandenburg_Gate", landmarkName: "Brandenburg Gate",
+    hints: [
+      "This country has the largest economy in Europe.",
+      "It is famous for its beer, pretzels, and Oktoberfest festival.",
+      "It shares borders with 9 countries including France, Austria, and Poland.",
+      "The fall of its famous Wall in 1989 marked its reunification.",
+      "It has won the FIFA World Cup 4 times.",
+      "Its capital is Berlin. 🏰",
+    ],
+  },
+  {
+    name: "Argentina", aliases: ["argentina"], flag: "🇦🇷",
+    landmark: "Perito_Moreno_Glacier", landmarkName: "Perito Moreno Glacier",
+    hints: [
+      "This is the 8th largest country in the world by area.",
+      "Its official language is Spanish.",
+      "It is renowned for its vast pampas, beef, and Malbec wine.",
+      "The tango dance originated in its streets.",
+      "It is the home country of Lionel Messi and Diego Maradona.",
+      "Its capital is Buenos Aires. 💃",
+    ],
+  },
+  {
+    name: "Egypt", aliases: ["egypt"], flag: "🇪🇬",
+    landmark: "Great_Pyramid_of_Giza", landmarkName: "Great Pyramid of Giza",
+    hints: [
+      "This country lies in northeastern Africa, on both the Mediterranean and Red Sea.",
+      "It is crossed by the longest river in the world.",
+      "It is the site of one of the oldest civilizations in human history.",
+      "It contains one of the Seven Wonders of the Ancient World still standing today.",
+      "The Sphinx and the pyramids of Giza are located here.",
+      "Its capital is Cairo. 🏺",
+    ],
+  },
+  {
+    name: "Mexico", aliases: ["mexico"], flag: "🇲🇽",
+    landmark: "Chichen_Itza", landmarkName: "Chichen Itza",
+    hints: [
+      "This country is in North America, just south of the United States.",
+      "It is the most populous Spanish-speaking country in the world.",
+      "Tacos, guacamole, and enchiladas originated here.",
+      "The Aztec and Maya civilizations flourished on its territory.",
+      "Its capital is one of the largest megacities on Earth.",
+      "Its capital is Mexico City. 🌮",
+    ],
+  },
+  {
+    name: "India", aliases: ["india"], flag: "🇮🇳",
+    landmark: "Taj_Mahal", landmarkName: "Taj Mahal",
+    hints: [
+      "This country became the world's most populous nation in 2023.",
+      "It has over 20 officially recognized languages.",
+      "It is known for curry, yoga, and Bollywood.",
+      "It borders China, Pakistan, Bangladesh, Nepal, and Bhutan.",
+      "One of the Seven Wonders of the World is located here.",
+      "Its capital is New Delhi. 🐘",
+    ],
+  },
+  {
+    name: "Canada", aliases: ["canada"], flag: "🇨🇦",
+    landmark: "Niagara_Falls", landmarkName: "Niagara Falls",
+    hints: [
+      "This is the 2nd largest country in the world by area.",
+      "It has two official languages: English and French.",
+      "It shares the world's longest international border with its southern neighbor.",
+      "It is famous for maple syrup, hockey, and its vast wilderness.",
+      "Its major cities include Toronto, Montreal, and Vancouver.",
+      "Its capital is Ottawa. 🍁",
+    ],
+  },
+  {
+    name: "South Korea", aliases: ["south korea", "korea", "south-korea"], flag: "🇰🇷",
+    landmark: "Gyeongbokgung", landmarkName: "Gyeongbokgung Palace",
+    hints: [
+      "This country occupies the southern half of a peninsula in East Asia.",
+      "It has been separated from its northern neighbor by the DMZ since 1953.",
+      "It is the birthplace of K-Pop, K-Drama, and kimchi.",
+      "It is home to global brands like Samsung, LG, and Hyundai.",
+      "North Korea lies directly to its north.",
+      "Its capital is Seoul. 🎵",
+    ],
+  },
+  {
+    name: "Italy", aliases: ["italy"], flag: "🇮🇹",
+    landmark: "Colosseum", landmarkName: "Colosseum",
+    hints: [
+      "This country is shaped like a boot, jutting into the Mediterranean Sea.",
+      "It contains the world's smallest nation (the Vatican).",
+      "Pizza, pasta, risotto, and tiramisu were all invented here.",
+      "The Roman Empire originated on its territory.",
+      "The Colosseum, Venice, and the Leaning Tower of Pisa are found here.",
+      "Its capital is Rome. 🍕",
+    ],
+  },
+  {
+    name: "Spain", aliases: ["spain", "espana"], flag: "🇪🇸",
+    landmark: "Sagrada_Família", landmarkName: "Sagrada Família",
+    hints: [
+      "This country occupies the Iberian Peninsula in southwestern Europe.",
+      "It is the 4th largest economy in the Eurozone.",
+      "Paella, tapas, and sangria originated here.",
+      "Bullfighting and flamenco are part of its cultural heritage.",
+      "It borders France, Portugal, Andorra, and Morocco (via enclaves).",
+      "Its capital is Madrid. 🐂",
+    ],
+  },
+  {
+    name: "Russia", aliases: ["russia"], flag: "🇷🇺",
+    landmark: "Saint_Basil's_Cathedral", landmarkName: "Saint Basil's Cathedral",
+    hints: [
+      "This is the largest country in the world, spanning 11 time zones.",
+      "It stretches from Eastern Europe all the way to the Pacific Ocean.",
+      "Lake Baikal, the world's deepest lake, is located here.",
+      "Its literary giants include Tolstoy, Dostoevsky, and Chekhov.",
+      "It is the world's largest natural gas producer.",
+      "Its capital is Moscow. ❄️",
+    ],
+  },
+  {
+    name: "China", aliases: ["china"], flag: "🇨🇳",
+    landmark: "Great_Wall_of_China", landmarkName: "Great Wall of China",
+    hints: [
+      "This country had the world's largest population for centuries, with 1.4 billion people.",
+      "It is the world's 2nd largest economy and biggest exporter.",
+      "The longest man-made structure in the world is located here.",
+      "It shares borders with 14 countries — a world record.",
+      "The giant panda, its national symbol, is found nowhere else in the wild.",
+      "Its capital is Beijing. 🐉",
+    ],
+  },
+  {
+    name: "Portugal", aliases: ["portugal"], flag: "🇵🇹",
+    landmark: "Belém_Tower", landmarkName: "Belém Tower",
+    hints: [
+      "This small country sits at the westernmost tip of mainland Europe.",
+      "It borders only one other country — Spain.",
+      "It founded the largest maritime empire in history during the 15th century.",
+      "Fado, its traditional music, is recognized by UNESCO.",
+      "Brazil, Angola, and Mozambique speak its official language.",
+      "Its capital is Lisbon. 🎸",
+    ],
+  },
+  {
+    name: "Sweden", aliases: ["sweden", "sverige"], flag: "🇸🇪",
+    landmark: "Stockholm_City_Hall", landmarkName: "Stockholm City Hall",
+    hints: [
+      "This country is the largest in Scandinavia by area.",
+      "It shares the Scandinavian Peninsula with its western neighbor.",
+      "ABBA, IKEA, and Spotify all originated here.",
+      "It consistently ranks among the world's highest quality of life countries.",
+      "The midnight sun is visible in its northern regions in summer.",
+      "Its capital is Stockholm. ❄️",
+    ],
+  },
+  {
+    name: "Morocco", aliases: ["morocco", "maroc"], flag: "🇲🇦",
+    landmark: "Hassan_II_Mosque", landmarkName: "Hassan II Mosque",
+    hints: [
+      "This country is in northwest Africa, bordering the Mediterranean Sea and Atlantic Ocean.",
+      "It is separated from Europe by only 14 km (the Strait of Gibraltar).",
+      "Part of its territory is covered by the Sahara Desert.",
+      "The souks of Marrakech and the medina of Fes are world-famous.",
+      "Couscous, tagine, and mint tea are national specialties.",
+      "Its capital is Rabat. 🏜️",
+    ],
+  },
+  {
+    name: "Greece", aliases: ["greece", "grece", "hellas"], flag: "🇬🇷",
+    landmark: "Parthenon", landmarkName: "Parthenon",
+    hints: [
+      "This country is the birthplace of democracy and Western philosophy.",
+      "It has over 6,000 islands, 227 of which are inhabited.",
+      "It is located in southern Europe, in the Mediterranean Sea.",
+      "The Olympic Games were invented here in antiquity.",
+      "The Acropolis and the Parthenon overlook its capital city.",
+      "Its capital is Athens. 🏛️",
+    ],
+  },
+  {
+    name: "Turkey", aliases: ["turkey", "turkiye"], flag: "🇹🇷",
+    landmark: "Hagia_Sophia", landmarkName: "Hagia Sophia",
+    hints: [
+      "This country straddles Europe and Asia, existing on two continents.",
+      "It is bordered by the Black Sea, Aegean Sea, and Mediterranean Sea.",
+      "It is the world's largest producer of hazelnuts.",
+      "Cappadocia, with its unique rock formations and hot air balloons, is found here.",
+      "The Blue Mosque and Hagia Sophia are in its largest city.",
+      "Its capital is Ankara, but Istanbul is its most populous city. 🕌",
+    ],
+  },
+  {
+    name: "Nigeria", aliases: ["nigeria"], flag: "🇳🇬",
+    landmark: "Zuma_Rock", landmarkName: "Zuma Rock",
+    hints: [
+      "This is the most populous country in Africa with over 220 million people.",
+      "It is located in West Africa, bordering the Gulf of Guinea.",
+      "It is Africa's largest oil producer.",
+      "Its film industry, Nollywood, is the 3rd largest in the world.",
+      "It borders Niger, Chad, Cameroon, and Benin.",
+      "Its capital is Abuja. 🌍",
+    ],
+  },
+  {
+    name: "United States", aliases: ["usa", "us", "united states", "america", "united states of america", "us of america"], flag: "🇺🇸",
+    landmark: "Statue_of_Liberty", landmarkName: "Statue of Liberty",
+    hints: [
+      "This country is the 3rd largest in the world by both area and population.",
+      "It is a federation of 50 states.",
+      "Hollywood, Silicon Valley, and Wall Street are all located here.",
+      "It is bordered by Canada to the north and Mexico to the south.",
+      "The Grand Canyon, Yellowstone, and many iconic landmarks are found here.",
+      "Its capital is Washington D.C. 🗽",
+    ],
+  },
+];
+
+type GeoDifficulty = "easy" | "medium" | "hard";
+
+interface GeoGame {
+  country: Country;
+  hintIndex: number;
+  imageUrl: string | null;
+}
+
+const activeGeoGames = new Map<string, GeoGame>();
+
+const GEO_DIFFICULTY_CONFIG: Record<GeoDifficulty, { totalHints: number; showImage: boolean; label: string }> = {
+  easy: { totalHints: 6, showImage: true, label: "Easy" },
+  medium: { totalHints: 4, showImage: false, label: "Medium" },
+  hard: { totalHints: 2, showImage: false, label: "Hard" },
+};
+
+function parseGeoDifficulty(arg?: string): GeoDifficulty {
+  const normalized = normalize(arg ?? "");
+  if (normalized === "easy" || normalized === "medium" || normalized === "hard") return normalized;
+  return "easy";
+}
+
+async function fetchLandmarkImage(wikiTitle: string): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
+      { headers: { "User-Agent": "DiscordBot/1.0 (educational project)" } }
+    );
+    if (!res.ok) return null;
+    const data = await res.json() as { thumbnail?: { source: string } };
+    return data.thumbnail?.source ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function playGeoguessr(message: Message, difficultyArg?: string): Promise<void> {
+  const channel = toSendable(message.channel);
+  if (!channel) return;
+
+  if (activeGeoGames.has(channel.id)) {
+    await channel.send("🌍 A GeoGuessr game is already running here! Type `!geo stop` to end it first.");
+    return;
+  }
+
+  const difficulty = parseGeoDifficulty(difficultyArg);
+  const difficultyConfig = GEO_DIFFICULTY_CONFIG[difficulty];
+
+  const country = COUNTRIES[Math.floor(Math.random() * COUNTRIES.length)];
+  const imageUrl = await fetchLandmarkImage(country.landmark);
+  const game: GeoGame = { country, hintIndex: 0, imageUrl };
+  activeGeoGames.set(channel.id, game);
+
+  const TOTAL_HINTS = Math.min(country.hints.length, difficultyConfig.totalHints);
+  const MAX_SCORE = TOTAL_HINTS + 1;
+
+  const sendStartMessage = async () => {
+    if (difficultyConfig.showImage && imageUrl) {
+      const embed = new EmbedBuilder()
+        .setTitle(`🌍 GEOGUESSR — ${difficultyConfig.label} mode`)
+        .setDescription(
+          `📸 *${country.landmarkName}* — Where in the world is this?\n\n` +
+          `Type the **country name** to guess, or \`!geo stop\` to give up.\n` +
+          `_You have ${TOTAL_HINTS} text clue${TOTAL_HINTS > 1 ? "s" : ""} available if you get stuck._`
+        )
+        .setImage(imageUrl)
+        .setColor(0x2ecc71)
+        .setFooter({ text: `Mode: ${difficultyConfig.label} | ${TOTAL_HINTS} clues available` });
+      await channel.send({ embeds: [embed] });
+    } else {
+      await channel.send(
+        `🌍 **GEOGUESSR — ${difficultyConfig.label} mode**\n\n` +
+        `📌 *Hint 1/${TOTAL_HINTS}:* ${country.hints[0]}\n\n` +
+        `Type the **country name** below, or \`!geo stop\` to give up.`
+      );
+      game.hintIndex = 1;
+    }
+  };
+
+  await sendStartMessage();
+
+  try {
+    while (true) {
+      const collected = await (message.channel as unknown as {
+        awaitMessages: (opts: {
+          filter: (m: Message) => boolean;
+          max: number;
+          time: number;
+          errors: string[];
+        }) => Promise<Map<string, Message>>;
+      }).awaitMessages({
+        filter: (m: Message) => !m.author.bot,
+        max: 1,
+        time: 60000,
+        errors: ["time"],
+      });
+
+      const reply = [...collected.values()][0];
+      if (!reply) break;
+
+      const text = reply.content.trim();
+
+      if (normalize(text) === "!geo stop" || normalize(text) === "geo stop") {
+        await channel.send(`🏳️ Game over! The answer was **${country.name}** ${country.flag}`);
+        break;
+      }
+
+      if (isCorrectGuess(text, country)) {
+        const hintsUsed = game.hintIndex;
+        const score = MAX_SCORE - hintsUsed;
+        const stars = "⭐".repeat(Math.max(1, score));
+        const label =
+          hintsUsed === 0
+            ? "from the photo alone — incredible!"
+            : `after ${hintsUsed} text clue${hintsUsed > 1 ? "s" : ""}`;
+        await channel.send(
+          `✅ **${reply.author.displayName}** got it! It was **${country.name}** ${country.flag}\n` +
+          `Found ${label} — Score: ${stars} (${score}/${MAX_SCORE})`
+        );
+        break;
+      }
+
+      // Wrong guess
+      const nextHintIndex = game.hintIndex;
+      if (nextHintIndex >= TOTAL_HINTS) {
+        await channel.send(
+          `❌ Wrong! No more hints available.\nThe answer was **${country.name}** ${country.flag} — Better luck next time!`
+        );
+        break;
+      } else {
+        await channel.send(
+          `❌ Wrong! Here's clue **${nextHintIndex + 1}/${TOTAL_HINTS}**:\n\n` +
+          `📌 *${country.hints[nextHintIndex]}*`
+        );
+        game.hintIndex++;
+      }
+    }
+  } catch {
+    await channel.send(`⏱️ Time's up! The answer was **${country.name}** ${country.flag}`);
+  } finally {
+    activeGeoGames.delete(channel.id);
+  }
+}
+
+export function stopGeoguessr(channelId: string): boolean {
+  return activeGeoGames.delete(channelId);
+}
+
+export function isGeoActive(channelId: string): boolean {
+  return activeGeoGames.has(channelId);
+}
+
+function isCorrectGuess(guess: string, country: Country): boolean {
+  const norm = normalize(guess);
+  return [country.name, ...country.aliases].some((n) => normalize(n) === norm);
+}
