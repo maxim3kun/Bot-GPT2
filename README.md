@@ -237,6 +237,14 @@ artifacts/
         public-transport-client-bus.ts — Résolution d'arrêts et annuaires de lignes de bus
         public-transport-client.ts — Recherche de prochains passages (temps réel et repli horaires)
         public-transport-handlers.ts — Handlers Discord transport public et commande bus
+        national-gtfs-transport.ts — Façade GTFS national (ré-exporte les modules national-gtfs-*)
+        national-gtfs-config.ts    — Territoires, sources, fuseaux et infos GTFS nationaux
+        national-gtfs-cache.ts     — Cache trajet GTFS national, file géocodage, refresh métadonnées
+        national-gtfs-boundary.ts  — Limites GeoJSON (comtés) et JSON borné
+        national-gtfs-client-core.ts — Client GTFS national : HTTP, URLs sûres, lecture par plages
+        national-gtfs-client-catalog.ts — Catalogues GTFS nationaux par pays
+        national-gtfs-client-tables.ts — Géocodage, lignes/arrêts de référence, arrêts proches
+        national-gtfs-client.ts    — Flux statique, index trajet, réseaux/régions, clients IE/LU/CH
         casino*.ts                 — Casino virtuel et profils
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
