@@ -1,5 +1,7 @@
 # 🤖 MaximeGPT4 — by Maxime
 
+[![CI](https://github.com/maxim3kun/MaximeGPT4/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/maxim3kun/MaximeGPT4/actions/workflows/ci.yml)
+
 Assistant Discord complet créé et développé par **Maxime** (Maxim3kun) : conversation IA avec mémoire, chat vocal, transports en temps réel, génération de musique et d'images, radio et YouTube, mini-jeux, casino virtuel, profils et quêtes.
 
 🌐 Site officiel : https://www.maximegpt.com/
@@ -67,6 +69,8 @@ pnpm --filter @workspace/api-server run test:casino
 ```
 
 Il existe de nombreuses autres suites ciblées `test:*` dans `artifacts/api-server/package.json` (vocal, quêtes, images, météo, crypto simulée, etc.), ainsi que des contrôles `check:*:live` qui interrogent les fournisseurs de transport réels.
+
+La CI GitHub Actions (`.github/workflows/ci.yml`) lance à chaque push sur `main` et chaque pull request vers `main` le typecheck d'api-server et les suites hors-ligne regroupées dans `pnpm --filter @workspace/api-server run test:ci`, sans aucun secret. Les suites vocales (worker Piper local) et les contrôles live en sont exclues.
 
 ---
 
