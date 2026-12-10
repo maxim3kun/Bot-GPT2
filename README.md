@@ -114,7 +114,9 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | Build | esbuild (bundle ESM), modules natifs externalisés |
 
 Fiabilité : les appels HTTP externes des commandes (dictionnaire, Open Food
-Facts, quiz, QR, TTS, OAuth Discord…) ont un timeout et les téléchargements
+Facts, quiz, QR, TTS, OAuth Discord…) ont un timeout, les GET idempotents
+vers les API publiques réessaient de façon bornée (erreur réseau ou
+502/503/504, backoff), et les téléchargements
 d'images/audio sont plafonnés en taille ; les champs sensibles (clés API,
 tokens) sont censurés dans les logs. L'usage de session Groq, ElevenLabs
 (appels et caractères), Suno et images est compté et visible dans `!status`

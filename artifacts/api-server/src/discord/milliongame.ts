@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Message, type ButtonInteraction, type Guild } from "discord.js";
 import { logger } from "../lib/logger.js";
-import { fetchWithTimeout } from "../lib/http-fetch.js";
+import { fetchWithRetry } from "../lib/http-fetch.js";
 import { mgLeaderboardCol } from "../lib/db.js";
 
 const PRIZE_LADDER = [100,200,500,1_000,2_000,4_000,8_000,16_000,32_000,64_000,125_000,250_000,500_000,750_000,1_000_000];
@@ -102,7 +102,7 @@ async function fetchQuestions(): Promise<MGSession["questions"] | null> {
   const raw: OtdbQuestion[] = [];
   for (const q of sets) {
     try {
-      const res = await fetchWithTimeout(`https://opentdb.com/api.php?${q}`);
+      const res = await fetchWithRetry(`https://opentdb.com/api.php?${q}`);
       if (!res.ok) return null;
       const json = await res.json() as { response_code: number; results: OtdbQuestion[] };
       if (json.response_code !== 0) return null;

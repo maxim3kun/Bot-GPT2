@@ -1,6 +1,6 @@
 import { EmbedBuilder } from "discord.js";
 import { logger } from "../lib/logger.js";
-import { fetchWithTimeout } from "../lib/http-fetch.js";
+import { fetchWithRetry } from "../lib/http-fetch.js";
 
 const LOCALE_STRINGS: Record<string, {
   notFound: string;
@@ -77,7 +77,7 @@ export async function handleDefine(
   }
 
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithRetry(
       `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.trim().toLowerCase())}`,
     );
 

@@ -1,5 +1,5 @@
 import { Message, EmbedBuilder } from "discord.js";
-import { fetchWithTimeout } from "./lib/http-fetch.js";
+import { fetchWithRetry } from "./lib/http-fetch.js";
 import { normalize, toSendable } from "./games-shared.js";
 
 // ─────────────────────────────────────────
@@ -306,7 +306,7 @@ function parseGeoDifficulty(arg?: string): GeoDifficulty {
 
 async function fetchLandmarkImage(wikiTitle: string): Promise<string | null> {
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithRetry(
       `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
       { headers: { "User-Agent": "DiscordBot/1.0 (educational project)" } }
     );

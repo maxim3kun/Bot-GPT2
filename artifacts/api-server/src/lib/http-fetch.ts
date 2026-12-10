@@ -77,3 +77,53 @@ export async function downloadBoundedBuffer(
   }
   return readBoundedBuffer(response, maxBytes);
 }
+
+export interface FetchWithRetryOptions extends FetchWithTimeoutOptions {
+  /** Extra attempts after the first; defaults to 2 (3 attempts total). */
+  retries?: number;
+  /** First backoff delay; doubles each retry, capped at 2s. */
+  baseDelayMs?: number;
+  /** Injectable for tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+/**
+ * fetchWithTimeout + bounded retry for idempotent GETs against public APIs
+ * (dictionary, Open Food Facts, OpenTDB, Wikipedia): a transient network
+ * error or gateway 502/503/504 currently fails the whole command.
+ * Never retries: non-GET methods, caller aborts, timeouts (retrying would
+ * just double the wait), or definitive answers like 404/429.
+ */
+export async function fetchWithRetry(
+  url: string | URL,
+  options: FetchWithRetryOptions = {},
+): Promise<Response> {
+  const { retries = 2, baseDelayMs = 250, sleep, ...fetchOptions } = options;
+  const method = (fetchOptions.method ?? "GET").toUpperCase();
+  const maxAttempts = method === "GET" || method === "HEAD" ? retries + 1 : 1;
+  const wait = sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) {
+      await wait(Math.min(baseDelayMs * 2 ** (attempt - 1), 2_000));
+    }
+    try {
+      const response = await fetchWithTimeout(url, fetchOptions);
+      if (!RETRYABLE_STATUSES.has(response.status) || attempt === maxAttempts - 1) {
+        return response;
+      }
+      await response.body?.cancel().catch(() => undefined);
+    } catch (error) {
+      lastError = error;
+      const name = error instanceof Error ? error.name : "";
+      if (name === "AbortError" || name === "TimeoutError" || fetchOptions.signal?.aborted) {
+        throw error;
+      }
+      if (attempt === maxAttempts - 1) throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("fetchWithRetry: exhausted");
+}

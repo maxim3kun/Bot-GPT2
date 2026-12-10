@@ -3,6 +3,7 @@ import test from "node:test";
 import pino from "pino";
 import {
   downloadBoundedBuffer,
+  fetchWithRetry,
   fetchWithTimeout,
   readBoundedBuffer,
 } from "../src/lib/http-fetch.js";
@@ -98,4 +99,57 @@ test("health payload reports status, uptime and memory", () => {
     memoryRssMb: 150,
   });
   assert.equal(buildHealthPayload(-5, -1).uptimeSeconds, 0);
+});
+
+test("fetchWithRetry recovers from a transient network error and a 503", async () => {
+  let calls = 0;
+  const delays: number[] = [];
+  globalThis.fetch = (async () => {
+    calls++;
+    if (calls === 1) throw new TypeError("fetch failed");
+    if (calls === 2) return new Response("busy", { status: 503 });
+    return new Response("ok", { status: 200 });
+  }) as typeof fetch;
+  const res = await fetchWithRetry("https://example.invalid/x", {
+    sleep: async (ms) => { delays.push(ms); },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(calls, 3);
+  assert.deepEqual(delays, [250, 500]);
+});
+
+test("fetchWithRetry does not retry definitive answers or non-GET methods", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response("nope", { status: 404 });
+  }) as typeof fetch;
+  const res = await fetchWithRetry("https://example.invalid/missing", { sleep: async () => {} });
+  assert.equal(res.status, 404);
+  assert.equal(calls, 1);
+
+  calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response("busy", { status: 503 });
+  }) as typeof fetch;
+  const post = await fetchWithRetry("https://example.invalid/submit", {
+    method: "POST",
+    sleep: async () => {},
+  });
+  assert.equal(post.status, 503);
+  assert.equal(calls, 1);
+});
+
+test("fetchWithRetry gives up after the bounded attempts and rethrows", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    throw new TypeError("fetch failed");
+  }) as typeof fetch;
+  await assert.rejects(
+    fetchWithRetry("https://example.invalid/down", { retries: 2, sleep: async () => {} }),
+    /fetch failed/,
+  );
+  assert.equal(calls, 3);
 });
