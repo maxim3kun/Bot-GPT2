@@ -3,6 +3,7 @@ import os from "os";
 import { commandSuggestText } from "./command-suggest-i18n.js";
 import { isMongoConnected, getDbStats } from "../lib/db";
 import { getGroqCallCount, getUsageSnapshot, exceededUsageThresholds } from "../lib/bot-stats";
+import { getMonthlyUsage } from "../lib/usage-monthly.js";
 import { saveArtist, removeArtist, listArtists } from "./artist-cache";
 import { sendSetupGuide } from "./help-builders.js";
 import { configuredImageProviders } from "./image-provider.js";
@@ -96,6 +97,11 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
       const usageAlertValue = usageAlerts.length
         ? `⚠️ Seuil d'alerte atteint : ${usageAlerts.join(", ")} (compteurs seulement, rien n'est bloqué)`
         : "✅ Aucun seuil d'alerte atteint cette session";
+      // Persisted current-month totals (survive restarts; null without Mongo)
+      const monthly = await getMonthlyUsage().catch(() => null);
+      const monthlyValue = monthly
+        ? `Groq **${monthly.groqCalls}** • ElevenLabs **${monthly.elevenLabsChars}** car. • Suno **${monthly.sunoGenerations}** • Images **${monthly.imageGenerations}**\n(${monthly.month}, persisté dans MongoDB)`
+        : "⚠️ Indisponible (MongoDB absent) — compteurs de session seulement";
 
       // RAM bar
       const ramPct    = Math.min(Math.round((memMb / memMax) * 100), 100);
@@ -117,6 +123,8 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
           SP,
           { name: "🗣️ ElevenLabs",     value: elevenLabsValue,                            inline: true },
           { name: "📊 Alertes usage",  value: usageAlertValue,                            inline: true },
+          SP,
+          { name: "📅 Usage du mois",  value: monthlyValue,                               inline: true },
           SP,
           { name: "⚔️ AI Battle",      value: token2Ok ? "✅ Active" : "❌ Désactivée",   inline: true },
           { name: "🏠 Serveurs",        value: `**${guilds}** serveur${guilds !== 1 ? "s" : ""}\n${users} membres`,  inline: true },

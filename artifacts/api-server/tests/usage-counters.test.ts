@@ -69,3 +69,136 @@ test("exceeded thresholds are reported by label, disabled ones ignored", () => {
   };
   assert.deepEqual(exceededUsageThresholds(snapshot, thresholds), ["Groq"]);
 });
+
+// ── Monthly Mongo persistence (fake collection, no network) ─────────────────
+
+import { setUsageRecorder } from "../src/lib/bot-stats.js";
+import {
+  createUsageMonthlyStore,
+  usageMonthKey,
+  type UsageMonthlyCollection,
+} from "../src/lib/usage-monthly.js";
+
+function fakeCollection(seed: Record<string, Record<string, number>> = {}) {
+  const docs = new Map(Object.entries(seed).map(([k, v]) => [k, { _id: k, ...v }]));
+  const writes: Array<{ _id: string; inc: Record<string, number> }> = [];
+  let failNext = false;
+  const collection: UsageMonthlyCollection = {
+    async updateOne(filter, update) {
+      if (failNext) { failNext = false; throw new Error("mongo down"); }
+      writes.push({ _id: filter._id, inc: { ...update.$inc } });
+      const doc = docs.get(filter._id) ?? { _id: filter._id };
+      for (const [key, value] of Object.entries(update.$inc)) {
+        (doc as Record<string, number>)[key] = ((doc as Record<string, number>)[key] ?? 0) + value;
+      }
+      docs.set(filter._id, doc);
+      return {};
+    },
+    async findOne(filter) {
+      return docs.get(filter._id) ?? null;
+    },
+  };
+  return { collection, docs, writes, failOnce: () => { failNext = true; } };
+}
+
+const DELTA = { groqCalls: 2, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 1, imageGenerations: 3 };
+
+test("month key follows the Europe/Paris calendar", () => {
+  // 2026-12-31 23:30 UTC is already 2027-01-01 in Paris.
+  assert.equal(usageMonthKey(new Date("2026-12-31T23:30:00Z")), "2027-01");
+  assert.equal(usageMonthKey(new Date("2026-12-10T12:00:00Z")), "2026-12");
+});
+
+test("monthly store debounces into one $inc upsert per month", async () => {
+  const fake = fakeCollection({ "2026-12": { groqCalls: 10 } });
+  const store = createUsageMonthlyStore({
+    getCollection: () => fake.collection,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  store.record(DELTA);
+  store.record(DELTA);
+  assert.equal(fake.writes.length, 0);
+  await store.flush();
+  assert.equal(fake.writes.length, 1);
+  assert.deepEqual(fake.writes[0], {
+    _id: "2026-12",
+    inc: { groqCalls: 4, elevenLabsCalls: 2, elevenLabsChars: 80, sunoGenerations: 2, imageGenerations: 6 },
+  });
+  const current = await store.current();
+  assert.equal(current?.month, "2026-12");
+  assert.equal(current?.groqCalls, 14);
+  assert.equal(current?.elevenLabsChars, 80);
+});
+
+test("current() includes not-yet-flushed deltas exactly once", async () => {
+  const fake = fakeCollection({ "2026-12": { sunoGenerations: 5 } });
+  const store = createUsageMonthlyStore({
+    getCollection: () => fake.collection,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  store.record(DELTA);
+  assert.equal((await store.current())?.sunoGenerations, 6);
+  await store.flush();
+  assert.equal((await store.current())?.sunoGenerations, 6);
+});
+
+test("without Mongo, monthly totals are unavailable and deltas are kept", async () => {
+  let collection: UsageMonthlyCollection | null = null;
+  const store = createUsageMonthlyStore({
+    getCollection: () => collection,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  store.record(DELTA);
+  await store.flush();
+  assert.equal(await store.current(), null);
+  assert.equal(store.pendingSnapshot().groqCalls, 2);
+  // Mongo appears later: the kept delta is persisted, nothing lost.
+  const fake = fakeCollection();
+  collection = fake.collection;
+  await store.flush();
+  assert.equal((await store.current())?.groqCalls, 2);
+});
+
+test("a failed flush requeues the delta for the next flush", async () => {
+  const fake = fakeCollection();
+  const errors: unknown[] = [];
+  const store = createUsageMonthlyStore({
+    getCollection: () => fake.collection,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+    onError: (error) => errors.push(error),
+  });
+  store.record(DELTA);
+  fake.failOnce();
+  await store.flush();
+  assert.equal(errors.length, 1);
+  assert.equal(store.pendingSnapshot().sunoGenerations, 1);
+  await store.flush();
+  assert.equal(store.pendingSnapshot().sunoGenerations, 0);
+  assert.equal((await store.current())?.sunoGenerations, 1);
+});
+
+test("recordUsage feeds the recorder hook and survives a throwing recorder", () => {
+  const seen: unknown[] = [];
+  setUsageRecorder((delta) => seen.push({ ...delta }));
+  try {
+    recordUsage("elevenlabs", 25);
+    recordUsage("suno");
+  } finally {
+    setUsageRecorder(null);
+  }
+  assert.deepEqual(seen, [
+    { groqCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 25, sunoGenerations: 0, imageGenerations: 0 },
+    { groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 1, imageGenerations: 0 },
+  ]);
+  setUsageRecorder(() => { throw new Error("boom"); });
+  try {
+    recordUsage("images");
+  } finally {
+    setUsageRecorder(null);
+  }
+  assert.equal(getUsageSnapshot().imageGenerations, 1);
+});

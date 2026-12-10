@@ -81,6 +81,10 @@ export function getDiscordActivityStoriesCollection(): Collection<DiscordActivit
 export function getVoiceGreetingCacheCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("voice_greeting_audio_cache") ?? null;
 }
+/** Monthly provider-usage totals only (Groq/ElevenLabs/Suno/images); no user data. */
+export function getProviderUsageMonthlyCollection<T extends import("mongodb").Document>(): Collection<T> | null {
+  return db?.collection<T>("provider_usage_monthly") ?? null;
+}
 
 export let usersCol: Collection<UserDoc> | null = null;
 export let guildsCol: Collection<GuildDoc> | null = null;

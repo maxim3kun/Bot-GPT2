@@ -1,6 +1,7 @@
 import { feature, type RuntimeFeature } from "./feature-registry.js";
 import { isFeatureEnabled } from "./feature-flags.js";
 import { connectDb } from "../lib/db.js";
+import { initUsageMonthlyPersistence } from "../lib/usage-monthly.js";
 import { runMigration } from "../lib/migrate.js";
 import { initQuestStore } from "../discord/quests.js";
 import { initBirthdayStore } from "../discord/birthdays.js";
@@ -34,5 +35,7 @@ export const runtimeFeatures: RuntimeFeature[] = [
 
 export async function initializeDatabase(): Promise<void> {
   await connectDb();
+  // Monthly provider-usage totals; degrades to session counters without Mongo.
+  initUsageMonthlyPersistence();
   await runMigration();
 }

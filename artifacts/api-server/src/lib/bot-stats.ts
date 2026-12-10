@@ -53,18 +53,38 @@ const usage: UsageSnapshot = {
   imageGenerations: 0,
 };
 
+export type UsageRecorder = (delta: UsageSnapshot) => void;
+
+let usageRecorder: UsageRecorder | null = null;
+
+/**
+ * Optional persistence hook (monthly Mongo totals, see usage-monthly.ts).
+ * Kept as a callback so this module stays dependency-free for its many
+ * importers; a throwing recorder must never break the provider call.
+ */
+export function setUsageRecorder(recorder: UsageRecorder | null): void {
+  usageRecorder = recorder;
+}
+
 /** Record one successful provider use. `units` is characters for ElevenLabs. */
 export function recordUsage(provider: UsageProvider, units = 1): void {
   const amount = Number.isFinite(units) && units > 0 ? Math.floor(units) : 1;
+  const delta: UsageSnapshot = {
+    groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
+    sunoGenerations: 0, imageGenerations: 0,
+  };
   switch (provider) {
-    case "groq": usage.groqCalls += amount; break;
+    case "groq": usage.groqCalls += amount; delta.groqCalls = amount; break;
     case "elevenlabs":
       usage.elevenLabsCalls += 1;
       usage.elevenLabsChars += amount;
+      delta.elevenLabsCalls = 1;
+      delta.elevenLabsChars = amount;
       break;
-    case "suno": usage.sunoGenerations += amount; break;
-    case "images": usage.imageGenerations += amount; break;
+    case "suno": usage.sunoGenerations += amount; delta.sunoGenerations = amount; break;
+    case "images": usage.imageGenerations += amount; delta.imageGenerations = amount; break;
   }
+  try { usageRecorder?.(delta); } catch { /* counters only: never break callers */ }
 }
 
 /** Backwards-compatible Groq wrappers (existing call sites). */

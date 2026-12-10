@@ -2,10 +2,11 @@ import { Router, type IRouter } from "express";
 import { getBotStats, getUptimeSeconds, getGroqCallCount, getUsageSnapshot, exceededUsageThresholds } from "../lib/bot-stats.js";
 import { verifyJwt } from "../lib/jwt.js";
 import { getGlobalEnabledCount, ALL_FEATURES } from "../lib/features-store.js";
+import { getMonthlyUsage } from "../lib/usage-monthly.js";
 
 const router: IRouter = Router();
 
-router.get("/stats", (req, res) => {
+router.get("/stats", async (req, res) => {
   const auth  = req.headers["authorization"] ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   const payload = token ? verifyJwt(token) : null;
@@ -30,6 +31,8 @@ router.get("/stats", (req, res) => {
     // Per-session provider usage (counters only, reset on restart)
     usage:         getUsageSnapshot(),
     usageAlerts:   exceededUsageThresholds(),
+    // Persisted current-month totals (null when MongoDB is unavailable)
+    usageMonthly:  await getMonthlyUsage().catch(() => null),
   });
 });
 

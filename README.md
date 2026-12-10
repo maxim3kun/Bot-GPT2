@@ -122,7 +122,11 @@ tokens) sont censurés dans les logs, et les routes Suno renvoient un code
 d'erreur générique (`suno_generate_failed`, etc.) avec un message clair,
 le détail du fournisseur restant dans les logs. L'usage de session Groq, ElevenLabs
 (appels et caractères), Suno et images est compté et visible dans `!status`
-(propriétaire) et `/api/stats`, avec seuils d'alerte configurables.
+(propriétaire) et `/api/stats`, avec seuils d'alerte configurables ; les
+totaux du mois en cours sont en plus persistés dans MongoDB (collection
+`provider_usage_monthly`, un document par mois, écritures regroupées) et
+affichés dans `!status` et le champ `usageMonthly` de `/api/stats`
+(`null` si MongoDB est absent, les compteurs de session restent alors seuls).
 `GET /api/healthz` renvoie le statut,
 l'uptime du processus et sa mémoire RSS.
 
