@@ -142,6 +142,14 @@ artifacts/
         ai-message-request.ts      — Classification des demandes IA entrantes
         ai-system-prompt.ts        — Identité et instructions du prompt système
         ai-reply-helpers.ts        — Livraison des réponses IA, graphiques, actualités
+        ai-personas.ts             — Façade personas : dispatch des commandes ??persona
+        ai-persona-core.ts         — Sessions, historique, résolution et contexte personas
+        ai-persona-management.ts   — Création, édition, liste, profil et visibilité des personas
+        ai-persona-avatar.ts       — Avatars des personas (génération, compression, cache)
+        ai-persona-respond.ts      — Réponses incarnées par un persona et activation
+        ai-persona-memory.ts       — Apprentissage et rappel de la mémoire des personas
+        ai-persona-private-questions.ts — Questions privées au créateur (Maxime)
+        ai-persona-natural.ts      — Routage naturel et création guidée des personas
         player-profile-card-data.ts — Données de la fiche profil
         website-message.ts         — Message du site officiel
         voice.ts, radio.ts         — Vocal, radio et YouTube
