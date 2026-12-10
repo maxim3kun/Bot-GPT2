@@ -165,7 +165,16 @@ artifacts/
         radio-youtube.ts           — Lecture YouTube, effets sonores et recherche paginée
         radio-controls.ts          — Skip, pause, stop, vote-skip, file et live
         transport-*.ts             — Transports temps réel et itinéraires
-        casino*.ts, quests.ts      — Casino virtuel, profils et quêtes
+        casino*.ts                 — Casino virtuel et profils
+        quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
+        quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
+        quest-store.ts             — Store en mémoire et persistance (MongoDB/JSON)
+        quest-embeds.ts            — Embed de liste des quêtes
+        quest-progress.ts          — Attribution d’XP et réactions de complétion
+        quest-reminders.ts         — Rappels hebdomadaires et planification
+        quest-proposals.ts         — Propositions de quêtes à confirmer (boutons)
+        quest-commands.ts          — Commandes quêtes (liste, profil, stats, reset…)
+        quest-coach.ts             — Création/édition de quêtes assistée par IA
         ai-*.ts                    — Mémoire, consentement, routage, recherche…
       lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
       routes/                — Routes Express
