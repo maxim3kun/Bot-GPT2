@@ -34,12 +34,14 @@ jobs:
           railway login --apiKey "$RAILWAY_TOKEN"
 
       - name: Link Railway project
-        if: ${{ secrets.RAILWAY_PROJECT_ID != '' }}
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: ${{ secrets.RAILWAY_PROJECT_ID }}
         run: |
-          if [ -n "${{ secrets.RAILWAY_PROJECT_ID }}" ]; then
-            railway link --projectId "${{ secrets.RAILWAY_PROJECT_ID }}" --yes
+          if [ -n "$RAILWAY_PROJECT_ID" ]; then
+            railway link --projectId "$RAILWAY_PROJECT_ID" --yes
+          else
+            echo "RAILWAY_PROJECT_ID not set; skipping project link."
           fi
 
       - name: Deploy to Railway
