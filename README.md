@@ -309,6 +309,13 @@ artifacts/
         casino-store-games.ts      — Parties casino persistées (création, lecture, mise à jour, expirées)
         casino-store-settlement.ts — Règlement, remboursement, récupération et récompense quotidienne
         casino-store-stats.ts      — Classement et statistiques casino par utilisateur
+        shellgame.ts               — Façade Shell Game (ré-exporte les modules shellgame-*)
+        shellgame-shared.ts        — Types, constantes et store de sessions du Shell Game
+        shellgame-stats.ts         — Statistiques Shell Game (persistance et affichage)
+        shellgame-assets.ts        — Assets d'animation Shell Game et test admin
+        shellgame-rewards.ts       — Récompenses Shell Game (table de gains, limite quotidienne)
+        shellgame-embeds.ts        — Embeds et boutons de choix de gobelet du Shell Game
+        shellgame-game.ts          — Déroulement du Shell Game (démarrage, résolution, boutons)
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
         quest-store.ts             — Store en mémoire et persistance (MongoDB/JSON)
