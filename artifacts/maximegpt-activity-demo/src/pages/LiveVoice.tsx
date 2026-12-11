@@ -88,11 +88,11 @@ export default function LiveVoice() {
   const captureGenerationRef = useRef(0);
   const capturePendingRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
+  const audioSourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
+  const pendingSpeechRef = useRef<Blob | null>(null);
+  const playPendingRef = useRef<(() => void) | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const audioSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioFrameRef = useRef<number | null>(null);
   const inputAudioContextRef = useRef<AudioContext | null>(null);
   const inputAnalyserRef = useRef<AnalyserNode | null>(null);
@@ -115,8 +115,6 @@ export default function LiveVoice() {
     audioFrameRef.current = null;
     const analyser = analyserRef.current;
     analyserRef.current = null;
-    try { audioSourceRef.current?.disconnect(); } catch { /* The playback graph may already be closed. */ }
-    audioSourceRef.current = null;
     try { analyser?.disconnect(); } catch { /* The playback graph may already be closed. */ }
     if (closeContext) {
       const context = audioContextRef.current;
@@ -132,18 +130,32 @@ export default function LiveVoice() {
 
   const releaseAudio = useCallback(() => {
     stopAudioMeter();
-    const audio = audioRef.current;
-    if (audio) {
-      audio.onended = null;
-      audio.onerror = null;
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
+    const source = audioSourceNodeRef.current;
+    audioSourceNodeRef.current = null;
+    if (source) {
+      source.onended = null;
+      try { source.stop(); } catch { /* Already ended. */ }
+      try { source.disconnect(); } catch { /* Already disconnected. */ }
     }
-    audioRef.current = null;
-    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-    audioUrlRef.current = null;
   }, [stopAudioMeter]);
+
+  // Mobile browsers block audio that was not unlocked by a user gesture.
+  // Unlock the shared AudioContext on the very first tap anywhere (mic,
+  // feed, pet...), and replay any speech that was waiting on it.
+  const unlockAudio = useCallback(() => {
+    try {
+      const existing = audioContextRef.current;
+      const context = existing && existing.state !== 'closed' ? existing : new AudioContext();
+      audioContextRef.current = context;
+      if (context.state === 'suspended') void context.resume().catch(() => undefined);
+      const silent = context.createBuffer(1, 1, context.sampleRate);
+      const node = context.createBufferSource();
+      node.buffer = silent;
+      node.connect(context.destination);
+      node.start(0);
+      if (pendingSpeechRef.current) playPendingRef.current?.();
+    } catch { /* Audio stays locked; the written answer still shows. */ }
+  }, []);
 
   const closeAudioContext = useCallback(() => {
     stopAudioMeter(true, true);
@@ -260,14 +272,17 @@ export default function LiveVoice() {
       }).catch(() => undefined);
     }
     void refreshInputs();
+    const unlock = () => unlockAudio();
+    window.addEventListener('pointerdown', unlock);
     const pageHide = () => stopConversation('Micro désactivé', true);
     window.addEventListener('pagehide', pageHide);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('pagehide', pageHide);
       stopConversation('Micro désactivé', true);
     };
-  }, [refreshInputs, stopConversation]);
+  }, [refreshInputs, stopConversation, unlockAudio]);
 
   function resumeListening() {
     if (!listeningModeRef.current || !streamRef.current) {
@@ -394,26 +409,40 @@ export default function LiveVoice() {
   async function playSpeech(sessionId: string, text: string, language: string, signal: AbortSignal) {
     const audioBlob = await fetchSpeech(sessionId, text, language, signal);
     if (signal.aborted || !mountedRef.current) return;
+    await playSpeechBlob(audioBlob);
+  }
+
+  // Play through the gesture-unlocked AudioContext (decoded buffer) instead
+  // of an <audio> element created after async work, which mobile Safari
+  // blocks. If the context is still suspended, keep the speech pending and
+  // replay it on the next tap, with only a discreet note meanwhile.
+  async function playSpeechBlob(audioBlob: Blob) {
     releaseAudio();
-    const url = URL.createObjectURL(audioBlob);
-    audioUrlRef.current = url;
-    const audio = new Audio(url);
-    audioRef.current = audio;
     try {
-      const existingContext = audioContextRef.current;
-      const context = existingContext && existingContext.state !== 'closed' ? existingContext : new AudioContext();
+      const existing = audioContextRef.current;
+      const context = existing && existing.state !== 'closed' ? existing : new AudioContext();
       audioContextRef.current = context;
+      if (context.state === 'suspended') await context.resume().catch(() => undefined);
+      if (context.state !== 'running') {
+        pendingSpeechRef.current = audioBlob;
+        setStatusNote('Touche l’écran pour entendre sa voix.');
+        if (listeningModeRef.current) resumeListening();
+        return;
+      }
+      const buffer = await context.decodeAudioData(await audioBlob.arrayBuffer());
+      if (!mountedRef.current) return;
       const analyser = context.createAnalyser();
-      const source = context.createMediaElementSource(audio);
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.82;
-      source.connect(context.destination);
+      analyser.connect(context.destination);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
       source.connect(analyser);
       analyserRef.current = analyser;
-      audioSourceRef.current = source;
+      audioSourceNodeRef.current = source;
       const samples = new Uint8Array(analyser.fftSize);
       const readAudioLevel = () => {
-        if (audioRef.current !== audio || analyserRef.current !== analyser) return;
+        if (audioSourceNodeRef.current !== source || analyserRef.current !== analyser) return;
         analyser.getByteTimeDomainData(samples);
         let energy = 0;
         for (const sample of samples) {
@@ -434,41 +463,29 @@ export default function LiveVoice() {
         audioFrameRef.current = window.requestAnimationFrame(readAudioLevel);
       };
       audioFrameRef.current = window.requestAnimationFrame(readAudioLevel);
-      void context.resume().catch(() => undefined);
-    } catch {
-      stopAudioMeter(false);
-    }
-    audio.onended = () => {
-      if (audioRef.current !== audio) return;
-      releaseAudio();
-      resumeListening();
-    };
-    audio.onerror = () => {
-      if (audioRef.current !== audio) return;
-      releaseAudio();
-      if (listeningModeRef.current) {
-        setError('La réponse vocale a échoué. Je reprends l’écoute.');
+      source.onended = () => {
+        if (audioSourceNodeRef.current !== source) return;
+        releaseAudio();
         resumeListening();
-      } else {
-        setLiveStatus('ready');
-        setStatusNote('La réponse est prête à lire');
-      }
-    };
-    setLiveStatus('speaking');
-    setStatusNote('Maxime te répond');
-    try {
-      await audio.play();
+      };
+      setLiveStatus('speaking');
+      setStatusNote('Maxime te répond');
+      source.start(0);
     } catch {
+      // No big error banner: the written answer is already in the bubble.
       releaseAudio();
-      if (listeningModeRef.current) {
-        setError('La lecture audio a été bloquée par le navigateur. Tu peux continuer à parler.');
-        resumeListening();
-      } else {
-        setLiveStatus('ready');
-        setStatusNote('La réponse est prête à lire');
-      }
+      setStatusNote('Sa voix n’a pas pu démarrer; sa réponse est écrite ci-dessous.');
+      if (listeningModeRef.current) resumeListening();
+      else setLiveStatus('ready');
     }
   }
+
+  playPendingRef.current = () => {
+    const pending = pendingSpeechRef.current;
+    if (!pending) return;
+    pendingSpeechRef.current = null;
+    void playSpeechBlob(pending);
+  };
 
   async function submitRecording(blob: Blob, mimeType: string) {
     if (!blob.size) {

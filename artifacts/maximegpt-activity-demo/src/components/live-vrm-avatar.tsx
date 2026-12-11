@@ -80,11 +80,16 @@ const avatarUrl = (import.meta.env.VITE_AVATAR_VRM_URL ?? '/activity/assets/avat
 import motionPackUrl from '../assets/animations/cc0-humanoid-motions.glb?url';
 import walkClipData from '../assets/quaternius-walk-loop.json';
 
+export interface LiveMoveRequest { xRatio: number; yRatio: number; at: number }
+
 interface LiveVrmAvatarProps {
   mode: LiveAvatarModelMode;
   audioLevel: number;
   blinking: boolean;
   happy?: boolean;
+  /** Pause wandering (sleeping, being fed/petted, talking). */
+  wanderingPaused?: boolean;
+  moveRequest?: LiveMoveRequest | null;
   onLoadedChange?: (loaded: boolean) => void;
 }
 
@@ -172,12 +177,14 @@ const MOTION_BONE_SOURCES: readonly [BoneName, string][] = [
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChange }: LiveVrmAvatarProps) {
+export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaused, moveRequest, onLoadedChange }: LiveVrmAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef(mode);
   const audioLevelRef = useRef(audioLevel);
   const blinkingRef = useRef(blinking);
   const happyRef = useRef(Boolean(happy));
+  const wanderingPausedRef = useRef(Boolean(wanderingPaused));
+  const moveRequestRef = useRef<LiveMoveRequest | null>(moveRequest ?? null);
   const [loaded, setLoaded] = useState(false);
   const [loadProgress, setLoadProgress] = useState(0);
   const [error, setError] = useState('');
@@ -186,6 +193,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
   audioLevelRef.current = Number.isFinite(audioLevel) ? clamp(audioLevel, 0, 1) : 0;
   blinkingRef.current = blinking;
   happyRef.current = Boolean(happy);
+  wanderingPausedRef.current = Boolean(wanderingPaused);
+  moveRequestRef.current = moveRequest ?? null;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -238,6 +247,15 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
     let walkSegmentDistance = 0;
     let wasMoving = false;
     const roomAutonomy = createRoomAutonomy();
+    // Gentle companion wandering: slow strolls between points of interest,
+    // distance-driven leg swing (no foot sliding), smooth turns, long idles.
+    let wanderTarget: { x: number; z: number; faceWindow?: boolean } | null = null;
+    let wanderIdleFor = 5 + Math.random() * 5;
+    let wanderSpeed = 0;
+    let wanderDistance = 0;
+    let wanderBlend = 0;
+    let wanderHeading = 0;
+    let lastMoveRequestAt = 0;
     const roomRouteMotion = createRoomRouteMotion();
     let nextBlink = performance.now() + 1800 + Math.random() * 1600;
     let blinkStarted = -1;
@@ -386,7 +404,6 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
         // The room is sized from this measured height. Keep the model at that
         // same scale so the desk, chair and floor share one physical scale.
         modelRoot.scale.setScalar(1);
-        modelRoot.position.x = deskPositionX;
         modelRoot.position.y = roomFloorY;
         modelRoot.position.z = height * LIVE_BEDROOM_DESK_STAND_Z_RATIO;
         const deskPositionZ = height * LIVE_BEDROOM_DESK_STAND_Z_RATIO;
@@ -632,7 +649,60 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
         const sleeping = activity.activity === 'sleeping';
         const wakingUp = activity.activity === 'waking-up';
         const bedPose = fallingAsleep || sleeping || wakingUp;
-        const moving = motionFactor > 0 && (walkingOut || walkingBack || walkingToBed || walkingFromBed);
+        // --- Companion wandering (replaces the old broken autonomy walk) ---
+        const h = avatarHeight;
+        const pois = [
+          { x: deskPositionX, z: deskPositionZ },
+          { x: windowPositionX + h * 0.1, z: h * LIVE_BEDROOM_WINDOW_APPROACH_Z_RATIO, faceWindow: true },
+          { x: h * 0.88, z: h * 0.34 },
+          { x: h * LIVE_BEDROOM_BED_APPROACH_X_RATIO, z: h * LIVE_BEDROOM_BED_APPROACH_Z_RATIO },
+          { x: h * 0.85, z: h * 0.02 },
+        ];
+        const req = moveRequestRef.current;
+        if (req && req.at !== lastMoveRequestAt) {
+          lastMoveRequestAt = req.at;
+          wanderTarget = {
+            x: clamp(h * 0.85 + req.xRatio * h * 0.5, h * 0.38, deskPositionX),
+            z: clamp(h * (0.5 - req.yRatio * 0.55), h * -0.2, h * 0.42),
+          };
+        }
+        const wanderPaused = wanderingPausedRef.current || currentMode !== 'ready';
+        if (!wanderTarget && !wanderPaused && motionFactor > 0) {
+          wanderIdleFor -= delta;
+          if (wanderIdleFor <= 0) {
+            const far = pois.filter((poi) => Math.hypot(poi.x - modelRoot.position.x, poi.z - modelRoot.position.z) > h * 0.35);
+            wanderTarget = far[Math.floor(Math.random() * far.length)] ?? pois[2]!;
+          }
+        }
+        let wanderWalking = false;
+        if (wanderTarget && motionFactor > 0) {
+          const dx = wanderTarget.x - modelRoot.position.x;
+          const dz = wanderTarget.z - modelRoot.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < h * 0.03) {
+            wanderTarget = null;
+            wanderIdleFor = 7 + Math.random() * 8;
+            wanderSpeed = 0;
+          } else if (!wanderPaused) {
+            wanderHeading = Math.atan2(dx, dz);
+            const headingDiff = Math.atan2(Math.sin(wanderHeading - modelRoot.rotation.y), Math.cos(wanderHeading - modelRoot.rotation.y));
+            const turnFactor = clamp(Math.cos(headingDiff), 0, 1);
+            // Slow stroll, easing out near the target: never a lurch.
+            const desiredSpeed = Math.min(h * 0.3, Math.max(h * 0.07, dist * 0.55)) * turnFactor;
+            wanderSpeed = MathUtils.damp(wanderSpeed, desiredSpeed, 2.2, delta);
+            const step = Math.min(dist, wanderSpeed * delta);
+            if (step > 0) {
+              modelRoot.position.x += (dx / dist) * step;
+              modelRoot.position.z += (dz / dist) * step;
+              wanderDistance += step;
+              wanderWalking = wanderSpeed > h * 0.02;
+            }
+          } else {
+            wanderSpeed = MathUtils.damp(wanderSpeed, 0, 4, delta);
+          }
+        }
+        wanderBlend = MathUtils.damp(wanderBlend, wanderWalking ? 1 : 0, 3, delta);
+        const moving = wanderWalking;
         modelRoot.position.y = roomFloorY;
         const routeProgress = roomRouteMotion.update(
           moving ? activity.activity : 'attending',
@@ -674,10 +744,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
         } else {
           modelRoot.rotation.z = MathUtils.damp(modelRoot.rotation.z, 0, 5, delta);
         }
-        const walkedDistance = Math.abs(routeProgress - walkStartProgress) * activeRouteLength;
-        const walkCycles = moving
-          ? roomWalkCyclesForSegmentDistance(walkedDistance, walkSegmentDistance, avatarHeight)
-          : roomWalkCyclesForDistance(walkedDistance, avatarHeight);
+        const walkCycles = roomWalkCyclesForDistance(wanderDistance, avatarHeight);
         const walkPose = getRoomWalkPose(
           walkCycles * ROOM_WALK_CYCLE_SECONDS,
         );
@@ -690,8 +757,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
         const monitorPositionX = avatarHeight * (LIVE_BEDROOM_DESK_X_RATIO + 0.23);
         const monitorPositionZ = avatarHeight * (-0.52 - 0.12);
         if (!bedPose) {
-          modelRoot.position.y = roomFloorY
-            + (moving && walkClipData.tracks.length === 0 ? walkPose.bodyBob * avatarHeight : 0);
+          modelRoot.position.y = roomFloorY + walkPose.bodyBob * avatarHeight * wanderBlend;
         }
         const routeVelocityX = delta > 0 ? (modelRoot.position.x - previousRouteX) / delta : 0;
         const routeVelocityZ = delta > 0 ? (modelRoot.position.z - previousRouteZ) / delta : 0;
@@ -699,12 +765,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
         previousRouteZ = modelRoot.position.z;
         smoothedVelocityX = MathUtils.damp(smoothedVelocityX, routeVelocityX, 3.2, delta);
         smoothedVelocityZ = MathUtils.damp(smoothedVelocityZ, routeVelocityZ, 3.2, delta);
-        const cameraRoutePosition = bedPose
-          ? {
-            x: avatarHeight * LIVE_BEDROOM_BED_X_RATIO,
-            z: avatarHeight * LIVE_BEDROOM_BED_Z_RATIO,
-          }
-          : roomRoutePointAtProgress(activeRoutePoints, travelProgress);
+        const cameraRoutePosition = { x: modelRoot.position.x, z: modelRoot.position.z };
         if (bedroom) {
           bedroom.avatarShadow.position.x = modelRoot.position.x;
           bedroom.avatarShadow.position.z = modelRoot.position.z;
@@ -751,8 +812,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
           monitorPositionX - modelRoot.position.x,
           monitorPositionZ - modelRoot.position.z,
         );
-        const facingTarget = (moving
-          ? movementHeading
+        const facingTarget = (moving || wanderTarget
+          ? wanderHeading
           : atWindow
             ? routeHeading
             : playingAtDesk || checkingPlant
@@ -780,29 +841,16 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
           Math.sin(elapsed * 0.52) * 0.008 * idleSway + (moving ? walkPose.torsoTwist : 0),
           moving ? walkPose.pelvisSway : 0,
         );
-        if (moving) {
-          // IK must start from the same rig pose every frame. Reusing last
-          // frame's solved rotations makes the feet drift and the knees twist.
-          for (const name of [
-            'leftUpperLeg',
-            'rightUpperLeg',
-            'leftLowerLeg',
-            'rightLowerLeg',
-            'leftFoot',
-            'rightFoot',
-          ] as const) {
-            const bone = bones.get(name);
-            const base = baseRotations.get(name);
-            if (bone && base) bone.rotation.copy(base);
-          }
-        } else {
-          setBonePose('leftUpperLeg', sleeping ? 0.12 : 0, 0, 0);
-          setBonePose('rightUpperLeg', sleeping ? 0.12 : 0, 0, 0);
-          setBonePose('leftLowerLeg', sleeping ? -0.32 : 0, 0, 0);
-          setBonePose('rightLowerLeg', sleeping ? -0.32 : 0, 0, 0);
-          setBonePose('leftFoot', sleeping ? 0.12 : 0, 0, 0);
-          setBonePose('rightFoot', sleeping ? 0.12 : 0, 0, 0);
-        }
+        // Soft distance-driven leg swing, blended in/out. Amplitude is
+        // matched to the stride so feet stay planted instead of sliding;
+        // knees bend only while that leg swings forward.
+        const legBlend = wanderBlend;
+        setBonePose('leftUpperLeg', walkPose.leftHip * 1.7 * legBlend + (sleeping ? 0.12 : 0), 0, 0);
+        setBonePose('rightUpperLeg', walkPose.rightHip * 1.7 * legBlend + (sleeping ? 0.12 : 0), 0, 0);
+        setBonePose('leftLowerLeg', -walkPose.leftKnee * 0.85 * legBlend + (sleeping ? -0.32 : 0), 0, 0);
+        setBonePose('rightLowerLeg', -walkPose.rightKnee * 0.85 * legBlend + (sleeping ? -0.32 : 0), 0, 0);
+        setBonePose('leftFoot', walkPose.leftFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0);
+        setBonePose('rightFoot', walkPose.rightFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0);
         setBonePose(
           'spine',
           breath
@@ -868,7 +916,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChang
         );
         setBonePose('leftHand', 0, 0, 0);
         setBonePose('rightHand', 0, 0, 0);
-        if (moving) {
+        if (false as boolean) {
           const footPhase = getRoomWalkFootPhase(walkCycles);
           const { leftStance, rightStance } = footPhase;
           const leftFoot = bones.get('leftFoot');

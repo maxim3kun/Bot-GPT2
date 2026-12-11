@@ -134,6 +134,7 @@ export function LiveAvatarCall({
   const [bubble, setBubble] = useState('');
   const [reaction, setReaction] = useState<{ kind: ReactionKind; at: number } | null>(null);
   const [floaters, setFloaters] = useState<{ id: number; emoji: string; left: number }[]>([]);
+  const [moveRequest, setMoveRequest] = useState<{ xRatio: number; yRatio: number; at: number } | null>(null);
   const floaterId = useRef(0);
   const bubbleTimer = useRef<number | undefined>(undefined);
 
@@ -302,7 +303,19 @@ export function LiveAvatarCall({
         <div
           className={`live-avatar-scene live-avatar-scene--${mode}${reaction ? ` live-companion-reaction--${reaction.kind}` : ''}`}
           data-mode={mode}
-          onClick={pet}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const xRatio = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            const yRatio = (event.clientY - rect.top) / rect.height;
+            // Tap on the floor (lower part): he strolls over there.
+            // Tap on him (upper part): pet.
+            if (yRatio > 0.6 && !companion.sleeping) {
+              setMoveRequest({ xRatio, yRatio, at: Date.now() });
+              say('J’arrive !', "I'm coming!");
+            } else {
+              pet();
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label={t('Caresser Maxime', 'Pet Maxime')}
@@ -325,6 +338,8 @@ export function LiveAvatarCall({
                 audioLevel={safeLevel}
                 blinking={companion.sleeping}
                 happy={reaction !== null && reaction.kind !== 'sleep'}
+                wanderingPaused={companion.sleeping || reaction !== null}
+                moveRequest={moveRequest}
                 onLoadedChange={setVrmLoaded}
               />
             </Suspense>
