@@ -257,6 +257,16 @@ artifacts/
         national-gtfs-client-catalog.ts — Catalogues GTFS nationaux par pays
         national-gtfs-client-tables.ts — Géocodage, lignes/arrêts de référence, arrêts proches
         national-gtfs-client.ts    — Flux statique, index trajet, réseaux/régions, clients IE/LU/CH
+        mobility-database-transport.ts — Façade Mobility Database (ré-exporte les modules mobility-database-*)
+        mobility-database-config.ts — Constantes, clés de cache et types Mobility Database
+        mobility-database-safety.ts — URL sûres (datasets hébergés, GTFS-RT), licences ouvertes, bornes
+        mobility-database-client-core.ts — Client Mobility Database : HTTP borné, OAuth, JSON
+        mobility-database-client-feeds.ts — Archives GTFS statiques et flux GTFS-Realtime liés
+        mobility-database-client-catalog.ts — Catalogues de flux par lieu et par pays
+        mobility-database-client-geocode.ts — File de géocodage et communes/adresses (Nominatim)
+        mobility-database-client-regions.ts — Index régional administratif et lignes par région
+        mobility-database-client-tables.ts — Arrêts proches, lignes/arrêts de référence, découverte
+        mobility-database-client.ts — Annuaire des pays et couverture vérifiée par pays
         research-charts.ts         — Façade graphiques de recherche (ré-exporte les modules research-charts-*)
         research-charts-types.ts   — Types résultats, contexte de données et séries des graphiques
         research-charts-copy.ts    — Textes multilingues des graphiques et choix de mesure
