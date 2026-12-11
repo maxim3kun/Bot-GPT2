@@ -178,6 +178,14 @@ export function formatMonthlyUsageHistoryFieldsFr(
   return fields;
 }
 
+/** Compact !status value for the Gemini session counter (count only if > 0). */
+export function geminiStatusValueFr(configured: boolean, sessionCalls: number): string {
+  if (!configured) return "❌ Désactivée";
+  return sessionCalls > 0
+    ? `✅ Active\n**${sessionCalls}** appel${sessionCalls !== 1 ? "s" : ""} cette session`
+    : "✅ Active";
+}
+
 export interface UsageStatusField { name: string; value: string; inline: boolean }
 
 /**

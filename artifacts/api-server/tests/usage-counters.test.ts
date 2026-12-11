@@ -579,3 +579,11 @@ test("currentAndHistory degrades each side independently, like sequential catche
   });
   assert.deepEqual(await noMongo.currentAndHistory(3), [null, null]);
 });
+
+test("!status Gemini field is compact: count only when non-zero", async () => {
+  const { geminiStatusValueFr } = await import("../src/lib/usage-monthly.js");
+  assert.equal(geminiStatusValueFr(false, 12), "❌ Désactivée");
+  assert.equal(geminiStatusValueFr(true, 0), "✅ Active");
+  assert.equal(geminiStatusValueFr(true, 1), "✅ Active\n**1** appel cette session");
+  assert.equal(geminiStatusValueFr(true, 12), "✅ Active\n**12** appels cette session");
+});

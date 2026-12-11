@@ -3,7 +3,7 @@ import os from "os";
 import { commandSuggestText } from "./command-suggest-i18n.js";
 import { isMongoConnected, getDbStats } from "../lib/db";
 import { getGroqCallCount, getUsageSnapshot, exceededUsageThresholds, exceededMonthlyUsageThresholds } from "../lib/bot-stats";
-import { getMonthlyUsage, getMonthlyUsageHistory, buildUsageStatusFieldsFr, resolveUsageHistoryMonths } from "../lib/usage-monthly.js";
+import { getMonthlyUsageAndHistory, buildUsageStatusFieldsFr, geminiStatusValueFr, resolveUsageHistoryMonths } from "../lib/usage-monthly.js";
 import { saveArtist, removeArtist, listArtists } from "./artist-cache";
 import { sendSetupGuide } from "./help-builders.js";
 import { configuredImageProviders } from "./image-provider.js";
@@ -106,9 +106,10 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
       // Compact display: alerts only when reached, zero months hidden, one
       // short line when nothing was counted (see buildUsageStatusFieldsFr).
       // `!status <months>` overrides USAGE_HISTORY_MONTHS (default 6, 1-24).
-      const monthly = await getMonthlyUsage().catch(() => null);
       const historyMonths = resolveUsageHistoryMonths(args[0]);
-      const monthlyHistory = await getMonthlyUsageHistory(historyMonths).catch(() => null);
+      // Independent Mongo reads run concurrently (same helper as /api/stats).
+      const [monthly, monthlyHistory] = await getMonthlyUsageAndHistory(historyMonths);
+      const geminiValue = geminiStatusValueFr(!!process.env["GEMINI_API_KEY"], usage.geminiCalls);
       const usageFields = buildUsageStatusFieldsFr({
         monthly,
         history: monthlyHistory,
@@ -136,6 +137,7 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
           { name: "🖼️ Images",         value: imagesValue,                                inline: true },
           SP,
           { name: "🗣️ ElevenLabs",     value: elevenLabsValue,                            inline: true },
+          { name: "💎 Gemini",         value: geminiValue,                                 inline: true },
           SP,
           ...usageFields,
           { name: "⚔️ AI Battle",      value: token2Ok ? "✅ Active" : "❌ Désactivée",   inline: true },
