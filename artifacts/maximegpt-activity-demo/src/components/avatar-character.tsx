@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import idlePortrait from '../assets/maxime-avatar-idle.webp';
-import blinkPortrait from '../assets/maxime-avatar-blink.webp';
-import speakingPortrait from '../assets/maxime-avatar-speaking.webp';
+import { plushAvatar as idlePortrait } from '../assets/plush-avatar';
+const blinkPortrait = idlePortrait;
+const speakingPortrait = idlePortrait;
 import './avatar-character.css';
 
 export type AvatarMode = 'idle' | 'listening' | 'thinking' | 'speaking' | 'paused';
