@@ -82,7 +82,7 @@ export function resolveUsageHistoryMonths(
 const ZERO: UsageSnapshot = {
   groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0, dictionaryCalls: 0,
+  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0, dictionaryCalls: 0, openFoodFactsCalls: 0,
 };
 
 /** "YYYY-MM" for the Europe/Paris calendar month containing `date`. */
@@ -124,7 +124,7 @@ export function isZeroUsage(usage: UsageSnapshot): boolean {
     && usage.imageGenerations === 0 && usage.googleTtsCalls === 0
     && usage.googleTtsChars === 0 && usage.webSearches === 0
     && usage.youtubeResolutions === 0 && usage.weatherCalls === 0
-    && usage.nominatimCalls === 0 && usage.dictionaryCalls === 0;
+    && usage.nominatimCalls === 0 && usage.dictionaryCalls === 0 && usage.openFoodFactsCalls === 0;
 }
 
 /**
@@ -149,6 +149,7 @@ export function formatUsageProvidersFr(usage: UsageSnapshot): string | null {
   if (usage.weatherCalls > 0) parts.push(`Météo **${usage.weatherCalls}**`);
   if (usage.nominatimCalls > 0) parts.push(`Géocodage **${usage.nominatimCalls}**`);
   if (usage.dictionaryCalls > 0) parts.push(`Dictionnaire **${usage.dictionaryCalls}**`);
+  if (usage.openFoodFactsCalls > 0) parts.push(`Open Food Facts **${usage.openFoodFactsCalls}**`);
   return parts.length ? parts.join(" • ") : null;
 }
 
@@ -218,6 +219,7 @@ export function formatSessionOtherUsageFr(usage: UsageSnapshot): string | null {
   if (usage.weatherCalls > 0) parts.push(`Météo **${usage.weatherCalls}**`);
   if (usage.nominatimCalls > 0) parts.push(`Géocodage **${usage.nominatimCalls}**`);
   if (usage.dictionaryCalls > 0) parts.push(`Dictionnaire **${usage.dictionaryCalls}**`);
+  if (usage.openFoodFactsCalls > 0) parts.push(`Open Food Facts **${usage.openFoodFactsCalls}**`);
   return parts.length ? parts.join(" • ") : null;
 }
 
@@ -305,6 +307,7 @@ function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
   target.weatherCalls += delta.weatherCalls;
   target.nominatimCalls += delta.nominatimCalls;
   target.dictionaryCalls += delta.dictionaryCalls;
+  target.openFoodFactsCalls += delta.openFoodFactsCalls;
 }
 
 function isZero(snapshot: UsageSnapshot): boolean {
@@ -408,6 +411,7 @@ export function createUsageMonthlyStore(options: {
       weatherCalls: doc?.weatherCalls ?? 0,
       nominatimCalls: doc?.nominatimCalls ?? 0,
       dictionaryCalls: doc?.dictionaryCalls ?? 0,
+      openFoodFactsCalls: doc?.openFoodFactsCalls ?? 0,
     };
   }
 

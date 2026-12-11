@@ -1,5 +1,6 @@
 import { logger } from "../lib/logger.js";
 import { fetchWithRetry } from "../lib/http-fetch.js";
+import { recordUsage } from "../lib/bot-stats.js";
 import type { OffProduct } from "./food-shared.js";
 
 // ── Open Food Facts API ────────────────────────────────────────────────────────
@@ -18,6 +19,7 @@ export async function fetchByBarcode(barcode: string): Promise<OffProduct | null
     const res = await fetchWithRetry(`${OFF_PRODUCT_URL}/${barcode}.json`, { headers: OFF_HEADERS });
     if (!res.ok) return null;
     const data = await res.json() as { status: number; product?: OffProduct };
+    recordUsage("open-food-facts"); // API answered; HTTP/parse failures never count
     if (data.status !== 1 || !data.product) return null;
     return data.product;
   } catch (err) {
@@ -45,6 +47,7 @@ async function searchProduct(query: string): Promise<OffProduct | null> {
       return null;
     }
     const data = JSON.parse(text) as { products?: OffProduct[] };
+    recordUsage("open-food-facts"); // each successful search variant is a real API call
     const products = (data.products ?? []).filter(
       (p) => p.product_name || p.product_name_en || p.product_name_fr,
     );
