@@ -27,6 +27,8 @@ test("usage counters track each provider, ElevenLabs in characters", () => {
   recordUsage("web-search");
   recordUsage("web-search");
   recordUsage("web-search");
+  recordUsage("youtube");
+  recordUsage("youtube");
   assert.deepEqual(getUsageSnapshot(), {
     groqCalls: 2,
     geminiCalls: 2,
@@ -37,6 +39,7 @@ test("usage counters track each provider, ElevenLabs in characters", () => {
     googleTtsCalls: 1,
     googleTtsChars: 80,
     webSearches: 3,
+    youtubeResolutions: 2,
   });
   assert.equal(getGroqCallCount(), 2);
 });
@@ -58,11 +61,13 @@ test("thresholds default prudently, parse env overrides, 0 disables", () => {
     USAGE_ALERT_GEMINI_CALLS: "0",
     USAGE_ALERT_SUNO_GENERATIONS: "0",
     USAGE_ALERT_IMAGE_GENERATIONS: "not-a-number",
+    USAGE_ALERT_YOUTUBE_RESOLUTIONS: "42",
   });
   assert.equal(custom.groqCalls, 10);
   assert.equal(custom.geminiCalls, 0);
   assert.equal(custom.sunoGenerations, 0);
   assert.equal(custom.imageGenerations, DEFAULT_USAGE_THRESHOLDS.imageGenerations);
+  assert.equal(custom.youtubeResolutions, 42);
 });
 
 test("exceeded thresholds are reported by label, disabled ones ignored", () => {
@@ -76,6 +81,7 @@ test("exceeded thresholds are reported by label, disabled ones ignored", () => {
     googleTtsCalls: 2,
     googleTtsChars: 60_000,
     webSearches: 3,
+    youtubeResolutions: 2_500,
   };
   const thresholds = {
     groqCalls: 10,
@@ -85,8 +91,9 @@ test("exceeded thresholds are reported by label, disabled ones ignored", () => {
     imageGenerations: 200,
     googleTtsChars: 50_000,
     webSearches: 500,
+    youtubeResolutions: 2_000,
   };
-  assert.deepEqual(exceededUsageThresholds(snapshot, thresholds), ["Groq", "Gemini", "Google TTS"]);
+  assert.deepEqual(exceededUsageThresholds(snapshot, thresholds), ["Groq", "Gemini", "Google TTS", "YouTube"]);
 });
 
 // ── Monthly Mongo persistence (fake collection, no network) ─────────────────
@@ -120,7 +127,7 @@ function fakeCollection(seed: Record<string, Record<string, number>> = {}) {
   return { collection, docs, writes, failOnce: () => { failNext = true; } };
 }
 
-const DELTA = { groqCalls: 2, geminiCalls: 1, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 1, imageGenerations: 3, googleTtsCalls: 2, googleTtsChars: 90, webSearches: 4 };
+const DELTA = { groqCalls: 2, geminiCalls: 1, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 1, imageGenerations: 3, googleTtsCalls: 2, googleTtsChars: 90, webSearches: 4, youtubeResolutions: 6 };
 
 test("month key follows the Europe/Paris calendar", () => {
   // 2026-12-31 23:30 UTC is already 2027-01-01 in Paris.
@@ -142,7 +149,7 @@ test("monthly store debounces into one $inc upsert per month", async () => {
   assert.equal(fake.writes.length, 1);
   assert.deepEqual(fake.writes[0], {
     _id: "2026-12",
-    inc: { groqCalls: 4, geminiCalls: 2, elevenLabsCalls: 2, elevenLabsChars: 80, sunoGenerations: 2, imageGenerations: 6, googleTtsCalls: 4, googleTtsChars: 180, webSearches: 8 },
+    inc: { groqCalls: 4, geminiCalls: 2, elevenLabsCalls: 2, elevenLabsChars: 80, sunoGenerations: 2, imageGenerations: 6, googleTtsCalls: 4, googleTtsChars: 180, webSearches: 8, youtubeResolutions: 12 },
   });
   const current = await store.current();
   assert.equal(current?.month, "2026-12");
@@ -211,8 +218,8 @@ test("recordUsage feeds the recorder hook and survives a throwing recorder", () 
     setUsageRecorder(null);
   }
   assert.deepEqual(seen, [
-    { groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 25, sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0 },
-    { groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 1, imageGenerations: 0, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0 },
+    { groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 25, sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0 },
+    { groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 1, imageGenerations: 0, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0 },
   ]);
   setUsageRecorder(() => { throw new Error("boom"); });
   try {
@@ -264,7 +271,7 @@ test("history returns previous months, zeros for missing, pending included", asy
   assert.deepEqual(history?.[1], {
     month: "2026-11", groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0,
     elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0,
-    googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0,
+    googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0,
   });
   assert.equal(history?.[2]?.elevenLabsChars, 900);
   await store.flush();
@@ -297,8 +304,8 @@ test("history formats in French for !status", () => {
   assert.equal(usageMonthLabelFr("2026-12"), "déc. 2026");
   assert.equal(usageMonthLabelFr("bogus"), "bogus");
   const text = formatMonthlyUsageHistoryFr([
-    { month: "2026-12", groqCalls: 12, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 2, imageGenerations: 3, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0 },
-    { month: "2026-11", groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0 },
+    { month: "2026-12", groqCalls: 12, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 2, imageGenerations: 3, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0 },
+    { month: "2026-11", groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0, googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0 },
   ]);
   assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*1\*\* appel \/ \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
   // All-zero months are hidden, not printed as a line of zeros.
@@ -369,7 +376,7 @@ import {
 const ZERO_MONTH = (month: string): MonthlyUsage => ({
   month, groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-  googleTtsChars: 0, webSearches: 0,
+  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0,
 });
 
 test("provider summary shows only non-zero providers, null when all zero", () => {
@@ -388,8 +395,8 @@ test("provider summary shows only non-zero providers, null when all zero", () =>
     "ElevenLabs **1** appel / **40** car. • Suno **3**",
   );
   assert.equal(
-    formatUsageProvidersFr({ ...ZERO_MONTH("2026-12"), googleTtsCalls: 2, googleTtsChars: 150, webSearches: 4 }),
-    "Google TTS **2** appels / **150** car. • Recherche web **4**",
+    formatUsageProvidersFr({ ...ZERO_MONTH("2026-12"), googleTtsCalls: 2, googleTtsChars: 150, webSearches: 4, youtubeResolutions: 9 }),
+    "Google TTS **2** appels / **150** car. • Recherche web **4** • YouTube **9**",
   );
 });
 

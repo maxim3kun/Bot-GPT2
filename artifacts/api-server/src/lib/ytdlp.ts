@@ -5,6 +5,7 @@ import { PassThrough } from "stream";
 import type { Readable } from "stream";
 import { logger } from "./logger";
 import { BoundedTtlCache } from "./bounded-ttl-cache.js";
+import { recordUsage } from "./bot-stats.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -122,6 +123,7 @@ export async function ytdlpInfo(url: string): Promise<YtInfo> {
     const duration = parseInt(parts[1] ?? "0", 10);
     const thumb    = parts[2]?.trim() || null;
     const isLive   = parts[3]?.trim() === "True";
+    recordUsage("youtube");
     return { title, duration: isNaN(duration) ? 0 : duration, thumbnail: thumb && thumb !== "NA" ? thumb : null, isLive };
   } catch (err) {
     const msg = String((err as { stderr?: string })?.stderr ?? err);
@@ -158,6 +160,7 @@ export function ytdlpStream(url: string): Readable {
     url,
   ]);
 
+  proc.stdout.once("data", () => recordUsage("youtube"));
   proc.stdout.pipe(pass, { end: false });
   proc.stdout.on("end", () => pass.end());
   proc.on("error", (err) => pass.destroy(err));
@@ -252,6 +255,7 @@ export function ytdlpStreamWithFx(url: string, audioFilter: string): Readable {
     "pipe:1",
   ]);
 
+  ffmpeg.stdout.once("data", () => recordUsage("youtube"));
   ytdlp.stdout.pipe(ffmpeg.stdin);
   ffmpeg.stdout.pipe(pass, { end: false });
   ffmpeg.stdout.on("end", () => pass.end());
@@ -311,5 +315,6 @@ export async function ytdlpSearch(query: string, count = 5): Promise<YtSearchRes
     return { title, url: `https://www.youtube.com/watch?v=${id}`, duration: isNaN(dur) ? 0 : dur, channel, isLive };
   });
   _searchCache.set(cacheKey, results);
+  recordUsage("youtube");
   return results;
 }

@@ -34,7 +34,7 @@ export function getUptimeSeconds(): number {
 // Optional alert thresholds (per session) are surfaced in !status and
 // /api/stats; they never stop a request.
 
-export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search";
+export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search" | "youtube";
 
 export interface UsageSnapshot {
   groqCalls: number;
@@ -49,6 +49,8 @@ export interface UsageSnapshot {
   googleTtsChars: number;
   /** DuckDuckGo web searches (free, but rate-limit-prone). */
   webSearches: number;
+  /** Successful yt-dlp resolutions (info/search/stream start; bot-check risk). */
+  youtubeResolutions: number;
 }
 
 const usage: UsageSnapshot = {
@@ -61,6 +63,7 @@ const usage: UsageSnapshot = {
   googleTtsCalls: 0,
   googleTtsChars: 0,
   webSearches: 0,
+  youtubeResolutions: 0,
 };
 
 export type UsageRecorder = (delta: UsageSnapshot) => void;
@@ -82,7 +85,7 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
   const delta: UsageSnapshot = {
     groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
     sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-    googleTtsChars: 0, webSearches: 0,
+    googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0,
   };
   switch (provider) {
     case "groq": usage.groqCalls += amount; delta.groqCalls = amount; break;
@@ -102,6 +105,7 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
       delta.googleTtsChars = amount;
       break;
     case "web-search": usage.webSearches += amount; delta.webSearches = amount; break;
+    case "youtube": usage.youtubeResolutions += amount; delta.youtubeResolutions = amount; break;
   }
   try { usageRecorder?.(delta); } catch { /* counters only: never break callers */ }
 }
@@ -125,6 +129,7 @@ export function resetUsageCounters(): void {
   usage.googleTtsCalls = 0;
   usage.googleTtsChars = 0;
   usage.webSearches = 0;
+  usage.youtubeResolutions = 0;
 }
 
 export interface UsageThresholds {
@@ -135,6 +140,7 @@ export interface UsageThresholds {
   imageGenerations: number;
   googleTtsChars: number;
   webSearches: number;
+  youtubeResolutions: number;
 }
 
 /** Prudent per-session defaults; override via USAGE_ALERT_* (0 disables). */
@@ -146,6 +152,7 @@ export const DEFAULT_USAGE_THRESHOLDS: UsageThresholds = {
   imageGenerations: 200,
   googleTtsChars: 50_000,
   webSearches: 500,
+  youtubeResolutions: 2_000,
 };
 
 function parseThreshold(raw: string | undefined, fallback: number): number {
@@ -165,6 +172,7 @@ export function usageThresholdsFromEnv(
     imageGenerations: parseThreshold(env["USAGE_ALERT_IMAGE_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.imageGenerations),
     googleTtsChars: parseThreshold(env["USAGE_ALERT_GOOGLE_TTS_CHARS"], DEFAULT_USAGE_THRESHOLDS.googleTtsChars),
     webSearches: parseThreshold(env["USAGE_ALERT_WEB_SEARCHES"], DEFAULT_USAGE_THRESHOLDS.webSearches),
+    youtubeResolutions: parseThreshold(env["USAGE_ALERT_YOUTUBE_RESOLUTIONS"], DEFAULT_USAGE_THRESHOLDS.youtubeResolutions),
   };
 }
 
@@ -181,6 +189,7 @@ export function exceededUsageThresholds(
   if (thresholds.imageGenerations > 0 && snapshot.imageGenerations >= thresholds.imageGenerations) exceeded.push("Images");
   if (thresholds.googleTtsChars > 0 && snapshot.googleTtsChars >= thresholds.googleTtsChars) exceeded.push("Google TTS");
   if (thresholds.webSearches > 0 && snapshot.webSearches >= thresholds.webSearches) exceeded.push("Recherche web");
+  if (thresholds.youtubeResolutions > 0 && snapshot.youtubeResolutions >= thresholds.youtubeResolutions) exceeded.push("YouTube");
   return exceeded;
 }
 
@@ -200,6 +209,7 @@ export const DEFAULT_MONTHLY_USAGE_THRESHOLDS: UsageThresholds = {
   imageGenerations: 2_000,
   googleTtsChars: 500_000,
   webSearches: 5_000,
+  youtubeResolutions: 20_000,
 };
 
 export function monthlyUsageThresholdsFromEnv(
@@ -213,6 +223,7 @@ export function monthlyUsageThresholdsFromEnv(
     imageGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.imageGenerations),
     googleTtsChars: parseThreshold(env["USAGE_ALERT_MONTHLY_GOOGLE_TTS_CHARS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.googleTtsChars),
     webSearches: parseThreshold(env["USAGE_ALERT_MONTHLY_WEB_SEARCHES"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.webSearches),
+    youtubeResolutions: parseThreshold(env["USAGE_ALERT_MONTHLY_YOUTUBE_RESOLUTIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.youtubeResolutions),
   };
 }
 
