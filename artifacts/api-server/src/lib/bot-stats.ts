@@ -34,7 +34,7 @@ export function getUptimeSeconds(): number {
 // Optional alert thresholds (per session) are surfaced in !status and
 // /api/stats; they never stop a request.
 
-export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search" | "youtube" | "weather" | "nominatim" | "dictionary" | "open-food-facts";
+export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search" | "youtube" | "weather" | "nominatim" | "dictionary" | "open-food-facts" | "wikipedia";
 
 export interface UsageSnapshot {
   groqCalls: number;
@@ -59,6 +59,8 @@ export interface UsageSnapshot {
   dictionaryCalls: number;
   /** Successful Open Food Facts calls (barcode + search variants; failures excluded). */
   openFoodFactsCalls: number;
+  /** Successful Wikipedia summary calls (GeoGuessr landmark images; failures excluded). */
+  wikipediaCalls: number;
 }
 
 const usage: UsageSnapshot = {
@@ -76,6 +78,7 @@ const usage: UsageSnapshot = {
   nominatimCalls: 0,
   dictionaryCalls: 0,
   openFoodFactsCalls: 0,
+  wikipediaCalls: 0,
 };
 
 export type UsageRecorder = (delta: UsageSnapshot) => void;
@@ -97,7 +100,7 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
   const delta: UsageSnapshot = {
     groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
     sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-    googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0, dictionaryCalls: 0, openFoodFactsCalls: 0,
+    googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0, dictionaryCalls: 0, openFoodFactsCalls: 0, wikipediaCalls: 0,
   };
   switch (provider) {
     case "groq": usage.groqCalls += amount; delta.groqCalls = amount; break;
@@ -122,6 +125,7 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
     case "nominatim": usage.nominatimCalls += amount; delta.nominatimCalls = amount; break;
     case "dictionary": usage.dictionaryCalls += amount; delta.dictionaryCalls = amount; break;
     case "open-food-facts": usage.openFoodFactsCalls += amount; delta.openFoodFactsCalls = amount; break;
+    case "wikipedia": usage.wikipediaCalls += amount; delta.wikipediaCalls = amount; break;
   }
   try { usageRecorder?.(delta); } catch { /* counters only: never break callers */ }
 }
@@ -150,6 +154,7 @@ export function resetUsageCounters(): void {
   usage.nominatimCalls = 0;
   usage.dictionaryCalls = 0;
   usage.openFoodFactsCalls = 0;
+  usage.wikipediaCalls = 0;
 }
 
 export interface UsageThresholds {
@@ -165,6 +170,7 @@ export interface UsageThresholds {
   nominatimCalls: number;
   dictionaryCalls: number;
   openFoodFactsCalls: number;
+  wikipediaCalls: number;
 }
 
 /** Prudent per-session defaults; override via USAGE_ALERT_* (0 disables). */
@@ -181,6 +187,7 @@ export const DEFAULT_USAGE_THRESHOLDS: UsageThresholds = {
   nominatimCalls: 500,
   dictionaryCalls: 500,
   openFoodFactsCalls: 1_000,
+  wikipediaCalls: 500,
 };
 
 function parseThreshold(raw: string | undefined, fallback: number): number {
@@ -205,6 +212,7 @@ export function usageThresholdsFromEnv(
     nominatimCalls: parseThreshold(env["USAGE_ALERT_NOMINATIM_CALLS"], DEFAULT_USAGE_THRESHOLDS.nominatimCalls),
     dictionaryCalls: parseThreshold(env["USAGE_ALERT_DICTIONARY_CALLS"], DEFAULT_USAGE_THRESHOLDS.dictionaryCalls),
     openFoodFactsCalls: parseThreshold(env["USAGE_ALERT_OPEN_FOOD_FACTS_CALLS"], DEFAULT_USAGE_THRESHOLDS.openFoodFactsCalls),
+    wikipediaCalls: parseThreshold(env["USAGE_ALERT_WIKIPEDIA_CALLS"], DEFAULT_USAGE_THRESHOLDS.wikipediaCalls),
   };
 }
 
@@ -226,6 +234,7 @@ export function exceededUsageThresholds(
   if (thresholds.nominatimCalls > 0 && snapshot.nominatimCalls >= thresholds.nominatimCalls) exceeded.push("Géocodage");
   if (thresholds.dictionaryCalls > 0 && snapshot.dictionaryCalls >= thresholds.dictionaryCalls) exceeded.push("Dictionnaire");
   if (thresholds.openFoodFactsCalls > 0 && snapshot.openFoodFactsCalls >= thresholds.openFoodFactsCalls) exceeded.push("Open Food Facts");
+  if (thresholds.wikipediaCalls > 0 && snapshot.wikipediaCalls >= thresholds.wikipediaCalls) exceeded.push("Wikipédia");
   return exceeded;
 }
 
@@ -250,6 +259,7 @@ export const DEFAULT_MONTHLY_USAGE_THRESHOLDS: UsageThresholds = {
   nominatimCalls: 5_000,
   dictionaryCalls: 5_000,
   openFoodFactsCalls: 10_000,
+  wikipediaCalls: 5_000,
 };
 
 export function monthlyUsageThresholdsFromEnv(
@@ -268,6 +278,7 @@ export function monthlyUsageThresholdsFromEnv(
     nominatimCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_NOMINATIM_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.nominatimCalls),
     dictionaryCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_DICTIONARY_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.dictionaryCalls),
     openFoodFactsCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_OPEN_FOOD_FACTS_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.openFoodFactsCalls),
+    wikipediaCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_WIKIPEDIA_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.wikipediaCalls),
   };
 }
 

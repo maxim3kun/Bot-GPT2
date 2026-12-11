@@ -1,5 +1,6 @@
 import { Message, EmbedBuilder } from "discord.js";
 import { fetchWithRetry } from "./lib/http-fetch.js";
+import { recordUsage } from "./lib/bot-stats.js";
 import { normalize, toSendable } from "./games-shared.js";
 
 // ─────────────────────────────────────────
@@ -304,7 +305,7 @@ function parseGeoDifficulty(arg?: string): GeoDifficulty {
   return "easy";
 }
 
-async function fetchLandmarkImage(wikiTitle: string): Promise<string | null> {
+export async function fetchLandmarkImage(wikiTitle: string): Promise<string | null> {
   try {
     const res = await fetchWithRetry(
       `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
@@ -312,6 +313,7 @@ async function fetchLandmarkImage(wikiTitle: string): Promise<string | null> {
     );
     if (!res.ok) return null;
     const data = await res.json() as { thumbnail?: { source: string } };
+    recordUsage("wikipedia"); // API answered; HTTP/parse failures never count
     return data.thumbnail?.source ?? null;
   } catch {
     return null;
