@@ -525,3 +525,57 @@ test("every Gemini API call site is paired with a usage counter", async () => {
   assert.ok(calls >= 2);
   assert.equal(counted, calls);
 });
+
+// ── Parallel current-month + history reads (/api/stats, !status) ────────────
+
+test("currentAndHistory starts both Mongo reads before either resolves", async () => {
+  const started: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const store = createUsageMonthlyStore({
+    getCollection: () => ({
+      updateOne: async () => ({}),
+      findOne: async (filter) => {
+        started.push(filter._id);
+        await gate; // nothing resolves until every read has started
+        return filter._id === "2026-12" ? { _id: filter._id, groqCalls: 3, geminiCalls: 2 } : null;
+      },
+    }),
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  const pending = store.currentAndHistory(3);
+  await new Promise((resolve) => setImmediate(resolve));
+  // Sequential awaits would have started only the current-month read here.
+  assert.deepEqual([...started].sort(), ["2026-10", "2026-11", "2026-12", "2026-12"]);
+  release();
+  const [current, history] = await pending;
+  assert.equal(current?.groqCalls, 3);
+  assert.equal(current?.geminiCalls, 2);
+  assert.deepEqual(history?.map((entry) => entry.month), ["2026-12", "2026-11", "2026-10"]);
+  assert.equal(history?.[0]?.groqCalls, 3);
+});
+
+test("currentAndHistory degrades each side independently, like sequential catches", async () => {
+  const store = createUsageMonthlyStore({
+    getCollection: () => ({
+      updateOne: async () => ({}),
+      findOne: async (filter) => {
+        if (filter._id === "2026-11") throw new Error("mongo down");
+        return { _id: filter._id, sunoGenerations: 4 };
+      },
+    }),
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  const [current, history] = await store.currentAndHistory(3);
+  assert.equal(current?.sunoGenerations, 4); // history failure does not lose the month
+  assert.equal(history, null);
+
+  const noMongo = createUsageMonthlyStore({
+    getCollection: () => null,
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    flushDelayMs: 0,
+  });
+  assert.deepEqual(await noMongo.currentAndHistory(3), [null, null]);
+});

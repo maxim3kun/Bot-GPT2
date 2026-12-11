@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { getBotStats, getUptimeSeconds, getGroqCallCount, getUsageSnapshot, exceededUsageThresholds, exceededMonthlyUsageThresholds } from "../lib/bot-stats.js";
 import { verifyJwt } from "../lib/jwt.js";
 import { getGlobalEnabledCount, ALL_FEATURES } from "../lib/features-store.js";
-import { getMonthlyUsage, getMonthlyUsageHistory, resolveUsageHistoryMonths } from "../lib/usage-monthly.js";
+import { getMonthlyUsageAndHistory, resolveUsageHistoryMonths } from "../lib/usage-monthly.js";
 
 const router: IRouter = Router();
 
@@ -17,7 +17,9 @@ router.get("/stats", async (req, res) => {
   const historyMonths = resolveUsageHistoryMonths(
     typeof req.query["months"] === "string" ? req.query["months"] : undefined,
   );
-  const monthlyUsage = await getMonthlyUsage().catch(() => null);
+  // Independent Mongo reads (current month + history) run concurrently;
+  // each is null on its own failure, as with the previous sequential awaits.
+  const [monthlyUsage, monthlyHistory] = await getMonthlyUsageAndHistory(historyMonths);
   const stats = getBotStats();
   const botOnline = stats.botId !== "";
 
@@ -42,7 +44,7 @@ router.get("/stats", async (req, res) => {
     // Monthly counters at/over their USAGE_ALERT_MONTHLY_* threshold
     usageMonthlyAlerts: exceededMonthlyUsageThresholds(monthlyUsage),
     // Newest-first monthly totals, current month first (null without Mongo)
-    usageMonthlyHistory: await getMonthlyUsageHistory(historyMonths).catch(() => null),
+    usageMonthlyHistory: monthlyHistory,
     usageMonthlyHistoryMonths: historyMonths,
   });
 });

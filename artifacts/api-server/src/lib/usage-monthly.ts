@@ -264,6 +264,13 @@ export interface UsageMonthlyStore {
   current(): Promise<MonthlyUsage | null>;
   /** Newest-first totals for the last `months` months, null if unavailable. */
   history(months?: number): Promise<MonthlyUsage[] | null>;
+  /**
+   * Current month + history read concurrently (they are independent Mongo
+   * reads; sequential awaits doubled /api/stats and !status latency).
+   * Each side degrades to null on its own failure, exactly as calling
+   * current()/history() separately with a per-call catch did.
+   */
+  currentAndHistory(months?: number): Promise<[MonthlyUsage | null, MonthlyUsage[] | null]>;
   pendingSnapshot(): UsageSnapshot;
 }
 
@@ -395,7 +402,16 @@ export function createUsageMonthlyStore(options: {
     return total;
   }
 
-  return { record, flush, current, history, pendingSnapshot };
+  async function currentAndHistory(
+    months = DEFAULT_USAGE_HISTORY_MONTHS,
+  ): Promise<[MonthlyUsage | null, MonthlyUsage[] | null]> {
+    return Promise.all([
+      current().catch(() => null),
+      history(months).catch(() => null),
+    ]);
+  }
+
+  return { record, flush, current, history, currentAndHistory, pendingSnapshot };
 }
 
 // ── Process-wide store wired to the real collection ─────────────────────────
@@ -439,6 +455,16 @@ export function flushMonthlyUsage(): Promise<void> {
  * Newest-first monthly totals (current month first); null without Mongo.
  * Without an explicit length, USAGE_HISTORY_MONTHS applies (default 6).
  */
+/**
+ * Current month + history in parallel for /api/stats and !status;
+ * [null, null] without Mongo, each side null on its own failure.
+ */
+export function getMonthlyUsageAndHistory(
+  months: number = usageHistoryMonthsFromEnv(),
+): Promise<[MonthlyUsage | null, MonthlyUsage[] | null]> {
+  return store.currentAndHistory(parseUsageHistoryMonths(months));
+}
+
 export function getMonthlyUsageHistory(
   months: number = usageHistoryMonthsFromEnv(),
 ): Promise<MonthlyUsage[] | null> {
