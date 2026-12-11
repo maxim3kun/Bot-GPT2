@@ -1,4 +1,5 @@
 import { logger } from "./logger.js";
+import { recordUsage } from "./bot-stats.js";
 import { isExplicitResearchChartRequest } from "./research-chart-intent.js";
 import { relevantPageText } from "../discord/ai-research-policy.js";
 
@@ -519,6 +520,8 @@ async function fetchSearchResults(query: string, timeLimit?: "d" | "w" | "m"): P
   endpoint.searchParams.set("q", query);
   if (timeLimit) endpoint.searchParams.set("df", timeLimit);
   const html = await fetchText(endpoint.toString(), SEARCH_TIMEOUT_MS);
+  // Free but rate-limit-prone: count successful DuckDuckGo queries.
+  recordUsage("web-search");
   return parseResults(html);
 }
 

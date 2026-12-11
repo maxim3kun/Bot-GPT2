@@ -1,5 +1,6 @@
 // Synthèse vocale : Google Translate TTS, ElevenLabs (avec cache de salutations) et Piper local.
 import { logger } from "../lib/logger";
+import { recordUsage } from "../lib/bot-stats.js";
 import { downloadBoundedBuffer } from "../lib/http-fetch.js";
 import { piper, DEFAULT_VOICE } from "./piper-tts.js";
 import { getElevenLabsCacheIdentity, isElevenLabsConfigured, supportsElevenLabsLanguage, synthesizeElevenLabs } from "./elevenlabs-tts.js";
@@ -18,7 +19,7 @@ async function fetchTtsChunk(text: string, lang: string): Promise<Buffer> {
     `https://translate.google.com/translate_tts?ie=UTF-8` +
     `&q=${encodeURIComponent(text)}&tl=${lang}&client=tw-ob`;
   try {
-    return await downloadBoundedBuffer(url, {
+    const audio = await downloadBoundedBuffer(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
         Referer: "https://translate.google.com/",
@@ -26,6 +27,10 @@ async function fetchTtsChunk(text: string, lang: string): Promise<Buffer> {
       timeoutMs: 15_000,
       maxBytes: 5 * 1024 * 1024,
     });
+    // Unofficial endpoint: count successful chunks (calls + chars) so the
+    // owner sees fallback volume before Google starts rate-limiting.
+    recordUsage("google-tts", text.length);
+    return audio;
   } catch (err) {
     throw new Error(`Google TTS failed: ${err instanceof Error ? err.message : String(err)}`);
   }

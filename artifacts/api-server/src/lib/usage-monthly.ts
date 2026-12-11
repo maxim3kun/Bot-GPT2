@@ -81,7 +81,8 @@ export function resolveUsageHistoryMonths(
 
 const ZERO: UsageSnapshot = {
   groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
-  sunoGenerations: 0, imageGenerations: 0,
+  sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
+  googleTtsChars: 0, webSearches: 0,
 };
 
 /** "YYYY-MM" for the Europe/Paris calendar month containing `date`. */
@@ -120,7 +121,8 @@ export function usageMonthLabelFr(monthKey: string): string {
 export function isZeroUsage(usage: UsageSnapshot): boolean {
   return usage.groqCalls === 0 && usage.geminiCalls === 0 && usage.elevenLabsCalls === 0
     && usage.elevenLabsChars === 0 && usage.sunoGenerations === 0
-    && usage.imageGenerations === 0;
+    && usage.imageGenerations === 0 && usage.googleTtsCalls === 0
+    && usage.googleTtsChars === 0 && usage.webSearches === 0;
 }
 
 /**
@@ -137,6 +139,10 @@ export function formatUsageProvidersFr(usage: UsageSnapshot): string | null {
   }
   if (usage.sunoGenerations > 0) parts.push(`Suno **${usage.sunoGenerations}**`);
   if (usage.imageGenerations > 0) parts.push(`Images **${usage.imageGenerations}**`);
+  if (usage.googleTtsCalls > 0 || usage.googleTtsChars > 0) {
+    parts.push(`Google TTS **${usage.googleTtsCalls}** appel${usage.googleTtsCalls !== 1 ? "s" : ""} / **${usage.googleTtsChars}** car.`);
+  }
+  if (usage.webSearches > 0) parts.push(`Recherche web **${usage.webSearches}**`);
   return parts.length ? parts.join(" • ") : null;
 }
 
@@ -259,6 +265,9 @@ function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
   target.elevenLabsChars += delta.elevenLabsChars;
   target.sunoGenerations += delta.sunoGenerations;
   target.imageGenerations += delta.imageGenerations;
+  target.googleTtsCalls += delta.googleTtsCalls;
+  target.googleTtsChars += delta.googleTtsChars;
+  target.webSearches += delta.webSearches;
 }
 
 function isZero(snapshot: UsageSnapshot): boolean {
@@ -355,6 +364,9 @@ export function createUsageMonthlyStore(options: {
       elevenLabsChars: doc?.elevenLabsChars ?? 0,
       sunoGenerations: doc?.sunoGenerations ?? 0,
       imageGenerations: doc?.imageGenerations ?? 0,
+      googleTtsCalls: doc?.googleTtsCalls ?? 0,
+      googleTtsChars: doc?.googleTtsChars ?? 0,
+      webSearches: doc?.webSearches ?? 0,
     };
   }
 

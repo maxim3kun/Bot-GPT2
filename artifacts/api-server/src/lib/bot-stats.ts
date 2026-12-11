@@ -34,7 +34,7 @@ export function getUptimeSeconds(): number {
 // Optional alert thresholds (per session) are surfaced in !status and
 // /api/stats; they never stop a request.
 
-export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images";
+export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search";
 
 export interface UsageSnapshot {
   groqCalls: number;
@@ -44,6 +44,11 @@ export interface UsageSnapshot {
   elevenLabsChars: number;
   sunoGenerations: number;
   imageGenerations: number;
+  /** Google Translate TTS fallback calls (unofficial endpoint, rate-limited). */
+  googleTtsCalls: number;
+  googleTtsChars: number;
+  /** DuckDuckGo web searches (free, but rate-limit-prone). */
+  webSearches: number;
 }
 
 const usage: UsageSnapshot = {
@@ -53,6 +58,9 @@ const usage: UsageSnapshot = {
   elevenLabsChars: 0,
   sunoGenerations: 0,
   imageGenerations: 0,
+  googleTtsCalls: 0,
+  googleTtsChars: 0,
+  webSearches: 0,
 };
 
 export type UsageRecorder = (delta: UsageSnapshot) => void;
@@ -73,7 +81,8 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
   const amount = Number.isFinite(units) && units > 0 ? Math.floor(units) : 1;
   const delta: UsageSnapshot = {
     groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
-    sunoGenerations: 0, imageGenerations: 0,
+    sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
+    googleTtsChars: 0, webSearches: 0,
   };
   switch (provider) {
     case "groq": usage.groqCalls += amount; delta.groqCalls = amount; break;
@@ -86,6 +95,13 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
       break;
     case "suno": usage.sunoGenerations += amount; delta.sunoGenerations = amount; break;
     case "images": usage.imageGenerations += amount; delta.imageGenerations = amount; break;
+    case "google-tts":
+      usage.googleTtsCalls += 1;
+      usage.googleTtsChars += amount;
+      delta.googleTtsCalls = 1;
+      delta.googleTtsChars = amount;
+      break;
+    case "web-search": usage.webSearches += amount; delta.webSearches = amount; break;
   }
   try { usageRecorder?.(delta); } catch { /* counters only: never break callers */ }
 }
@@ -106,6 +122,9 @@ export function resetUsageCounters(): void {
   usage.elevenLabsChars = 0;
   usage.sunoGenerations = 0;
   usage.imageGenerations = 0;
+  usage.googleTtsCalls = 0;
+  usage.googleTtsChars = 0;
+  usage.webSearches = 0;
 }
 
 export interface UsageThresholds {
@@ -114,6 +133,8 @@ export interface UsageThresholds {
   elevenLabsChars: number;
   sunoGenerations: number;
   imageGenerations: number;
+  googleTtsChars: number;
+  webSearches: number;
 }
 
 /** Prudent per-session defaults; override via USAGE_ALERT_* (0 disables). */
@@ -123,6 +144,8 @@ export const DEFAULT_USAGE_THRESHOLDS: UsageThresholds = {
   elevenLabsChars: 50_000,
   sunoGenerations: 50,
   imageGenerations: 200,
+  googleTtsChars: 50_000,
+  webSearches: 500,
 };
 
 function parseThreshold(raw: string | undefined, fallback: number): number {
@@ -140,6 +163,8 @@ export function usageThresholdsFromEnv(
     elevenLabsChars: parseThreshold(env["USAGE_ALERT_ELEVENLABS_CHARS"], DEFAULT_USAGE_THRESHOLDS.elevenLabsChars),
     sunoGenerations: parseThreshold(env["USAGE_ALERT_SUNO_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.sunoGenerations),
     imageGenerations: parseThreshold(env["USAGE_ALERT_IMAGE_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.imageGenerations),
+    googleTtsChars: parseThreshold(env["USAGE_ALERT_GOOGLE_TTS_CHARS"], DEFAULT_USAGE_THRESHOLDS.googleTtsChars),
+    webSearches: parseThreshold(env["USAGE_ALERT_WEB_SEARCHES"], DEFAULT_USAGE_THRESHOLDS.webSearches),
   };
 }
 
@@ -154,6 +179,8 @@ export function exceededUsageThresholds(
   if (thresholds.elevenLabsChars > 0 && snapshot.elevenLabsChars >= thresholds.elevenLabsChars) exceeded.push("ElevenLabs");
   if (thresholds.sunoGenerations > 0 && snapshot.sunoGenerations >= thresholds.sunoGenerations) exceeded.push("Suno");
   if (thresholds.imageGenerations > 0 && snapshot.imageGenerations >= thresholds.imageGenerations) exceeded.push("Images");
+  if (thresholds.googleTtsChars > 0 && snapshot.googleTtsChars >= thresholds.googleTtsChars) exceeded.push("Google TTS");
+  if (thresholds.webSearches > 0 && snapshot.webSearches >= thresholds.webSearches) exceeded.push("Recherche web");
   return exceeded;
 }
 
@@ -171,6 +198,8 @@ export const DEFAULT_MONTHLY_USAGE_THRESHOLDS: UsageThresholds = {
   elevenLabsChars: 100_000,
   sunoGenerations: 500,
   imageGenerations: 2_000,
+  googleTtsChars: 500_000,
+  webSearches: 5_000,
 };
 
 export function monthlyUsageThresholdsFromEnv(
@@ -182,6 +211,8 @@ export function monthlyUsageThresholdsFromEnv(
     elevenLabsChars: parseThreshold(env["USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.elevenLabsChars),
     sunoGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_SUNO_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.sunoGenerations),
     imageGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.imageGenerations),
+    googleTtsChars: parseThreshold(env["USAGE_ALERT_MONTHLY_GOOGLE_TTS_CHARS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.googleTtsChars),
+    webSearches: parseThreshold(env["USAGE_ALERT_MONTHLY_WEB_SEARCHES"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.webSearches),
   };
 }
 
