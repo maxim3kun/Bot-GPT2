@@ -78,14 +78,14 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   };
   const woodTexture = createTexture((context, size) => {
     const base = context.createLinearGradient(0, 0, size, size);
-    base.addColorStop(0, '#bd9a73');
-    base.addColorStop(0.5, '#a98560');
-    base.addColorStop(1, '#c5a17a');
+    base.addColorStop(0, '#8a6a4e');
+    base.addColorStop(0.5, '#75563d');
+    base.addColorStop(1, '#93755a');
     context.fillStyle = base;
     context.fillRect(0, 0, size, size);
     for (let line = 0; line < 78; line += 1) {
       const y = line * 6.6;
-      context.strokeStyle = line % 5 === 0 ? '#805f43aa' : '#e4c49a55';
+      context.strokeStyle = line % 5 === 0 ? '#4e3826aa' : '#c9a87c44';
       context.lineWidth = line % 5 === 0 ? 1.5 : 0.8;
       context.beginPath();
       context.moveTo(0, y);
@@ -101,25 +101,27 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
       context.ellipse(x, y, 17, 5, 0.04, 0, Math.PI * 2);
       context.stroke();
     }
-  }, [2.6, 1.8]);
+  }, [5, 3.6]);
   const wallTexture = createTexture((context, size) => {
     const wall = context.createLinearGradient(0, 0, size, size);
-    wall.addColorStop(0, '#f8f4ec');
-    wall.addColorStop(1, '#eae3d9');
+    wall.addColorStop(0, '#46306e');
+    wall.addColorStop(0.55, '#37245c');
+    wall.addColorStop(1, '#2a1a49');
     context.fillStyle = wall;
     context.fillRect(0, 0, size, size);
     for (let i = 0; i < 2_800; i += 1) {
       const x = (i * 167 + 31) % size;
       const y = (i * 293 + 79) % size;
-      context.fillStyle = i % 2 ? '#ffffff20' : '#b9a99813';
-      context.fillRect(x, y, 1 + (i % 3), 1 + (i % 2));
+      context.fillStyle = i % 17 === 0 ? '#ffd97acc' : i % 2 ? '#ffffff14' : '#170d2e22';
+      const star = i % 17 === 0 ? 2.4 : 1 + (i % 3);
+      context.fillRect(x, y, star, star);
     }
   }, [1, 1]);
   const fabricTexture = createTexture((context, size) => {
-    context.fillStyle = '#8e9e9c';
+    context.fillStyle = '#5b4385';
     context.fillRect(0, 0, size, size);
     for (let line = 0; line < size; line += 4) {
-      context.strokeStyle = line % 8 === 0 ? '#e9eeea36' : '#243b3922';
+      context.strokeStyle = line % 8 === 0 ? '#ffd97a26' : '#1d123822';
       context.lineWidth = 1;
       context.beginPath();
       context.moveTo(0, line);
@@ -132,9 +134,9 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     }
   }, [1, 1]);
   const rugTexture = createTexture((context, size) => {
-    context.fillStyle = '#c9c0b2';
+    context.fillStyle = '#3d2a63';
     context.fillRect(0, 0, size, size);
-    context.strokeStyle = '#8177661a';
+    context.strokeStyle = '#ffd97a1f';
     context.lineWidth = 1;
     for (let y = 0; y < size; y += 5) {
       context.beginPath();
@@ -142,7 +144,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
       context.lineTo(size, y + 0.5);
       context.stroke();
     }
-    context.strokeStyle = '#f4eee333';
+    context.strokeStyle = '#b9a8e833';
     for (let x = 0; x < size; x += 5) {
       context.beginPath();
       context.moveTo(x + 0.5, 0);
@@ -152,21 +154,28 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   }, [2, 1.5]);
   const artworkTexture = createTexture((context, size) => {
     const sky = context.createLinearGradient(0, 0, 0, size);
-    sky.addColorStop(0, '#354d69');
-    sky.addColorStop(0.6, '#889eb0');
-    sky.addColorStop(1, '#e3b58b');
+    sky.addColorStop(0, '#1c1140');
+    sky.addColorStop(0.6, '#3a2568');
+    sky.addColorStop(1, '#6b4a8f');
     context.fillStyle = sky;
     context.fillRect(0, 0, size, size);
-    context.fillStyle = '#26374b';
+    for (let star = 0; star < 130; star += 1) {
+      const x = (star * 197 + 41) % size;
+      const y = (star * 113 + 17) % Math.floor(size * 0.72);
+      context.fillStyle = star % 9 === 0 ? '#ffd97a' : '#ffffffbb';
+      const r = star % 9 === 0 ? 2.2 : 1.2;
+      context.fillRect(x, y, r, r);
+    }
+    context.fillStyle = '#150c2e';
     for (let i = 0; i < 9; i += 1) {
       const x = i * 61;
       const height = 70 + (i * 37) % 130;
       context.fillRect(x, size - height, 35, height);
-      context.fillStyle = '#e8c887';
+      context.fillStyle = '#ffd97a';
       for (let row = 0; row < 4; row += 1) context.fillRect(x + 8, size - height + 12 + row * 22, 5, 7);
-      context.fillStyle = '#26374b';
+      context.fillStyle = '#150c2e';
     }
-    context.fillStyle = '#f4dba5';
+    context.fillStyle = '#ffe9a8';
     context.beginPath();
     context.arc(size * 0.78, size * 0.22, 40, 0, Math.PI * 2);
     context.fill();
@@ -270,10 +279,13 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     return mesh;
   };
 
-  const roomW = 4.8 * h;
-  const roomD = 2.8 * h;
+  // Generous shell: with the orbit/zoom clamps the camera always stays
+  // inside finished violet-night surfaces, never past an edge into void.
+  const roomW = 8.6 * h;
+  const roomD = 6.4 * h;
   const wallZ = LIVE_BEDROOM_WINDOW_WALL_Z_RATIO * h;
-  const wallH = 2.55 * h;
+  const floorCenterZ = wallZ + roomD / 2;
+  const wallH = 3.3 * h;
   const wallT = 0.09 * h;
   const winW = 0.88 * h;
   const winH = 0.82 * h;
@@ -281,9 +293,9 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   const winY = 0.84 * h;
   const winBottom = winY - winH / 2;
   const winTop = winY + winH / 2;
-  const white = 0xf1f0eb;
-  const trim = 0xd8d3c9;
-  const darkWood = 0x59483e;
+  const white = 0xffffff;
+  const trim = 0xc9a24d;
+  const darkWood = 0x4a3428;
   const deskX = LIVE_BEDROOM_DESK_X_RATIO * h;
   const walkStartX = (LIVE_BEDROOM_DESK_X_RATIO - LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO) * h;
   const walkStartZ = LIVE_BEDROOM_DESK_STAND_Z_RATIO * h;
@@ -291,26 +303,39 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   // Keep the desk beside and slightly behind the avatar so it never hides the body.
   const deskZ = -0.52 * h;
 
-  // Open-front room with warm, subtly textured surfaces.
-  makeBox('bedroom-floor', [roomW, 0.09 * h, roomD], [0, -0.055 * h, -0.02 * h], 0xffffff, 0.88, {}, woodTexture);
-  makeBox('back-wall-left', [Math.max(0.1 * h, windowX + roomW / 2 - winW / 2), wallH, wallT],
-    [(-roomW / 2 + (windowX - winW / 2 - (-roomW / 2)) / 2), wallH / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture);
-  makeBox('back-wall-right', [Math.max(0.1 * h, roomW / 2 - (windowX + winW / 2)), wallH, wallT],
-    [(windowX + winW / 2 + roomW / 2) / 2, wallH / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture);
-  makeBox('wall-above-window', [winW, Math.max(0.1 * h, wallH - winTop), wallT],
-    [windowX, (winTop + wallH) / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture);
-  makeBox('wall-below-window', [winW, winBottom, wallT],
-    [windowX, winBottom / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture);
-  makeBox('left-side-wall', [wallT, wallH, roomD], [-roomW / 2, wallH / 2 - 0.02 * h, -0.02 * h], 0xece8e1, 0.94, {}, wallTexture);
-  makeBox('right-side-wall', [wallT, wallH, roomD], [roomW / 2, wallH / 2 - 0.02 * h, -0.02 * h], 0xece8e1, 0.94, {}, wallTexture);
-  makeBox('ceiling', [roomW, 0.055 * h, roomD], [0, wallH, -0.02 * h], 0xf6f5f1, 0.96, {}, wallTexture);
-  makeRoundedBox('skirting-board', [roomW, 0.085 * h, 0.06 * h], [0, 0.035 * h, wallZ + 0.07 * h], 0xe3ddd2, 0.85, 0.018 * h);
+  // Finished room shell in the violet starry-night DA. Shell pieces do
+  // not cast shadows (desktop shadow map stays about the furniture).
+  const shell = (mesh: Mesh) => { mesh.castShadow = false; return mesh; };
+  // Deep night ground far below/around the floorboards: any extreme
+  // angle still lands on night, never on a raw slab edge.
+  shell(makeBox('night-ground', [34 * h, 0.05 * h, 34 * h], [0, -0.14 * h, 2 * h], 0x1d1238, 1));
+  shell(makeBox('bedroom-floor', [roomW, 0.09 * h, roomD], [0, -0.055 * h, floorCenterZ], 0xffffff, 0.88, {}, woodTexture));
+  shell(makeBox('back-wall-left', [Math.max(0.1 * h, windowX + roomW / 2 - winW / 2), wallH, wallT],
+    [(-roomW / 2 + (windowX - winW / 2 - (-roomW / 2)) / 2), wallH / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture));
+  shell(makeBox('back-wall-right', [Math.max(0.1 * h, roomW / 2 - (windowX + winW / 2)), wallH, wallT],
+    [(windowX + winW / 2 + roomW / 2) / 2, wallH / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture));
+  shell(makeBox('wall-above-window', [winW, Math.max(0.1 * h, wallH - winTop), wallT],
+    [windowX, (winTop + wallH) / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture));
+  shell(makeBox('wall-below-window', [winW, winBottom, wallT],
+    [windowX, winBottom / 2 - 0.02 * h, wallZ], white, 0.94, {}, wallTexture));
+  shell(makeBox('left-side-wall', [wallT, wallH, roomD], [-roomW / 2, wallH / 2 - 0.02 * h, floorCenterZ], 0xe8e2f5, 0.94, {}, wallTexture));
+  shell(makeBox('right-side-wall', [wallT, wallH, roomD], [roomW / 2, wallH / 2 - 0.02 * h, floorCenterZ], 0xe8e2f5, 0.94, {}, wallTexture));
+  shell(makeBox('ceiling', [roomW, 0.055 * h, roomD], [0, wallH, floorCenterZ], 0x8f83b8, 0.96, {}, wallTexture));
+  // Gold-trimmed beams and skirting finish the shell edges.
+  for (const beamZ of [-0.4, 0.9, 2.2]) {
+    shell(makeBox(`ceiling-beam-${beamZ}`, [roomW, 0.07 * h, 0.09 * h], [0, wallH - 0.06 * h, beamZ * h], darkWood, 0.8));
+  }
+  makeRoundedBox('skirting-board', [roomW, 0.085 * h, 0.06 * h], [0, 0.035 * h, wallZ + 0.07 * h], 0xc9a24d, 0.6, 0.018 * h);
+  for (const side of [-1, 1]) {
+    makeRoundedBox(`skirting-side-${side}`, [0.06 * h, 0.085 * h, roomD],
+      [side * (roomW / 2 - 0.07 * h), 0.035 * h, floorCenterZ], 0xc9a24d, 0.6, 0.018 * h);
+  }
   for (const offset of [-0.68, 0.68]) {
     makeRoundedBox(
       `wall-panel-${offset}`,
       [0.025 * h, 0.68 * h, 0.018 * h],
       [windowX + offset * h, 0.63 * h, wallZ + 0.055 * h],
-      0xeae4da,
+      0x6b539e,
       0.9,
       0.025 * h,
       wallTexture,
@@ -340,7 +365,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
         `curtain-${side}-${pleat}`,
         [0.075 * h, winH + 0.16 * h, 0.055 * h],
         [cx + side * pleat * 0.052 * h, winY - 0.04 * h, wallZ + 0.21 * h],
-        pleat % 2 ? 0x9b8582 : 0x867574,
+        pleat % 2 ? 0x6b4a9e : 0x54387f,
         0.98,
         0.025 * h,
         fabricTexture,
@@ -379,7 +404,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   const chairX = deskX - 0.48 * h;
   const chairZ = LIVE_BEDROOM_CHAIR_Z_RATIO * h;
   const chairSeatY = LIVE_BEDROOM_CHAIR_SEAT_HEIGHT_RATIO * h;
-  const chairFabric = 0x71807d;
+  const chairFabric = 0x6b539e;
   makeRoundedBox('desk-chair-seat', [0.27 * h, 0.05 * h, 0.25 * h],
     [chairX, chairSeatY, chairZ], chairFabric, 0.95, 0.045 * h, fabricTexture);
   makeCylinder('desk-chair-post', 0.035 * h, 0.045 * h, 0.2 * h,
@@ -504,7 +529,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   makeCylinder('lamp-stem', 0.012 * h, 0.02 * h, 0.17 * h,
     [deskX - 0.29 * h, deskY + 0.13 * h, deskZ], 0x9a8067, 14);
   makeCylinder('lamp-shade', 0.04 * h, 0.085 * h, 0.09 * h,
-    [deskX - 0.29 * h, deskY + 0.25 * h, deskZ], 0xe5c890, 20);
+    [deskX - 0.29 * h, deskY + 0.25 * h, deskZ], 0xffd97a, 20);
   makeCylinder('desk-plant-pot', 0.055 * h, 0.045 * h, 0.075 * h,
     [deskX - 0.2 * h, deskY + 0.085 * h, deskZ], 0xd59b78, 16);
   for (let leaf = 0; leaf < 5; leaf += 1) {
@@ -532,7 +557,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   }
   for (let shelf = 0; shelf < 3; shelf += 1) {
     for (let book = 0; book < 5; book += 1) {
-      const colors = [0x697c76, 0xb27e68, 0x647a86, 0xb5a17f, 0x8e6e70];
+      const colors = [0x6b4a9e, 0xc9a24d, 0x3a2568, 0xb27e68, 0x8e6ec9];
       const bh = (0.19 + (book % 2) * 0.07) * h;
       makeRoundedBox(`book-${shelf}-${book}`, [0.075 * h, bh, 0.17 * h],
         [shelfX - 0.29 * h + book * 0.13 * h, (0.07 + shelf * 0.4) * h + bh / 2, shelfZ + 0.16 * h],
@@ -543,9 +568,9 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   // A low bed anchors the room as a bedroom; it sits to the side and behind the walk lane.
   const bedX = LIVE_BEDROOM_BED_X_RATIO * h;
   const bedZ = LIVE_BEDROOM_BED_Z_RATIO * h;
-  makeRoundedBox('bed-frame', [1.32 * h, 0.18 * h, 0.62 * h], [bedX, 0.13 * h, bedZ], 0x76675f, 0.82, 0.035 * h);
+  makeRoundedBox('bed-frame', [1.32 * h, 0.18 * h, 0.62 * h], [bedX, 0.13 * h, bedZ], 0x4a3428, 0.82, 0.035 * h);
   makeRoundedBox('bed-mattress', [1.3 * h, 0.15 * h, 0.6 * h], [bedX, 0.25 * h, bedZ], 0xf0ede6, 0.98, 0.05 * h, fabricTexture);
-  makeRoundedBox('bed-cover', [0.67 * h, 0.045 * h, 0.57 * h], [bedX + 0.16 * h, 0.34 * h, bedZ + 0.015 * h], 0x829293, 0.96, 0.028 * h, fabricTexture);
+  makeRoundedBox('bed-cover', [0.67 * h, 0.045 * h, 0.57 * h], [bedX + 0.16 * h, 0.34 * h, bedZ + 0.015 * h], 0x6b4a9e, 0.96, 0.028 * h, fabricTexture);
   const sleepCover = makeRoundedBox(
     'sleep-duvet',
     [0.96 * h, 0.09 * h, 0.57 * h],
@@ -557,12 +582,46 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   );
   sleepCover.visible = false;
   makeRoundedBox('bed-pillow', [0.31 * h, 0.08 * h, 0.22 * h], [bedX - 0.3 * h, 0.36 * h, bedZ + 0.11 * h], 0xede8de, 0.98, 0.035 * h, fabricTexture);
-  makeRoundedBox('bed-headboard', [1.08 * h, 0.48 * h, 0.07 * h], [bedX, 0.39 * h, bedZ - 0.33 * h], 0x89796d, 0.82, 0.035 * h, fabricTexture);
+  makeRoundedBox('bed-headboard', [1.08 * h, 0.48 * h, 0.07 * h], [bedX, 0.39 * h, bedZ - 0.33 * h], 0x54387f, 0.82, 0.035 * h, fabricTexture);
+
+
+  // Warm string lights sagging along the back wall + hanging star
+  // lanterns: the room reads finished and cozy from every orbit angle.
+  const bulbMaterial = new MeshBasicMaterial({ color: 0xffd97a, toneMapped: false });
+  materials.add(bulbMaterial);
+  const addBulb = (x: number, y: number, z: number, r: number) => {
+    const bulb = new Mesh(new SphereGeometry(r, 10, 8), bulbMaterial);
+    bulb.position.set(x, y, z);
+    group.add(bulb);
+    return bulb;
+  };
+  for (let span = 0; span < 3; span += 1) {
+    const x0 = (-2.1 + span * 1.9) * h;
+    const x1 = x0 + 1.9 * h;
+    for (let i = 0; i <= 12; i += 1) {
+      const t = i / 12;
+      const sag = Math.sin(t * Math.PI) * 0.16 * h;
+      addBulb(x0 + (x1 - x0) * t, 2.28 * h - sag, wallZ + 0.16 * h, 0.016 * h);
+    }
+  }
+  for (const [lx, lz, drop] of [[-1.5, 0.7, 0.55], [1.9, 0.9, 0.7], [0.4, 1.9, 0.45], [-2.3, 1.6, 0.8]] as const) {
+    makeCylinder(`lantern-cord-${lx}`, 0.004 * h, 0.004 * h, drop * h,
+      [lx * h, wallH - drop * h / 2, lz * h], 0x2a1a49, 6).castShadow = false;
+    addBulb(lx * h, wallH - drop * h - 0.05 * h, lz * h, 0.045 * h);
+    addBulb(lx * h, wallH - drop * h - 0.05 * h, lz * h, 0.028 * h);
+  }
+  // Framed night posters flanking the window wall.
+  for (const [px, py, pw, ph] of [[-1.85, 1.55, 0.5, 0.66], [2.35, 1.5, 0.44, 0.58], [2.35, 0.78, 0.44, 0.4]] as const) {
+    makeRoundedBox(`poster-frame-${px}-${py}`, [pw * h, ph * h, 0.04 * h],
+      [px * h, py * h, wallZ + 0.08 * h], 0xc9a24d, 0.55, 0.02 * h);
+    makeBox(`poster-art-${px}-${py}`, [(pw - 0.07) * h, (ph - 0.07) * h, 0.01 * h],
+      [px * h, py * h, wallZ + 0.105 * h], 0xffffff, 0.85, {}, artworkTexture);
+  }
 
   // Textured rug under the route and a soft contact shadow that follows Maxime.
   const rugThickness = 0.018 * h;
   const rugSurfaceOffset = LIVE_BEDROOM_RUG_SURFACE_OFFSET_RATIO * h;
-  makeRoundedBox('bedroom-rug', [0.96 * h, rugThickness, 0.64 * h],
+  makeRoundedBox('bedroom-rug', [1.8 * h, rugThickness, 1.15 * h],
     [
       (walkStartX + windowX) / 2,
       LIVE_BEDROOM_FLOOR_TOP_RATIO * h - rugThickness / 2 + rugSurfaceOffset,

@@ -56,7 +56,10 @@ export interface RoomWalkClip {
   tracks: readonly RoomRotationTrack[];
 }
 
-export const ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO = 0.42;
+// One full Quaternius cycle (two steps) at the softened leg amplitude
+// below covers about 0.62 avatar heights; phase is distance-driven with
+// this stride so the stance foot stays planted instead of skating.
+export const ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO = 0.62;
 
 const TWO_PI = Math.PI * 2;
 const LEFT_SWING_START = 0.12;
@@ -228,6 +231,66 @@ export function applyRetargetedWalkAnimation(
     scaledDelta.identity().slerp(sourceDelta, clamp(intensity, 0, 1));
     target.copy(base).multiply(scaledDelta).normalize();
     bone.quaternion.copy(target);
+  }
+}
+
+const WALK_CLIP_LEG_BONES = new Set([
+  'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot',
+]);
+
+/**
+ * Sample the Quaternius Walk_Loop clip in this VRM's normalized-bone space.
+ *
+ * The clip was extracted in a mirrored rig convention (character facing
+ * +Z, left side +X); this VRM's normalized bones face -Z with the left
+ * side at -X. Conjugating each quaternion by a half-turn about Y
+ * (x, y, z, w) -> (-x, y, -z, w) maps it into the VRM convention: hip
+ * flexion and knee bend get the anatomical signs, and the arms hang down
+ * (+/-1.18 rad about Z at rest) instead of rising into a T-pose. Applying
+ * the raw clip was what made the retargeted walk look broken.
+ *
+ * Leg tracks are softened toward straight-down so the slow companion
+ * stroll does not read as marching; arms, hips, spine and head keep the
+ * authored motion.
+ */
+export function sampleRoomWalkClipPose(
+  clip: RoomWalkClip,
+  seconds: number,
+  target: Map<string, Quaternion>,
+  legIntensity = 0.75,
+): void {
+  if (clip.duration <= 0 || clip.times.length < 2) return;
+  const time = ((seconds % clip.duration) + clip.duration) % clip.duration;
+  let upperFrame = 1;
+  while (upperFrame < clip.times.length - 1 && clip.times[upperFrame]! <= time) {
+    upperFrame += 1;
+  }
+  const lowerFrame = upperFrame - 1;
+  const lowerTime = clip.times[lowerFrame] ?? 0;
+  const upperTime = clip.times[upperFrame] ?? clip.duration;
+  const frameBlend = upperTime > lowerTime
+    ? clamp((time - lowerTime) / (upperTime - lowerTime), 0, 1)
+    : 0;
+  const identity = new Quaternion();
+  for (const track of clip.tracks) {
+    if (track.values.length < clip.times.length * 4) continue;
+    const readFrame = (frame: number) => {
+      const offset = frame * 4;
+      // Mirror into VRM normalized space: (-x, y, -z, w).
+      return new Quaternion(
+        -(track.values[offset] ?? 0),
+        track.values[offset + 1] ?? 0,
+        -(track.values[offset + 2] ?? 0),
+        track.values[offset + 3] ?? 1,
+      ).normalize();
+    };
+    const pose = readFrame(lowerFrame).slerp(readFrame(upperFrame), frameBlend);
+    if (WALK_CLIP_LEG_BONES.has(track.bone)) {
+      pose.slerp(identity, 1 - clamp(legIntensity, 0, 1));
+    }
+    const existing = target.get(track.bone);
+    if (existing) existing.copy(pose);
+    else target.set(track.bone, pose);
   }
 }
 

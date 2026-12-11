@@ -41,6 +41,7 @@ import {
   ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO,
   ROOM_WALK_CYCLE_SECONDS,
   roomWalkTimeForProgress,
+  sampleRoomWalkClipPose,
   planRoomWalkPath,
   pushOutOfRoomObstacles,
   roomSegmentBlocked,
@@ -234,7 +235,7 @@ test('repeats footfalls according to distance instead of stretching one step acr
 test('finishes each walk on a complete stride instead of snapping mid-step', () => {
   const height = 1.7;
   const shortWalk = height * ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO * 0.78;
-  const longWalk = height * 0.82;
+  const longWalk = height * ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO * 2;
   const shortStride = roomWalkStrideLengthForSegment(shortWalk, height);
   const longStride = roomWalkStrideLengthForSegment(longWalk, height);
 
@@ -248,7 +249,7 @@ test('finishes each walk on a complete stride instead of snapping mid-step', () 
 
 test('advances each foot by the full distance travelled during its gait cycle', () => {
   const height = 1.7;
-  const segmentDistance = height * 0.82;
+  const segmentDistance = height * ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO * 2;
   const strideLength = roomWalkStrideLengthForSegment(segmentDistance, height);
   const swingLength = strideLength;
   const cycles = roomWalkCyclesForSegmentDistance(segmentDistance, segmentDistance, height);
@@ -460,4 +461,25 @@ test('push-out keeps the avatar outside desk, chair and bed', () => {
       else assert.ok(pushed.x <= o.minX || pushed.x >= o.maxX || pushed.z <= o.minZ || pushed.z >= o.maxZ);
     }
   }
+});
+
+test('mirrors the Quaternius walk clip into VRM bone convention', () => {
+  // Raw clip: left arm hangs at z=-0.612, hip flexes at x=-0.399, knee
+  // bends at x=+0.663. In this VRM's normalized space those signs flip:
+  // arms hang at +/-z, hip flexion is +x, knee bend is -x.
+  const pose = new Map<string, Quaternion>();
+  sampleRoomWalkClipPose({
+    duration: 1,
+    times: [0, 1],
+    tracks: [
+      { bone: 'leftUpperArm', values: [-0.01, 0.031, -0.612, 0.79, -0.01, 0.031, -0.612, 0.79] },
+      { bone: 'rightUpperArm', values: [-0.009, -0.031, 0.612, 0.79, -0.009, -0.031, 0.612, 0.79] },
+      { bone: 'leftUpperLeg', values: [-0.399, 0, 0.027, 0.917, -0.399, 0, 0.027, 0.917] },
+      { bone: 'leftLowerLeg', values: [0.663, 0, 0, 0.749, 0.663, 0, 0, 0.749] },
+    ],
+  }, 0, pose);
+  assert.ok(pose.get('leftUpperArm')!.z > 0.55, 'left arm hangs down, not T-pose');
+  assert.ok(pose.get('rightUpperArm')!.z < -0.55, 'right arm hangs down');
+  assert.ok(pose.get('leftUpperLeg')!.x > 0.25, 'hip flexion sign');
+  assert.ok(pose.get('leftLowerLeg')!.x < -0.4, 'knee bends backward, not hyperextended');
 });

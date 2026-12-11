@@ -332,7 +332,7 @@ export function LiveAvatarCall({
                 const dist = Math.hypot(a.x - b.x, a.y - b.y);
                 if (gestureRef.current.pinch > 0) {
                   const orbit = cameraOrbitRef.current;
-                  orbit.zoom = Math.max(0.6, Math.min(1.7, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist))));
+                  orbit.zoom = Math.max(0.65, Math.min(1.45, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist))));
                   setCameraMoved(true);
                 }
                 gestureRef.current.pinch = dist;
@@ -344,8 +344,8 @@ export function LiveAvatarCall({
             }
             if (gestureRef.current.dragged) {
               const orbit = cameraOrbitRef.current;
-              orbit.azimuth = Math.max(-0.95, Math.min(0.95, orbit.azimuth - dx * 0.005));
-              orbit.elevation = Math.max(-0.18, Math.min(0.5, orbit.elevation + dy * 0.003));
+              orbit.azimuth = Math.max(-0.8, Math.min(0.8, orbit.azimuth - dx * 0.005));
+              orbit.elevation = Math.max(-0.12, Math.min(0.42, orbit.elevation + dy * 0.003));
               setCameraMoved(true);
             }
           }}
