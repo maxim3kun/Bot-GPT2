@@ -8,6 +8,7 @@ import { handleGameButtons, handleLogoAgainButton } from "./interaction-buttons-
 import { handleNowPlayingButtons } from "./interaction-buttons-now-playing.js";
 import { handleSearchPickerButtons, handleVoiceReadyButton } from "./interaction-buttons-search-voice.js";
 import type { InteractionHandlerDeps } from "./interaction-context.js";
+import { guardButtonInteraction } from "./interaction-error-reply.js";
 
 // Button pipeline: every button sub-handler runs in the original evaluation
 // order and returns true when it handled the button, stopping the pipeline.
@@ -19,6 +20,11 @@ export function registerButtonHandlers(client: Client, deps: InteractionHandlerD
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
 
+    // Safety net: a sub-handler that throws before acknowledging (or after
+    // deferring) must still give the user a clear FR/EN answer instead of
+    // Discord's generic failure and an unhandled rejection.
+    await guardButtonInteraction(interaction, async () => {
+
     if (await handleAiChartAndDeletionButtons(interaction)) return;
     if (await handleAgendaAndQuestButtons(interaction)) return;
     if (await handleAiResearchButtons(interaction, openai)) return;
@@ -29,5 +35,6 @@ export function registerButtonHandlers(client: Client, deps: InteractionHandlerD
     if (await handleLogoAgainButton(interaction)) return;
     if (await handleSearchPickerButtons(interaction)) return;
     await handleVoiceReadyButton(interaction);
+    });
   });
 }

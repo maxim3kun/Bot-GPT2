@@ -2,6 +2,7 @@ import { logger } from "../lib/logger";
 import { handleDjButton } from "./dj.js";
 import { handleSoundboardButton } from "./soundboard.js";
 import type { ButtonInteraction } from "./interaction-context.js";
+import { acknowledgeInteractionError } from "./interaction-error-reply.js";
 
 // DJ console and soundboard buttons.
 // Extracted from the button pipeline without behaviour changes; returns
@@ -14,7 +15,7 @@ if (interaction.customId.startsWith("dj:")) {
     await handleDjButton(interaction);
   } catch (err) {
     logger.error({ err }, "dj button error");
-    await interaction.reply({ content: "❌ Something went wrong.", ephemeral: true }).catch(() => null);
+    await acknowledgeInteractionError(interaction);
   }
   return true;
 }
@@ -25,7 +26,7 @@ if (interaction.customId.startsWith("sb:")) {
     await handleSoundboardButton(interaction);
   } catch (err) {
     logger.error({ err }, "soundboard button error");
-    await interaction.reply({ content: "❌ Something went wrong.", ephemeral: true }).catch(() => null);
+    await acknowledgeInteractionError(interaction);
   }
   return true;
 }

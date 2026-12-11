@@ -27,6 +27,7 @@ import { createAiQuestionAnswerer } from "./discord/ai-question-answerer.js";
 import { registerVoiceChatTurnHandler } from "./discord/voice-chat-turn-handler.js";
 import { registerInteractionHandlers } from "./discord/interaction-handlers.js";
 import { registerMessageCreateHandler } from "./discord/message-create-handler.js";
+import { guardButtonInteraction } from "./discord/interaction-error-reply.js";
 
 // ── Conversation helpers kept with the bot entry point ─────────────────────
 
@@ -182,7 +183,7 @@ export function startBot(): BotHandle | null {
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
     if (!interaction.customId.startsWith("food_vision_")) return;
-    await handleFoodVisionButton(interaction, openai);
+    await guardButtonInteraction(interaction, () => handleFoodVisionButton(interaction, openai));
   });
 
   // ── Website scroll button interactions ──────────────────────────────────────
@@ -191,7 +192,9 @@ export function startBot(): BotHandle | null {
     if (!interaction.customId.startsWith("website_goto_")) return;
     const newIndex = parseInt(interaction.customId.replace("website_goto_", ""), 10);
     if (isNaN(newIndex) || newIndex < 0 || newIndex >= WEBSITE_SECTIONS.length) return;
-    await interaction.update(buildWebsiteMessage(newIndex));
+    await guardButtonInteraction(interaction, async () => {
+      await interaction.update(buildWebsiteMessage(newIndex));
+    });
   });
 
   client.login(token).catch((err) => {
