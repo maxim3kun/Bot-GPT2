@@ -246,6 +246,12 @@ artifacts/
         radio-station-playback.ts  — Démarrage/arrêt d’une station radio
         radio-youtube.ts           — Lecture YouTube, effets sonores et recherche paginée
         radio-controls.ts          — Skip, pause, stop, vote-skip, file et live
+        dj.ts                      — Façade console DJ (ré-exporte les modules dj-*)
+        dj-state.ts                — État DJ partagé (mode, presets FX, boucle, ajout en attente)
+        dj-embed.ts                — Embed console DJ, image d'état et barre de volume
+        dj-buttons.ts              — Boutons console DJ (transport, deck, FX, synth)
+        dj-console.ts              — Payload console DJ et ouverture de la console
+        dj-handler.ts              — Handler des boutons DJ (lecture, file, FX, radio)
         karaoke.ts                 — Façade karaoke (ré-exporte les modules karaoke-*)
         karaoke-lyrics-search.ts   — Recherche de paroles synchronisées (lrclib, iTunes, Deezer)
         karaoke-plain-lyrics.ts    — Paroles non synchronisées (lrclib, lyrics.ovh) et lecture paginée
