@@ -36,8 +36,28 @@ type ProviderFailure = {
   code?: unknown;
   name?: unknown;
   message?: unknown;
+  error?: { code?: unknown; message?: unknown } | null;
   headers?: { get?: (name: string) => string | null } | Record<string, string | undefined>;
 };
+
+export type GroqPoolOptions = {
+  now?: () => number;
+  clientFactory?: (apiKey: string) => OpenAI;
+  /** Max simultaneous calls across the pool. Defaults to one per key, so a
+   * single key is serialized instead of bursting into Groq's TPM limit. */
+  maxConcurrent?: number;
+  /** How long a request may wait out a 429 cooldown and retry once when no
+   * other key can take over. 0 disables waiting. Default 25 s. */
+  maxRateLimitWaitMs?: number;
+  /** Max requests waiting for a concurrency slot. Default 20. */
+  maxQueued?: number;
+  sleep?: (ms: number) => Promise<void>;
+} & GroqPoolCallbacks;
+
+function boundedInt(value: string | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.trunc(parsed))) : fallback;
+}
 
 export class GroqPoolUnavailableError extends Error {
   readonly status: number;
@@ -80,13 +100,17 @@ function parseDurationMs(value: string): number | null {
   if (!trimmed) return null;
   const numeric = Number(trimmed);
   if (Number.isFinite(numeric) && numeric >= 0) return numeric * 1_000;
-  const match = trimmed.match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|h)$/i);
-  if (!match) return null;
-  const amount = Number(match[1]);
-  const factor = match[2]!.toLowerCase() === "ms" ? 1
-    : match[2]!.toLowerCase() === "s" ? 1_000
-      : match[2]!.toLowerCase() === "m" ? 60_000 : 3_600_000;
-  return amount * factor;
+  // Groq writes compound durations such as "1m17.5s" in reset headers and
+  // in its error message; sum every unit instead of reading only the first.
+  if (!/^(?:\d+(?:\.\d+)?\s*(?:ms|s|m|h))+$/.test(trimmed)) return null;
+  let total = 0;
+  for (const match of trimmed.matchAll(/(\d+(?:\.\d+)?)\s*(ms|s|m|h)/gi)) {
+    const factor = match[2]!.toLowerCase() === "ms" ? 1
+      : match[2]!.toLowerCase() === "s" ? 1_000
+        : match[2]!.toLowerCase() === "m" ? 60_000 : 3_600_000;
+    total += Number(match[1]) * factor;
+  }
+  return total;
 }
 
 export function groqCooldownDetails(
@@ -130,10 +154,11 @@ export function groqCooldownDetails(
     }
   }
 
-  const message = typeof failure.message === "string" ? failure.message : "";
-  const retryHint = message.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m|h)\b/i);
+  const message = typeof failure.message === "string" ? failure.message
+    : typeof failure.error?.message === "string" ? failure.error.message : "";
+  const retryHint = message.match(/try again in\s+((?:\d+(?:\.\d+)?\s*(?:ms|s|m|h))+)/i);
   if (retryHint) {
-    const duration = parseDurationMs(`${retryHint[1]}${retryHint[2]}`);
+    const duration = parseDurationMs(retryHint[1]!);
     if (duration !== null) {
       return {
         cooldownMs: Math.min(MAX_COOLDOWN_MS, Math.max(1_000, duration)),
@@ -188,13 +213,23 @@ export class GroqTextProviderPool {
   private activeIndex = 0;
   private readonly clientFacade: OpenAI;
   private readonly callbacks: GroqPoolCallbacks;
+  private readonly maxConcurrent: number;
+  private readonly maxRateLimitWaitMs: number;
+  private readonly maxQueued: number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private running = 0;
+  private readonly waiters: Array<() => void> = [];
 
   constructor(
     credentials: readonly GroqCredential[],
-    options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } & GroqPoolCallbacks = {},
+    options: GroqPoolOptions = {},
   ) {
     this.now = options.now ?? Date.now;
     this.callbacks = options;
+    this.maxConcurrent = Math.max(1, Math.trunc(options.maxConcurrent ?? credentials.length));
+    this.maxRateLimitWaitMs = Math.max(0, options.maxRateLimitWaitMs ?? 25_000);
+    this.maxQueued = Math.max(0, Math.trunc(options.maxQueued ?? 20));
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     const clientFactory = options.clientFactory ?? createGroqApiClient;
     this.slots = credentials.slice(0, MAX_GROQ_TEXT_KEYS).map((credential) => ({
       ...credential,
@@ -216,6 +251,57 @@ export class GroqTextProviderPool {
   }
 
   async execute<T>(
+    operation: (client: OpenAI) => Promise<T>,
+    requestMetadata: { model?: string } = {},
+  ): Promise<T> {
+    await this.acquireSlot();
+    try {
+      return await this.executeWithRateLimitWait(operation, requestMetadata);
+    } finally {
+      this.releaseSlot();
+    }
+  }
+
+  private acquireSlot(): Promise<void> {
+    if (this.running < this.maxConcurrent) {
+      this.running++;
+      return Promise.resolve();
+    }
+    if (this.waiters.length >= this.maxQueued) {
+      return Promise.reject(new GroqPoolUnavailableError(10_000));
+    }
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  private releaseSlot(): void {
+    const next = this.waiters.shift();
+    if (next) next();
+    else this.running--;
+  }
+
+  /**
+   * With no spare key to fail over to, a short Groq cooldown (the usual
+   * ~17 s tokens-per-minute window) is waited out and the request retried
+   * once, instead of failing the user's message. The provider's own
+   * retry-after is always respected; nothing is sent during the pause.
+   */
+  private async executeWithRateLimitWait<T>(
+    operation: (client: OpenAI) => Promise<T>,
+    requestMetadata: { model?: string },
+  ): Promise<T> {
+    try {
+      return await this.executeOnce(operation, requestMetadata);
+    } catch (error) {
+      if (!(error instanceof GroqPoolUnavailableError) || error.status !== 429 ||
+          this.maxRateLimitWaitMs <= 0 || error.retryAfterMs > this.maxRateLimitWaitMs) {
+        throw error;
+      }
+      await this.sleep(error.retryAfterMs + 250);
+      return this.executeOnce(operation, requestMetadata);
+    }
+  }
+
+  private async executeOnce<T>(
     operation: (client: OpenAI) => Promise<T>,
     requestMetadata: { model?: string } = {},
   ): Promise<T> {
@@ -246,8 +332,10 @@ export class GroqTextProviderPool {
           slot.cooldownUntil = this.now() + cooldownMs;
           attemptLimit = this.slots.length;
           const failure = error && typeof error === "object" ? error as ProviderFailure : {};
-          const providerCode = typeof failure.code === "string" && /^[a-z0-9_.-]{1,48}$/i.test(failure.code)
-            ? failure.code
+          const rawCode = typeof failure.code === "string" ? failure.code
+            : typeof failure.error?.code === "string" ? failure.error.code : undefined;
+          const providerCode = rawCode && /^[a-z0-9_.-]{1,48}$/i.test(rawCode)
+            ? rawCode
             : undefined;
           const model = typeof requestMetadata.model === "string" &&
             /^[a-z0-9][a-z0-9._:/-]{0,79}$/i.test(requestMetadata.model)
@@ -335,8 +423,14 @@ export class GroqTextProviderPool {
 
 export function createGroqTextProviderPool(
   environment: NodeJS.ProcessEnv = process.env,
-  options: { now?: () => number; clientFactory?: (apiKey: string) => OpenAI } & GroqPoolCallbacks = {},
+  options: GroqPoolOptions = {},
 ): GroqTextProviderPool | null {
   const credentials = readGroqCredentials(environment);
-  return credentials.length ? new GroqTextProviderPool(credentials, options) : null;
+  if (!credentials.length) return null;
+  return new GroqTextProviderPool(credentials, {
+    maxConcurrent: boundedInt(environment["GROQ_MAX_CONCURRENT_CALLS"], credentials.length, 1, 20),
+    maxRateLimitWaitMs: boundedInt(environment["GROQ_RATE_LIMIT_WAIT_MS"], 25_000, 0, 60_000),
+    maxQueued: boundedInt(environment["GROQ_QUEUE_MAX"], 20, 0, 100),
+    ...options,
+  });
 }

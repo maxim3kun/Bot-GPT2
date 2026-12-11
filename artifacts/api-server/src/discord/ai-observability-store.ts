@@ -267,8 +267,8 @@ export async function diagnosticSummary(since: Date, until: Date): Promise<strin
     const pause = seconds === null ? "durée inconnue"
       : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
     const reason = item.cooldownSource
-      ? cooldownSourceLabels[item.cooldownSource] ?? "source inconnue"
-      : "source inconnue";
+      ? cooldownSourceLabels[item.cooldownSource] ?? "source non reconnue"
+      : "enregistré avant le suivi de la source";
     const details = [
       item.groqModel ? `modèle ${item.groqModel}` : null,
       typeof item.providerStatus === "number" ? `HTTP ${item.providerStatus}` : null,

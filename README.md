@@ -84,6 +84,7 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `DISCORD_TOKEN_2` | Second bot pour `!ai battle` |
 | `GROQ_API_KEY` | Chat IA, transcription Whisper, trivia, débats |
 | `GROQ_API_KEY_2` … `GROQ_API_KEY_20` | Clés Groq supplémentaires : répartition de charge et relais après limite ou panne d'une clé |
+| `GROQ_MAX_CONCURRENT_CALLS` / `GROQ_QUEUE_MAX` / `GROQ_RATE_LIMIT_WAIT_MS` | Appels Groq simultanés (défaut : 1 par clé, donc sérialisés avec une seule clé), file d'attente maximale (défaut 20) et attente maximale d'une limite Groq avant nouvel essai automatique (défaut 25 000 ms, `0` désactive l'attente) |
 | `GEMINI_API_KEY` | Routage de secours consenti pour les demandes mélangées ; ne reçoit que le texte de la demande |
 | `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID` | Voix clonée ElevenLabs pour les réponses vocales |
 | `VOICE_END_OF_SPEECH_MS` | Silence avant transcription d’un tour vocal (défaut 1000, borné 400–3000) ; plus bas = plus réactif, risque de couper les pauses |

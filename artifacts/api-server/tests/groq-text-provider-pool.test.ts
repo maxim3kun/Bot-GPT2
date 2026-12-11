@@ -165,12 +165,14 @@ async function testConcurrentRequestsSpreadAcrossLeastBusyKeys() {
   const requests = Array.from({ length: 8 }, () =>
     pool.client.chat.completions.create({ model: "test", messages: [] })
   );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // One concurrent call per key by default: the other four wait in queue.
   assert.deepEqual(calls, [
-    "private-one", "private-two", "private-three", "private-four",
     "private-one", "private-two", "private-three", "private-four",
   ]);
   release();
   await Promise.all(requests);
+  assert.equal(calls.length, 8);
 }
 
 async function testNonRetryableErrorsDoNotRotateAndUnauthorizedKeysAreDisabled() {
@@ -250,6 +252,58 @@ async function testCooldownsAndIntentParsing() {
   assert.equal(calls, 1);
 }
 
+async function testSingleKeyWaitsOutCooldownAndRetries() {
+  let now = 10_000;
+  const sleeps: number[] = [];
+  let calls = 0;
+  const pool = new GroqTextProviderPool(credentials("only"), {
+    now: () => now,
+    sleep: async (ms) => { sleeps.push(ms); now += ms; },
+    clientFactory: () => fakeClient("only", async () => {
+      calls++;
+      if (calls === 1) throw rateLimitError("17");
+      return "recovered";
+    }),
+  });
+  assert.equal(await pool.client.chat.completions.create({ model: "test", messages: [] }), "recovered");
+  assert.equal(calls, 2);
+  assert.deepEqual(sleeps, [17_250]);
+}
+
+async function testSingleKeySerializesConcurrentCalls() {
+  const order: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const pool = new GroqTextProviderPool(credentials("only"), {
+    clientFactory: () => fakeClient("only", async (body) => {
+      const id = (body as { id: string }).id;
+      order.push(`start-${id}`);
+      if (id === "a") await gate;
+      order.push(`end-${id}`);
+      return id;
+    }),
+  });
+  const first = pool.client.chat.completions.create({ model: "test", messages: [], id: "a" } as never);
+  const second = pool.client.chat.completions.create({ model: "test", messages: [], id: "b" } as never);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(order, ["start-a"]);
+  release();
+  assert.deepEqual(await Promise.all([first, second]), ["a", "b"]);
+  assert.deepEqual(order, ["start-a", "end-a", "start-b", "end-b"]);
+}
+
+async function testCompoundGroqDurations() {
+  assert.deepEqual(groqCooldownDetails(Object.assign(new Error("rate limited"), {
+    headers: { "x-ratelimit-reset-tokens": "1m17.5s" },
+  }), 0), { cooldownMs: 77_500, cooldownSource: "reset_tokens" });
+  assert.deepEqual(groqCooldownDetails(
+    new Error("Rate limit reached. Please try again in 17.5s."), 0,
+  ), { cooldownMs: 17_500, cooldownSource: "provider_message" });
+}
+
+await testSingleKeyWaitsOutCooldownAndRetries();
+await testSingleKeySerializesConcurrentCalls();
+await testCompoundGroqDurations();
 await testCredentialDiscoveryIsBoundedAndDeduplicated();
 await test429CoolsAKeyAndUsesOneAlternate();
 await test429UsesAllAvailableIndependentKeys();
