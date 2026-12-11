@@ -9,7 +9,7 @@ import {
   handleConsentButton,
   handleMemoryConsentButton,
 } from "../src/discord/ai-consent.js";
-import { handleAdminUnlockTrigger, isVerifiedCreatorUser } from "../src/discord/admin-unlock.js";
+import { handleAdminUnlockTrigger, isVerifiedCreatorUser, registerAdminUnlockInteractions } from "../src/discord/admin-unlock.js";
 import { isBotOwner } from "../src/discord/owner.js";
 
 function fakeMessage(authorId = "user-id") {
@@ -120,4 +120,26 @@ test("Only the configured creator identity is accepted for bot-wide admin unlock
   const client = { user: { id: "bot-id" } } as unknown as Client;
   assert.equal(await handleAdminUnlockTrigger(message, client), false);
   assert.deepEqual(replies, []);
+});
+
+test("Admin unlock interactions never reject when Discord refuses the reply", async () => {
+  let handler: ((interaction: unknown) => Promise<void>) | undefined;
+  const client = {
+    on: (_event: string, fn: (interaction: unknown) => Promise<void>) => { handler = fn; },
+  } as unknown as Client;
+  registerAdminUnlockInteractions(client);
+  assert.ok(handler);
+  const interaction = {
+    isButton: () => false,
+    isModalSubmit: () => true,
+    customId: "admin_unlock:submit:challenge",
+    user: { id: "111111111111111111" },
+    guildId: null,
+    inGuild: () => false,
+    deferred: false,
+    replied: false,
+    reply: async () => { throw new Error("expired token"); },
+    followUp: async () => { throw new Error("expired token"); },
+  };
+  await handler(interaction);
 });

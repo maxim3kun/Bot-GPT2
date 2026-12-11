@@ -12,6 +12,7 @@ import {
 import type { ButtonInteraction, Message, ModalSubmitInteraction } from "discord.js";
 import { logger } from "../lib/logger.js";
 import { DISCORD_OWNER_ID, isBotOwner } from "./owner.js";
+import { getEffectiveLanguage } from "./effective-language.js";
 
 const ADMIN_SECRET_ENV_KEY = "administrateur";
 const MIN_SECRET_LENGTH = 16;
@@ -55,9 +56,29 @@ async function replyPrivately(
   interaction: ButtonInteraction | ModalSubmitInteraction,
   content: string,
 ): Promise<void> {
-  await interaction.reply(
-    interaction.inGuild() ? { content, ephemeral: true } : { content },
-  );
+  // Never throws: an expired token must not turn the error path itself into
+  // an unhandled rejection with no feedback for the creator.
+  try {
+    if (interaction.deferred || interaction.replied) {
+      await interaction.followUp(
+        interaction.inGuild() ? { content, ephemeral: true } : { content },
+      );
+    } else {
+      await interaction.reply(
+        interaction.inGuild() ? { content, ephemeral: true } : { content },
+      );
+    }
+  } catch (err) {
+    logger.warn({ err }, "Admin unlock private reply could not be sent");
+  }
+}
+
+function adminUnlockText(
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+  french: string,
+  english: string,
+): string {
+  return getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr" ? french : english;
 }
 
 export async function handleAdminUnlockTrigger(
@@ -180,7 +201,7 @@ export function registerAdminUnlockInteractions(client: Client): void {
   client.on("interactionCreate", async (interaction) => {
     if (interaction.isButton() && interaction.customId.startsWith(OPEN_MODAL_ID_PREFIX)) {
       if (!isVerifiedCreatorUser(interaction.user.id)) {
-        await replyPrivately(interaction, "🔒 Cette vérification est réservée au créateur du bot.");
+        await replyPrivately(interaction, adminUnlockText(interaction, "🔒 Cette vérification est réservée au créateur du bot.", "🔒 This verification is reserved for the bot creator."));
         return;
       }
 
@@ -188,7 +209,7 @@ export function registerAdminUnlockInteractions(client: Client): void {
       const pending = pendingChallenges.get(interaction.user.id);
       if (!pending || pending.challengeId !== challengeId || pending.expiresAt <= Date.now()) {
         pendingChallenges.delete(interaction.user.id);
-        await replyPrivately(interaction, "⏳ Cette demande a expiré. Relance-la dans le salon Discord.");
+        await replyPrivately(interaction, adminUnlockText(interaction, "⏳ Cette demande a expiré. Relance-la dans le salon Discord.", "⏳ This request has expired. Start it again in the Discord channel."));
         return;
       }
 
@@ -207,7 +228,7 @@ export function registerAdminUnlockInteractions(client: Client): void {
 
       await interaction.showModal(modal).catch(async (err) => {
         logger.error({ err }, "Admin unlock modal could not be opened");
-        await replyPrivately(interaction, "Je n’ai pas pu ouvrir le formulaire. Relance la demande dans le salon.");
+        await replyPrivately(interaction, adminUnlockText(interaction, "Je n’ai pas pu ouvrir le formulaire. Relance la demande dans le salon.", "I could not open the form. Start the request again in the channel."));
       });
       return;
     }
@@ -217,7 +238,7 @@ export function registerAdminUnlockInteractions(client: Client): void {
     }
 
     if (!isVerifiedCreatorUser(interaction.user.id)) {
-      await replyPrivately(interaction, "🔒 Cette vérification est réservée au créateur du bot.");
+      await replyPrivately(interaction, adminUnlockText(interaction, "🔒 Cette vérification est réservée au créateur du bot.", "🔒 This verification is reserved for the bot creator."));
       return;
     }
 
@@ -225,7 +246,7 @@ export function registerAdminUnlockInteractions(client: Client): void {
     const pending = pendingChallenges.get(interaction.user.id);
     if (!pending || pending.challengeId !== challengeId || pending.expiresAt <= Date.now()) {
       pendingChallenges.delete(interaction.user.id);
-      await replyPrivately(interaction, "⏳ Cette demande a expiré. Relance-la dans le salon Discord.");
+      await replyPrivately(interaction, adminUnlockText(interaction, "⏳ Cette demande a expiré. Relance-la dans le salon Discord.", "⏳ This request has expired. Start it again in the Discord channel."));
       return;
     }
 
@@ -233,16 +254,25 @@ export function registerAdminUnlockInteractions(client: Client): void {
     const submittedSecret = interaction.fields.getTextInputValue(SECRET_INPUT_ID);
     if (!expectedSecret || !matchesSecret(submittedSecret, expectedSecret)) {
       pendingChallenges.delete(interaction.user.id);
-      await replyPrivately(interaction, "❌ Code incorrect. Relance la demande dans le salon pour réessayer.");
+      await replyPrivately(interaction, adminUnlockText(interaction, "❌ Code incorrect. Relance la demande dans le salon pour réessayer.", "❌ Incorrect code. Start the request again in the channel to retry."));
       return;
     }
 
     pendingChallenges.delete(interaction.user.id);
-    await interaction.deferReply(interaction.inGuild() ? { ephemeral: true } : {});
-
-    const result = await assignAdminRole(client, pending.guildId);
-    await interaction.editReply(result).catch((err) => {
-      logger.error({ err, guildId: pending.guildId }, "Admin unlock confirmation failed");
-    });
+    try {
+      await interaction.deferReply(interaction.inGuild() ? { ephemeral: true } : {});
+      const result = await assignAdminRole(client, pending.guildId);
+      await interaction.editReply(result);
+    } catch (err) {
+      // Security is unchanged (the challenge is already consumed); only the
+      // feedback path is hardened so a Discord failure is reported clearly
+      // instead of escaping as an unhandled rejection.
+      logger.error({ err, guildId: pending.guildId }, "Admin unlock role assignment or confirmation failed");
+      await replyPrivately(interaction, adminUnlockText(
+        interaction,
+        "❌ Je n’ai pas pu terminer l’attribution du rôle. Vérifie les permissions et la position du rôle du bot, puis relance la demande.",
+        "❌ I could not finish assigning the role. Check the bot's permissions and role position, then start the request again.",
+      ));
+    }
   });
 }
