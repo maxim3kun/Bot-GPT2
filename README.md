@@ -203,6 +203,7 @@ artifacts/
         ai-persona-management-listing.ts  — Liste interactive et fiche d'un persona
         ai-persona-management-profile.ts  — Fiche publique du créateur, visibilité, avatar et suppression
         ai-persona-shared.ts       — Galerie de personas partagés entre serveurs (publish/gallery/adopt/report/takedown)
+        ai-memory-view-policy.ts   — Affichage mémoire par catégories, export JSON, édition de notes
         ai-persona-shared-policy.ts — Logique pure partagée (adoption sans données privées, pagination, tons)
         ai-persona-avatar.ts       — Avatars des personas (génération, compression, cache)
         ai-persona-respond.ts      — Réponses incarnées par un persona et activation

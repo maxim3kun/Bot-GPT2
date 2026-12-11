@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
-import { PermissionFlagsBits, type Message } from "discord.js";
-import { getAiMemory, saveAiMemory, clearAiMemory, type AiMemoryEntry } from "../lib/db.js";
+import { AttachmentBuilder, PermissionFlagsBits, type Message } from "discord.js";
+import { getAiMemory, saveAiMemory, clearAiMemory } from "../lib/db.js";
 import { getMemoryConsent, requireConsent, requireMemoryConsent, setMemoryConsent } from "./ai-consent.js";
 import type { UserLang } from "./user-lang-store.js";
 import { getPlayfulGrudgePromptContext } from "./ai-banter-memory.js";
@@ -12,6 +12,7 @@ import { formatMemoryContext } from "./ai-conversation-memory-policy.js";
 import { recordDiagnosticMetadata } from "./ai-observability-store.js";
 import { getPrefix } from "./prefix-store.js";
 import { parseExplicitMemoryRequest } from "./ai-memory-request-policy.js";
+import { buildMemoryExport, formatMemoryView, parseMemoryEdit } from "./ai-memory-view-policy.js";
 import { clearAiCorrections, clearAllAiCorrections } from "./ai-correction-store.js";
 import {
   getActivePersonalCorrectionContext,
@@ -25,16 +26,6 @@ const MAX_MEMORY_TEXT = 500;
 
 function scopeFor(message: Message): string {
   return message.guildId ?? "direct-message";
-}
-
-function formatEntries(entries: AiMemoryEntry[]): string {
-  if (entries.length === 0) return "🧠 Je n’ai encore aucune mémoire enregistrée sur toi.";
-  return [
-    "🧠 **Ce que je mémorise sur toi (visible uniquement par toi)**",
-    ...entries.map((entry, index) => `${index + 1}. ${entry.text}`),
-    "",
-    "Utilise `!ai forget <numéro>` ou `!ai forget all` pour supprimer.",
-  ].join("\n");
 }
 
 async function addMemory(message: Message, text: string, language: UserLang): Promise<void> {
@@ -53,8 +44,14 @@ async function addMemory(message: Message, text: string, language: UserLang): Pr
   await message.reply("✅ C’est enregistré. Tu peux consulter ta mémoire avec `!ai memory`.");
 }
 
-async function forgetMemory(message: Message, selector?: string): Promise<void> {
+async function forgetMemory(message: Message, selector?: string, confirmed = false, language: UserLang = "fr"): Promise<void> {
   if (!selector || selector.toLowerCase() === "all" || selector.toLowerCase() === "tout") {
+    if (!confirmed) {
+      await message.reply(language === "fr"
+        ? "⚠️ Cela effacera tes notes, tes corrections et ton résumé automatique ici, et désactivera la mémoire automatique. Confirme avec `!ai forget all confirm`."
+        : "⚠️ This erases your notes, corrections and automatic summary here, and turns automatic memory off. Confirm with `!ai forget all confirm`.");
+      return;
+    }
     const manualCleared = await clearAiMemory(scopeFor(message), message.author.id);
     const correctionsCleared = await clearAiCorrections(scopeFor(message), message.author.id);
     try {
@@ -84,34 +81,76 @@ async function forgetMemory(message: Message, selector?: string): Promise<void> 
     : "⚠️ La suppression de cette note n’a pas pu être confirmée.");
 }
 
-async function showMemory(message: Message): Promise<void> {
-  let automatic = "";
+async function readAutomaticMemory(message: Message) {
   try {
     const memory = await conversationMemoryRepository.read(scopeFor(message), message.author.id);
-    automatic = `\n\n**Résumé automatique : ${memory?.enabled ? "activé" : "désactivé"}**\n` +
-      (memory?.enabled && memory.summary
-        ? memory.summary + `\n_Mis à jour : ${memory.updatedAt.toISOString()}_`
-        : "Aucun résumé enregistré.") +
-      "\n`!ai memory auto on|off` — activer ou arrêter (off efface le résumé).\n" +
-      "`!ai forget all` — effacer notes et résumé ici.";
-  } catch { automatic = "\n\n⚠️ Le stockage du résumé est actuellement indisponible."; }
-  const formatted = formatEntries(await getAiMemory(scopeFor(message), message.author.id)) + automatic;
-  const send = async (destination: { send: Message["author"]["send"] }) => {
-    // Explicit notes can already exceed a single Discord message.
-    for (let offset = 0; offset < formatted.length; offset += 1_900) {
-      await destination.send({ content: formatted.slice(offset, offset + 1_900), allowedMentions: { parse: [] } });
+    return {
+      enabled: Boolean(memory?.enabled),
+      summary: memory?.summary || undefined,
+      updatedAt: memory?.updatedAt?.toISOString(),
+    };
+  } catch { return null; }
+}
+
+async function sendMemoryPrivately(message: Message, language: UserLang, send: () => Promise<void>): Promise<boolean> {
+  try {
+    await send();
+    if (!message.channel.isDMBased()) {
+      await message.reply(language === "fr"
+        ? "✅ Je t’ai envoyé ta mémoire en message privé."
+        : "✅ I sent your memory by DM.");
     }
-  };
-  if (message.channel.isDMBased()) {
-    await send(message.author);
+    return true;
+  } catch {
+    await message.reply(language === "fr"
+      ? "⚠️ Je ne peux pas t’envoyer de message privé. Active tes DM pour consulter ta mémoire sans l’exposer dans le salon."
+      : "⚠️ I couldn't DM you. Enable DMs to view your memory without exposing it in the channel.");
+    return false;
+  }
+}
+
+async function showMemory(message: Message, language: UserLang): Promise<void> {
+  const formatted = formatMemoryView(
+    await getAiMemory(scopeFor(message), message.author.id),
+    await readAutomaticMemory(message),
+    language,
+  );
+  await sendMemoryPrivately(message, language, async () => {
+    for (let offset = 0; offset < formatted.length; offset += 1_900) {
+      await message.author.send({ content: formatted.slice(offset, offset + 1_900), allowedMentions: { parse: [] } });
+    }
+  });
+}
+
+async function exportMemory(message: Message, language: UserLang): Promise<void> {
+  const payload = buildMemoryExport(
+    await getAiMemory(scopeFor(message), message.author.id),
+    await readAutomaticMemory(message),
+    new Date().toISOString(),
+  );
+  await sendMemoryPrivately(message, language, async () => {
+    await message.author.send({
+      content: language === "fr" ? "🧠 Voici l’export de ta mémoire pour ce contexte." : "🧠 Here is your memory export for this context.",
+      files: [new AttachmentBuilder(Buffer.from(payload, "utf8"), { name: "maximegpt-memory.json" })],
+      allowedMentions: { parse: [] },
+    });
+  });
+}
+
+async function editMemory(message: Message, args: string[], language: UserLang): Promise<void> {
+  const edit = parseMemoryEdit(args);
+  const entries = await getAiMemory(scopeFor(message), message.author.id);
+  if (!edit || edit.index >= entries.length) {
+    await message.reply(language === "fr"
+      ? "❓ Utilisation : `!ai memory edit <numéro> <nouveau texte>` (`!ai memory` pour les numéros)."
+      : "❓ Usage: `!ai memory edit <number> <new text>` (`!ai memory` for numbers).");
     return;
   }
-  try {
-    await send(message.author);
-    await message.reply("✅ Je t’ai envoyé ta mémoire en message privé.");
-  } catch {
-    await message.reply("⚠️ Je ne peux pas t’envoyer de message privé. Active tes DM pour consulter ta mémoire sans l’exposer dans le salon.");
-  }
+  entries[edit.index] = { ...entries[edit.index]!, text: edit.text };
+  const saved = await saveAiMemory(scopeFor(message), message.author.id, entries);
+  await message.reply(saved
+    ? (language === "fr" ? "✅ Note corrigée." : "✅ Note updated.")
+    : (language === "fr" ? "⚠️ La correction n’a pas pu être confirmée." : "⚠️ The update could not be confirmed."));
 }
 
 export async function handleAiMemoryCommand(message: Message, args: string[], language: UserLang = "en"): Promise<boolean> {
@@ -121,7 +160,8 @@ export async function handleAiMemoryCommand(message: Message, args: string[], la
     await message.reply(
       "🧠 `!ai remember <information>` — demander à l’IA de retenir une information sur toi\n" +
       "`!ai memory` — voir uniquement ta mémoire\n" +
-      "`!ai forget <numéro|all>` — supprimer une information ou toute ta mémoire\n" +
+      "`!ai forget <numéro|all>` — supprimer une information ou toute ta mémoire (confirmation pour tout)\n" +
+      "`!ai memory edit <numéro> <texte>` — corriger une note · `!ai memory export` — exporter en JSON (DM)\n" +
       "`!ai corrections [edit|delete]` — consulter et gérer tes corrections en privé\n" +
       "`!ai memory auto on|off` — résumer automatiquement tes échanges, ou arrêter et effacer le résumé\n" +
       "🔒 La mémoire est facultative, chiffrée et cloisonnée par serveur.",
@@ -167,7 +207,15 @@ export async function handleAiMemoryCommand(message: Message, args: string[], la
       } catch { await message.reply("⚠️ Consentement aux notes retiré, mais la suppression des résumés n’a pas pu être confirmée. Réessaie."); }
       return true;
     }
-    await showMemory(message);
+    if (commandArgs[0]?.toLowerCase() === "export" || commandArgs[0]?.toLowerCase() === "exporter") {
+      await exportMemory(message, language);
+      return true;
+    }
+    if (["edit", "modifier", "corriger"].includes(commandArgs[0]?.toLowerCase() ?? "")) {
+      await editMemory(message, commandArgs.slice(1), language);
+      return true;
+    }
+    await showMemory(message, language);
     return true;
   }
   if (action === "forget" || action === "oublie" || action === "oublier") {
@@ -182,7 +230,8 @@ export async function handleAiMemoryCommand(message: Message, args: string[], la
       } catch { await message.reply("⚠️ Consentement aux notes retiré, mais la suppression des résumés n’a pas pu être confirmée. Réessaie."); }
       return true;
     }
-    await forgetMemory(message, commandArgs[0]);
+    await forgetMemory(message, commandArgs[0],
+      ["confirm", "confirmer", "oui", "yes"].includes(commandArgs[1]?.toLowerCase() ?? ""), language);
     return true;
   }
   if (action === "corrections" || action === "correction") {
