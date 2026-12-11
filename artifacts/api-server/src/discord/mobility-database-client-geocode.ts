@@ -3,6 +3,7 @@ import type { TransportLocation } from "./public-transport.js";
 import type { TransportTerritory } from "./transport-provider.js";
 import type { OSMResult } from "./mobility-database-config.js";
 import { MobilityDatabaseTransportClientCatalog } from "./mobility-database-client-catalog.js";
+import { recordUsage } from "../lib/bot-stats.js";
 
 let geocodeQueue: Promise<unknown> = Promise.resolve();
 let lastGeocodeAt = 0;
@@ -71,6 +72,7 @@ export class MobilityDatabaseTransportClientGeocode extends MobilityDatabaseTran
     try { body = await this.json<unknown>(response); }
     catch { throw new Error("OpenStreetMap returned an invalid location response"); }
     if (!Array.isArray(body)) throw new Error("OpenStreetMap returned an invalid location list");
+    recordUsage("nominatim");
     const countryName = new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code;
     const places = (body as OSMResult[]).flatMap(result => {
       const resultClass = result.class ?? result.category;

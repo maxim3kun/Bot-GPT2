@@ -271,3 +271,17 @@ test("successful provider calls are counted once; cache hits and failures are no
   assert.equal(getUsageSnapshot().weatherCalls,2);
   resetUsageCounters();
 });
+
+test("successful Nominatim geocoding is counted once; cache hits and failures are not",async()=>{
+  resetUsageCounters();
+  let loads=0;
+  const cache={get:async(_key:unknown,_ttl:number,load:()=>Promise<unknown>)=>{loads++;return loads===1?load():[];}};
+  const ok=new NominatimWeatherGeocoder(cache as never,async()=>Response.json([]),()=>"MaximeGPT weather test");
+  await ok.places("Nowhereville");assert.equal(getUsageSnapshot().nominatimCalls,1);
+  await ok.places("Nowhereville");assert.equal(getUsageSnapshot().nominatimCalls,1); // cache hit: no provider call
+  const failing=new NominatimWeatherGeocoder({get:async(_k:unknown,_t:number,load:()=>Promise<unknown>)=>load()} as never,
+    async()=>new Response(null,{status:503}),()=>"MaximeGPT weather test");
+  await assert.rejects(failing.places("Nowhereville"));
+  assert.equal(getUsageSnapshot().nominatimCalls,1);
+  resetUsageCounters();
+});

@@ -2,6 +2,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { parse } from "csv-parse/sync";
 import { strFromU8, unzipSync } from "fflate";
 import { createHash } from "node:crypto";
+import { recordUsage } from "../lib/bot-stats.js";
 import type { CatalogDataset, CatalogResource, StopCollection, TransportLocation } from "./public-transport.js";
 import type { TransportProvider, TransportTerritory } from "./transport-provider.js";
 import type { TransitMode } from "./transport-query.js";
@@ -441,6 +442,8 @@ export class SingaporeDataMallTransportClient implements TransportProvider {
       let rows: Array<Record<string, unknown>>;
       try { rows = JSON.parse(body) as Array<Record<string, unknown>>; }
       catch { throw new TransportDataError("Le résultat de géocodage de Singapour est illisible."); }
+      if (!Array.isArray(rows)) throw new TransportDataError("Le résultat de géocodage de Singapour est invalide.");
+      recordUsage("nominatim");
       return rows.flatMap(row => {
         const address = row.address as Record<string, unknown> | undefined;
         const latitude = Number(row.lat), longitude = Number(row.lon);

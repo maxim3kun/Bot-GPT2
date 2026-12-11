@@ -95,9 +95,9 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `IDFM_PRIM_API_KEY` | Calculateur d'itinéraires Île-de-France Mobilités / PRIM |
 | `PORT` | Port du serveur Express |
 | `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_SENSITIVE_PER_MINUTE` | Limites de requêtes API par IP et par minute (globale / endpoints sensibles : login, génération Suno) ; `0` désactive ; `/api/healthz` et le webhook Suno sont exemptés |
-| `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_GEMINI_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` / `USAGE_ALERT_GOOGLE_TTS_CHARS` / `USAGE_ALERT_WEB_SEARCHES` / `USAGE_ALERT_YOUTUBE_RESOLUTIONS` / `USAGE_ALERT_WEATHER_CALLS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
+| `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_GEMINI_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` / `USAGE_ALERT_GOOGLE_TTS_CHARS` / `USAGE_ALERT_WEB_SEARCHES` / `USAGE_ALERT_YOUTUBE_RESOLUTIONS` / `USAGE_ALERT_WEATHER_CALLS` / `USAGE_ALERT_NOMINATIM_CALLS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 | `USAGE_HISTORY_MONTHS` | Nombre de mois d'historique d'usage des fournisseurs affichés dans `!status` et `/api/stats` (défaut : 6, borné entre 1 et 24 ; valeur invalide = défaut) ; surchargeable par requête avec `!status <mois>` ou `/api/stats?months=<mois>` |
-| `USAGE_ALERT_MONTHLY_GROQ_CALLS` / `USAGE_ALERT_MONTHLY_GEMINI_CALLS` / `USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS` / `USAGE_ALERT_MONTHLY_SUNO_GENERATIONS` / `USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS` / `USAGE_ALERT_MONTHLY_GOOGLE_TTS_CHARS` / `USAGE_ALERT_MONTHLY_WEB_SEARCHES` / `USAGE_ALERT_MONTHLY_YOUTUBE_RESOLUTIONS` / `USAGE_ALERT_MONTHLY_WEATHER_CALLS` | Seuils d'alerte d'usage du mois en cours (défauts : 50 000 appels Groq, 10 000 appels Gemini, 100 000 caractères ElevenLabs, 500 générations Suno, 2 000 images, 500 000 caractères Google TTS, 5 000 recherches web, 20 000 résolutions YouTube/yt-dlp, 5 000 appels météo MET Norway) affichés dans `!status` et le champ `usageMonthlyAlerts` de `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
+| `USAGE_ALERT_MONTHLY_GROQ_CALLS` / `USAGE_ALERT_MONTHLY_GEMINI_CALLS` / `USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS` / `USAGE_ALERT_MONTHLY_SUNO_GENERATIONS` / `USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS` / `USAGE_ALERT_MONTHLY_GOOGLE_TTS_CHARS` / `USAGE_ALERT_MONTHLY_WEB_SEARCHES` / `USAGE_ALERT_MONTHLY_YOUTUBE_RESOLUTIONS` / `USAGE_ALERT_MONTHLY_WEATHER_CALLS` / `USAGE_ALERT_MONTHLY_NOMINATIM_CALLS` | Seuils d'alerte d'usage du mois en cours (défauts : 50 000 appels Groq, 10 000 appels Gemini, 100 000 caractères ElevenLabs, 500 générations Suno, 2 000 images, 500 000 caractères Google TTS, 5 000 recherches web, 20 000 résolutions YouTube/yt-dlp, 5 000 appels météo MET Norway, 5 000 appels de géocodage Nominatim) affichés dans `!status` et le champ `usageMonthlyAlerts` de `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 
 ---
 
@@ -124,16 +124,16 @@ tokens) sont censurés dans les logs, et les routes Suno renvoient un code
 d'erreur générique (`suno_generate_failed`, etc.) avec un message clair,
 le détail du fournisseur restant dans les logs. L'usage de session Groq, Gemini (question directe et routage mixte, compté
 après chaque appel API réussi), ElevenLabs
-(appels et caractères), Suno, images, Google TTS (fallback), recherche web
+(appels et caractères), Suno, images, Google TTS (fallback), recherche web,
 YouTube/yt-dlp (résolutions réussies : infos, recherche hors cache,
-début de lecture) et météo MET Norway (appels fournisseur réussis, hits de
-cache exclus) est compté et visible dans `!status`
+début de lecture), météo MET Norway (appels fournisseur réussis, hits de
+cache exclus) et géocodage Nominatim/OpenStreetMap (appels réussis météo et transport, hits de cache exclus) est compté et visible dans `!status`
 (propriétaire) et `/api/stats`, avec seuils d'alerte configurables ; les
 totaux du mois en cours sont en plus persistés dans MongoDB (collection
 `provider_usage_monthly`, un document par mois, écritures regroupées) et
 affichés dans `!status` et le champ `usageMonthly` de `/api/stats`
 (`null` si MongoDB est absent, les compteurs de session restent alors seuls) ;
-l'affichage `!status` de l'usage est compact (fournisseurs et mois à zéro masqués, alertes seulement si un seuil est atteint, une seule ligne si rien n'a été compté, compteurs de session sans champ dédié — Google TTS, recherche web, YouTube, météo — regroupés en une ligne seulement s'ils sont non nuls, y compris sans MongoDB ; `/api/stats` garde les champs complets) ; l'historique des derniers mois (6 par défaut, mois courant inclus,
+l'affichage `!status` de l'usage est compact (fournisseurs et mois à zéro masqués, alertes seulement si un seuil est atteint, une seule ligne si rien n'a été compté, compteurs de session sans champ dédié — Google TTS, recherche web, YouTube, météo, géocodage — regroupés en une ligne seulement s'ils sont non nuls, y compris sans MongoDB ; `/api/stats` garde les champs complets) ; l'historique des derniers mois (6 par défaut, mois courant inclus,
 configurable via `USAGE_HISTORY_MONTHS`, `!status <mois>` ou
 `/api/stats?months=<mois>`, borné entre 1 et 24) est aussi affiché dans
 `!status` et dans le champ `usageMonthlyHistory` de `/api/stats`

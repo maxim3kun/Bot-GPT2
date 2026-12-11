@@ -7,6 +7,7 @@ import { metAgent, metConfiguration } from "./met-weather.js";
 import type { WeatherPlace } from "./weather-types.js";
 import type { OfficialPlace } from "./transport-planner-types.js";
 import type { MetadataKey } from "./transport-metadata-cache.js";
+import { recordUsage } from "../lib/bot-stats.js";
 class ZoneCache extends Map {
   override set(key:unknown,value:unknown){
     if(!this.has(key)&&this.size>=24)this.delete(this.keys().next().value);
@@ -73,6 +74,7 @@ export class NominatimWeatherGeocoder implements GlobalWeatherGeocoder {
       let body:unknown;
       try{body=JSON.parse(raw);}catch{throw new Error("Invalid global weather geocoding response");}
       if(!Array.isArray(body))throw new Error("Invalid global weather geocoding list");
+      recordUsage("nominatim");
       return (body as OSMPlaceResult[]).flatMap(result=>{
         const type=String(result.type),category=result.class??result.category;
         const settlement=["city","town","village","municipality"].includes(type);

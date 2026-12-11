@@ -11,6 +11,7 @@ import { addDays, localDate } from "./gtfs-realtime.js";
 import { TransportMetadataCache } from "./transport-metadata-cache.js";
 import { TransportDataError } from "./transport-data-error.js";
 import { createHash } from "node:crypto";
+import { recordUsage } from "../lib/bot-stats.js";
 import type { GtfsRouteAtStops } from "./gtfs-realtime.js";
 
 const PAGE = "https://developer.entur.no/open-data/timetable";
@@ -273,6 +274,7 @@ export class NorwayNetexTransportClient implements TransportProvider {
       try { results = JSON.parse(body) as Array<Record<string, unknown>>; }
       catch { throw new TransportDataError("Le résultat de géocodage est illisible."); }
       if (!Array.isArray(results)) throw new TransportDataError("Le résultat de géocodage est invalide.");
+      recordUsage("nominatim");
       return results.flatMap(result => {
         const address = asNode(result.address);
         if (address.country_code !== "no") return [];

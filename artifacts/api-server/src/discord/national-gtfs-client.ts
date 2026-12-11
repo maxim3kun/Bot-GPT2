@@ -15,6 +15,7 @@ import { packNationalJourney, unpackNationalJourney, queueGeocode, scheduleMetad
   type PackedNationalJourney } from "./national-gtfs-cache.js";
 import { boundedJson, insideBoundary, prepareBoundary, validBoundary } from "./national-gtfs-boundary.js";
 import { NationalGtfsTransportClientTables } from "./national-gtfs-client-tables.js";
+import { recordUsage } from "../lib/bot-stats.js";
 
 export class NationalGtfsTransportClient extends NationalGtfsTransportClientTables implements TransportProvider {
   async staticFeed(resource: CatalogResource, selection?: GtfsSelection): Promise<Uint8Array> {
@@ -160,6 +161,7 @@ export class NationalGtfsTransportClient extends NationalGtfsTransportClientTabl
       if (!response.ok) throw new TransportDataError("Les limites du comté sont temporairement indisponibles.");
       const results = await boundedJson<GeocodeResult[]>(response, 3 * 1024 * 1024);
       if (!Array.isArray(results)) throw new TransportDataError("Le référentiel des comtés est illisible.");
+      recordUsage("nominatim");
       const result = results.find(item => normalizeTransitText(item.name ?? "") === normalizeTransitText(county.osmName) &&
         (item.category ?? item.class) === "boundary" && item.type === "administrative" &&
         item.addresstype === "county" && item.address?.country_code === "ie" &&

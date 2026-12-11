@@ -82,7 +82,7 @@ export function resolveUsageHistoryMonths(
 const ZERO: UsageSnapshot = {
   groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0,
+  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0,
 };
 
 /** "YYYY-MM" for the Europe/Paris calendar month containing `date`. */
@@ -123,7 +123,8 @@ export function isZeroUsage(usage: UsageSnapshot): boolean {
     && usage.elevenLabsChars === 0 && usage.sunoGenerations === 0
     && usage.imageGenerations === 0 && usage.googleTtsCalls === 0
     && usage.googleTtsChars === 0 && usage.webSearches === 0
-    && usage.youtubeResolutions === 0 && usage.weatherCalls === 0;
+    && usage.youtubeResolutions === 0 && usage.weatherCalls === 0
+    && usage.nominatimCalls === 0;
 }
 
 /**
@@ -146,6 +147,7 @@ export function formatUsageProvidersFr(usage: UsageSnapshot): string | null {
   if (usage.webSearches > 0) parts.push(`Recherche web **${usage.webSearches}**`);
   if (usage.youtubeResolutions > 0) parts.push(`YouTube **${usage.youtubeResolutions}**`);
   if (usage.weatherCalls > 0) parts.push(`Météo **${usage.weatherCalls}**`);
+  if (usage.nominatimCalls > 0) parts.push(`Géocodage **${usage.nominatimCalls}**`);
   return parts.length ? parts.join(" • ") : null;
 }
 
@@ -199,9 +201,9 @@ export interface UsageStatusField { name: string; value: string; inline: boolean
 
 /**
  * Compact session line for counters with no dedicated !status field
- * (Google TTS, web search, YouTube, weather): Groq/Gemini/ElevenLabs/
+ * (Google TTS, web search, YouTube, weather, geocoding): Groq/Gemini/ElevenLabs/
  * Suno/Images already show their session counts in their own fields, so
- * repeating them here would bloat the embed. Null when all four are zero;
+ * repeating them here would bloat the embed. Null when all are zero;
  * this is also the only session visibility when MongoDB (monthly totals)
  * is absent.
  */
@@ -213,6 +215,7 @@ export function formatSessionOtherUsageFr(usage: UsageSnapshot): string | null {
   if (usage.webSearches > 0) parts.push(`Recherche web **${usage.webSearches}**`);
   if (usage.youtubeResolutions > 0) parts.push(`YouTube **${usage.youtubeResolutions}**`);
   if (usage.weatherCalls > 0) parts.push(`Météo **${usage.weatherCalls}**`);
+  if (usage.nominatimCalls > 0) parts.push(`Géocodage **${usage.nominatimCalls}**`);
   return parts.length ? parts.join(" • ") : null;
 }
 
@@ -298,6 +301,7 @@ function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
   target.webSearches += delta.webSearches;
   target.youtubeResolutions += delta.youtubeResolutions;
   target.weatherCalls += delta.weatherCalls;
+  target.nominatimCalls += delta.nominatimCalls;
 }
 
 function isZero(snapshot: UsageSnapshot): boolean {
@@ -399,6 +403,7 @@ export function createUsageMonthlyStore(options: {
       webSearches: doc?.webSearches ?? 0,
       youtubeResolutions: doc?.youtubeResolutions ?? 0,
       weatherCalls: doc?.weatherCalls ?? 0,
+      nominatimCalls: doc?.nominatimCalls ?? 0,
     };
   }
 

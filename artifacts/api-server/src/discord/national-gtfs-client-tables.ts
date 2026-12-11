@@ -10,6 +10,7 @@ import { routeTypeToMode, type GtfsRouteAtStops } from "./gtfs-realtime.js";
 import type { GeocodeResult } from "./national-gtfs-config.js";
 import { queueGeocode, scheduleMetadataRefresh } from "./national-gtfs-cache.js";
 import { NationalGtfsTransportClientCatalog } from "./national-gtfs-client-catalog.js";
+import { recordUsage } from "../lib/bot-stats.js";
 
 export class NationalGtfsTransportClientTables extends NationalGtfsTransportClientCatalog {
   private async geocode(place: string): Promise<TransportLocation[]> {
@@ -42,6 +43,7 @@ export class NationalGtfsTransportClientTables extends NationalGtfsTransportClie
       try { results = JSON.parse(body) as GeocodeResult[]; }
       catch { throw new TransportDataError("La réponse de géocodage est illisible."); }
       if (!Array.isArray(results)) throw new TransportDataError("La réponse de géocodage est invalide.");
+      recordUsage("nominatim");
       const places = results.flatMap(result => {
         const normalizedName = normalizeTransitText(result.name ?? "");
         const resultClass = result.class ?? result.category;
