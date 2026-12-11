@@ -559,7 +559,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: Li
         const thinking = currentMode === 'thinking';
         const listening = currentMode === 'listening';
         const energy = speaking ? clamp((audioLevelRef.current - 0.015) * 3.4, 0, 1) : 0;
-        const breath = Math.sin(elapsed * 1.35) * 0.02 * motionFactor;
+        const breath = Math.sin(elapsed * 0.9) * 0.01 * motionFactor;
         const idleSway = motionFactor;
         const windowPositionX = avatarHeight * (LIVE_BEDROOM_DESK_X_RATIO - LIVE_BEDROOM_WINDOW_DISTANCE_RATIO);
         const deskPositionZ = avatarHeight * LIVE_BEDROOM_DESK_STAND_Z_RATIO;
@@ -765,9 +765,9 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: Li
           const base = baseRotations.get(name);
           if (!bone || !base) return;
           bone.rotation.set(
-            MathUtils.damp(bone.rotation.x, base.x + x, 9, delta),
-            MathUtils.damp(bone.rotation.y, base.y + y, 9, delta),
-            MathUtils.damp(bone.rotation.z, base.z + z, 9, delta),
+            MathUtils.damp(bone.rotation.x, base.x + x, 3.5, delta),
+            MathUtils.damp(bone.rotation.y, base.y + y, 3.5, delta),
+            MathUtils.damp(bone.rotation.z, base.z + z, 3.5, delta),
           );
         };
 
@@ -808,69 +808,58 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: Li
           0,
           moving ? -walkPose.pelvisSway * 0.3 : 0,
         );
-        setBonePose('chest', Math.sin(elapsed * 1.35) * 0.016 * idleSway, Math.sin(elapsed * 0.42) * 0.02 * idleSway, speaking ? Math.sin(elapsed * 1.35) * energy * 0.03 : Math.sin(elapsed * 0.55) * 0.012 * idleSway);
-        // Spontaneous life: a small wave, a shrug, a look around, on a
-        // slow cycle, only when not speaking/listening/thinking.
-        const gestureCycle = elapsed % 14;
-        const gestureWindow = (from: number, to: number) => {
-          const t = (gestureCycle - from) / (to - from);
-          return t > 0 && t < 1 ? Math.sin(t * Math.PI) : 0;
-        };
-        const idleLife = !speaking && !listening && !thinking ? motionFactor : 0;
-        const wave = gestureWindow(3, 5.2) * idleLife;
-        const shrug = gestureWindow(8, 9.4) * idleLife;
-        const lookAround = gestureWindow(11, 13.4) * idleLife;
-        modelRoot.position.x = deskPositionX + Math.sin(elapsed * 0.5) * avatarHeight * 0.008 * idleSway;
-        modelRoot.rotation.y += Math.sin(elapsed * 0.34) * 0.0006 * idleSway;
-        setBonePose('leftShoulder', 0, 0, shrug * 0.14);
-        setBonePose('rightShoulder', 0, 0, -shrug * 0.14);
+        setBonePose('chest', Math.sin(elapsed * 0.9) * 0.008 * idleSway, Math.sin(elapsed * 0.3) * 0.008 * idleSway, Math.sin(elapsed * 0.4) * 0.005 * idleSway);
+        // Gentle life only: no spontaneous gestures. Those read as
+        // uncanny on this rig; breathing, micro-sway, blinking and a
+        // slight head/gaze drift are enough.
+        modelRoot.position.x = deskPositionX;
+        setBonePose('leftShoulder', 0, 0, 0);
+        setBonePose('rightShoulder', 0, 0, 0);
         setBonePose(
           'head',
-          (thinking ? 0.1 : 0)
+          (thinking ? 0.04 : 0)
             + (listening
-              ? Math.sin(elapsed * 1.8) * 0.022 * idleSway
+              ? Math.sin(elapsed * 0.9) * 0.01 * idleSway
               : atWindow
                 ? Math.sin(elapsed * 0.9) * 0.035 * idleSway
                 : checkingPlant
                   ? 0.09 + Math.sin(elapsed * 0.9) * 0.018 * idleSway
-                : Math.sin(elapsed * 0.73) * 0.025 * idleSway + lookAround * 0.05),
-          Math.sin(elapsed * (atWindow ? 0.72 : 0.39))
-            * (listening ? 0.05 : atWindow ? 0.085 : 0.045) + lookAround * Math.sin(elapsed * 1.1) * 0.22
-            * idleSway,
-          thinking ? -0.065 : speaking ? Math.sin(elapsed * 1.3) * (0.012 + energy * 0.035) * idleSway : Math.sin(elapsed * 0.51) * 0.012 * idleSway,
+                : Math.sin(elapsed * 0.5) * 0.012 * idleSway),
+          Math.sin(elapsed * 0.3) * 0.02 * idleSway,
+          thinking ? -0.03 : Math.sin(elapsed * 0.4) * 0.006 * idleSway,
         );
-        const speechGesture = speaking ? motionFactor * energy * (0.45 + 0.55 * Math.max(0, Math.sin(elapsed * 1.55))) : 0;
+        const speechGesture = speaking ? motionFactor * energy * 0.3 : 0;
         setBonePose(
           'leftUpperArm',
           moving ? walkPose.leftArmSwing
             : stretching ? -0.12 + Math.sin(elapsed * 1.15) * 0.035
-            : speaking ? Math.sin(elapsed * 1.4) * speechGesture * 0.11
+            : speaking ? Math.sin(elapsed * 0.9) * speechGesture * 0.04
               : playingAtDesk ? -0.38 + Math.sin(elapsed * 7.8) * 0.012
             : checkingPlant ? -0.22 + Math.sin(elapsed * 1.1) * 0.015
-              : Math.sin(elapsed * 0.9) * 0.055 * idleSway - shrug * 0.12,
-          speaking ? -0.25 : 0,
-          speaking ? 1.02 + speechGesture * 0.14 : stretching ? 2.24 + Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? 0.82 : checkingPlant ? 0.94 : 1.18 + Math.sin(elapsed * 1.35) * 0.025 * idleSway + shrug * 0.18,
+              : Math.sin(elapsed * 0.6) * 0.015 * idleSway,
+          0,
+          speaking ? 1.14 + speechGesture * 0.03 : stretching ? 2.24 + Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? 0.82 : checkingPlant ? 0.94 : 1.18 + Math.sin(elapsed * 0.9) * 0.008 * idleSway,
         );
         setBonePose(
           'rightUpperArm',
           moving ? walkPose.rightArmSwing
             : stretching ? -0.12 - Math.sin(elapsed * 1.15) * 0.035
-            : speaking ? Math.sin(elapsed * 1.5 + 1) * speechGesture * 0.08
+            : speaking ? Math.sin(elapsed * 0.9 + 1) * speechGesture * 0.04
               : playingAtDesk ? -0.38 + Math.sin(elapsed * 7.8 + 1.4) * 0.012
             : checkingPlant ? -0.18 + Math.sin(elapsed * 0.95 + 1) * 0.012
-              : Math.sin(elapsed * 0.9 + 1) * 0.055 * idleSway - shrug * 0.12 - wave * 0.25,
-          speaking ? 0.18 : 0,
-          stretching ? -2.24 - Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? -0.82 : checkingPlant ? -1.0 : -1.18 - Math.sin(elapsed * 1.35 + 0.6) * 0.025 * idleSway - shrug * 0.18 - wave * 1.15,
+              : Math.sin(elapsed * 0.6 + 1) * 0.015 * idleSway,
+          0,
+          stretching ? -2.24 - Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? -0.82 : checkingPlant ? -1.0 : -1.18 - Math.sin(elapsed * 0.9 + 0.6) * 0.008 * idleSway,
         );
         setBonePose(
           'leftLowerArm',
-          speaking ? -0.28 : moving ? 0.04 : stretching ? -0.48 : playingAtDesk ? -0.25 : checkingPlant ? -0.38 : -0.14 + Math.sin(elapsed * 0.9) * 0.03 * idleSway,
+          speaking ? -0.18 : moving ? 0.04 : stretching ? -0.48 : playingAtDesk ? -0.25 : checkingPlant ? -0.38 : -0.16 + Math.sin(elapsed * 0.6) * 0.01 * idleSway,
           0,
           0.035,
         );
         setBonePose(
           'rightLowerArm',
-          speaking ? -0.08 : moving ? 0.04 : stretching ? -0.48 : playingAtDesk ? -0.25 : checkingPlant ? -0.3 : -0.14 - wave * (0.35 + Math.sin(elapsed * 7) * 0.3),
+          speaking ? -0.18 : moving ? 0.04 : stretching ? -0.48 : playingAtDesk ? -0.25 : checkingPlant ? -0.3 : -0.16 - Math.sin(elapsed * 0.6 + 1) * 0.01 * idleSway,
           0,
           -0.035,
         );
@@ -1009,7 +998,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: Li
         }
 
         const lookX = Math.sin(elapsed * (thinking || atWindow ? 0.72 : 0.31))
-          * (thinking ? 0.16 : playingAtDesk ? 0.025 : 0.045)
+          * (thinking ? 0.06 : playingAtDesk ? 0.02 : 0.025)
           * idleSway;
         const lookY = avatarHeight * (playingAtDesk ? 0.68 : checkingPlant ? 0.62 : listening ? 0.79 : thinking ? 0.73 : 0.76)
           + Math.sin(elapsed * 0.47) * avatarHeight * 0.008 * idleSway;
