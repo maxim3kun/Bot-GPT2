@@ -176,6 +176,11 @@ artifacts/
         interaction-autocomplete.ts — Autocomplete /bus et /youtube
         interaction-slash-*.ts     — Commandes slash par domaine (général, musique,
                                      communauté, crypto, fun) et pipeline d'exécution
+        slash.ts                   — Façade commandes slash (ré-exporte les modules slash-commands-*)
+        slash-commands.ts          — Agrégat des définitions de commandes slash (ordre d'enregistrement)
+        slash-commands-*.ts        — Définitions slash par domaine (général, profil, musique,
+                                     transport, vocal/radio, fun, quête, outils, crypto, admin, casino)
+        slash-registration.ts      — Enregistrement global des commandes slash auprès de Discord
         interaction-chart-modal.ts — Modale de graphique de recherche
         interaction-buttons*.ts    — Boutons par domaine (IA, agenda/quêtes,
                                      consentement, jeux, lecture en cours…)
