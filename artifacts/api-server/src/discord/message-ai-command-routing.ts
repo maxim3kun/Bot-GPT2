@@ -1,6 +1,6 @@
 import type { UserLang } from "./user-lang-store.js";
 
-const MESSAGE_AI_COMMANDS = new Set(["conspiracy", "ai", "gemini", "persona", "ask", "ia"]);
+const MESSAGE_AI_COMMANDS = new Set(["conspiracy", "ai", "gemini", "persona", "ask", "ia", "souvenir", "memory"]);
 
 export type GeminiCommandInput =
   | { type: "setting"; value: "on" | "off" | "reset" | "status" }

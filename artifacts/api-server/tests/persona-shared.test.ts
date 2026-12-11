@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AiPersonaRecord } from "../src/lib/db.js";
 import {
-  buildAdoptedPersona, galleryPage, normalizePersonaTone, publishPersonaRecord,
-  reportPersonaRecord, unpublishPersonaRecord,
+  buildAdoptedPersona, galleryPage, normalizePersonaTone, publishPersonaRecord, recordAdoption,
+  reportPersonaRecord, topSharedPersonas, unpublishPersonaRecord,
 } from "../src/discord/ai-persona-shared-policy.js";
 
 const source: AiPersonaRecord = {
@@ -76,4 +76,16 @@ test("tone choices accept number, FR, EN and free text", () => {
   assert.equal(normalizePersonaTone("Drôle"), "funny");
   assert.equal(normalizePersonaTone("calm"), "calm");
   assert.equal(normalizePersonaTone("mystérieux et doux"), "mystérieux et doux");
+});
+
+test("adoptions are counted retrocompatibly and top ranking sorts by adoptions", () => {
+  const published = publishPersonaRecord(source, "2026-12-11T00:00:00.000Z");
+  assert.equal(published.shared?.adoptions, 0);
+  const once = recordAdoption(published, "2026-12-11T01:00:00.000Z");
+  const twice = recordAdoption(once, "2026-12-11T02:00:00.000Z");
+  assert.equal(twice.shared?.adoptions, 2);
+  assert.equal(recordAdoption(source, "2026-12-11T01:00:00.000Z").shared, undefined);
+  const other = { ...publishPersonaRecord({ ...source, id: "other", name: "B" }, "2026-12-10T00:00:00.000Z") };
+  const top = topSharedPersonas([other, twice, source], 10);
+  assert.deepEqual(top.map((persona) => persona.id), ["source-id", "other"]);
 });

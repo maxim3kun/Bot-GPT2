@@ -15,7 +15,8 @@ import {
   localized, resolvePersona, safeName, safeReply, shortId,
 } from "./ai-persona-core.js";
 import {
-  buildAdoptedPersona, galleryPage, publishPersonaRecord, reportPersonaRecord, unpublishPersonaRecord,
+  buildAdoptedPersona, galleryPage, publishPersonaRecord, recordAdoption, reportPersonaRecord,
+  topSharedPersonas, unpublishPersonaRecord,
 } from "./ai-persona-shared-policy.js";
 
 const GALLERY_PER_PAGE = 5;
@@ -96,6 +97,8 @@ export async function adoptPersona(message: Message, selector: string, language:
   const id = randomUUID();
   const adopted = buildAdoptedPersona(source, message.author.id, message.guildId, id, now, stablePersonaImageSeed(id));
   await saveAiPersona(adopted);
+  await saveAiPersona(recordAdoption(source, now)).catch((error) =>
+    logger.warn({ error }, "Could not count persona adoption"));
   await safeReply(message, localized(language,
     `✅ **${escapeMarkdown(adopted.name)}** adopté dans ce serveur, sans mémoire ni données du créateur. Active-le avec \`!persona start ${adopted.name}\`.`,
     `✅ **${escapeMarkdown(adopted.name)}** adopted into this server, with none of the creator's memory or data. Activate it with \`!persona start ${adopted.name}\`.`));
@@ -152,7 +155,7 @@ function galleryPayload(personas: AiPersonaRecord[], page: number, language: Use
         "La galerie est vide pour le moment. Publie le tien avec `!persona publish <nom>`.",
         "The gallery is empty for now. Publish yours with `!persona publish <name>`."))
     .addFields(view.items.map((persona) => ({
-      name: `${escapeMarkdown(persona.name)} · \`${shortId(persona.id)}\`${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}`.slice(0, 256),
+      name: `${escapeMarkdown(persona.name)} · \`${shortId(persona.id)}\`${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}${persona.shared?.adoptions ? ` · ❤️ ${persona.shared.adoptions}` : ""}`.slice(0, 256),
       value: persona.description.replace(/\s+/g, " ").trim().slice(0, 220)
         || localized(language, "Aucune description fournie.", "No description provided."),
     })))
@@ -234,4 +237,25 @@ export async function showPersonaGallery(message: Message, language: UserLang): 
     }
   });
   collector.on("end", () => { void reply.edit({ components: [] }).catch(() => null); });
+}
+
+export async function showPersonaTop(message: Message, language: UserLang): Promise<void> {
+  const top = topSharedPersonas(await listSharedAiPersonas(200), 10);
+  const embed = new EmbedBuilder()
+    .setColor(0x8b5cf6)
+    .setTitle(localized(language, "🏆 Personas partagés les plus adoptés", "🏆 Most adopted shared personas"))
+    .setDescription(top.length
+      ? localized(language,
+        "Le classement de la galerie entre serveurs. Adopte ton préféré avec `!persona adopt <id>`.",
+        "The cross-server gallery ranking. Adopt your favourite with `!persona adopt <id>`.")
+      : localized(language,
+        "Aucun persona partagé pour le moment. Publie le tien avec `!persona publish <nom>`.",
+        "No shared persona yet. Publish yours with `!persona publish <name>`."))
+    .addFields(top.map((persona, index) => ({
+      name: `${index + 1}. ${escapeMarkdown(persona.name)} · \`${shortId(persona.id)}\``.slice(0, 256),
+      value: localized(language,
+        `❤️ ${persona.shared?.adoptions ?? 0} adoption(s)${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}`,
+        `❤️ ${persona.shared?.adoptions ?? 0} adoption(s)${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}`),
+    })));
+  await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
 }

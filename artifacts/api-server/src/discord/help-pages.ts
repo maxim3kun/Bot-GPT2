@@ -98,7 +98,7 @@ export function buildHelpEmbed(lang: HelpLanguage, page: HelpPage, prefix = "!")
         value: [
           `\`@bot <${args.question}>\` · \`${p}ai enable\``,
           `\`${p}${weatherCommand} <${args.city}>\`${lang === "fr" ? ` · \`${p}trajet <${args.text}>\`` : ""}`,
-          `\`${p}ai memory\` · \`${p}persona help\``,
+          `\`${p}ai memory\` · \`${p}souvenir\` · \`${p}persona help\` · \`${p}persona top\``,
         ].join("\n"),
       },
       {

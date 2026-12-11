@@ -12,7 +12,7 @@ import { formatMemoryContext } from "./ai-conversation-memory-policy.js";
 import { recordDiagnosticMetadata } from "./ai-observability-store.js";
 import { getPrefix } from "./prefix-store.js";
 import { parseExplicitMemoryRequest } from "./ai-memory-request-policy.js";
-import { buildMemoryExport, formatMemoryView, parseMemoryEdit } from "./ai-memory-view-policy.js";
+import { buildMemoryExport, formatMemoryView, formatSouvenir, parseMemoryEdit, pickRandomMemoryEntry } from "./ai-memory-view-policy.js";
 import { clearAiCorrections, clearAllAiCorrections } from "./ai-correction-store.js";
 import {
   getActivePersonalCorrectionContext,
@@ -119,6 +119,26 @@ async function showMemory(message: Message, language: UserLang): Promise<void> {
     for (let offset = 0; offset < formatted.length; offset += 1_900) {
       await message.author.send({ content: formatted.slice(offset, offset + 1_900), allowedMentions: { parse: [] } });
     }
+  });
+}
+
+/** !souvenir / !memory: one random private note, always delivered by DM. */
+export async function showRandomMemory(message: Message, language: UserLang): Promise<void> {
+  if (await getMemoryConsent(message.author.id) !== "accepted") {
+    await message.reply(language === "fr"
+      ? "💭 Je n’ai aucun souvenir pour toi ici : la mémoire est facultative. Active-la avec `!ai memory auto on`, ou demande-moi de retenir quelque chose avec `!ai remember <information>`."
+      : "💭 I have no memory for you here: memory is opt-in. Enable it with `!ai memory auto on`, or ask me to remember something with `!ai remember <information>`.");
+    return;
+  }
+  const entry = pickRandomMemoryEntry(await getAiMemory(scopeFor(message), message.author.id));
+  if (!entry) {
+    await message.reply(language === "fr"
+      ? "💭 Aucune note enregistrée pour le moment. Demande-moi de retenir quelque chose avec `!ai remember <information>`."
+      : "💭 No saved note yet. Ask me to remember something with `!ai remember <information>`.");
+    return;
+  }
+  await sendMemoryPrivately(message, language, async () => {
+    await message.author.send({ content: formatSouvenir(entry, language), allowedMentions: { parse: [] } });
   });
 }
 

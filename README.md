@@ -14,7 +14,7 @@ Assistant Discord complet créé et développé par **Maxime** (Maxim3kun) : con
 
 ### 🧠 IA conversationnelle
 - Chat en mention (`@MaximeGPT4 <message>`), en DM et en vocal, dans 11 langues, avec détection de la langue de la demande
-- Mémoire personnelle **optionnelle, chiffrée et cloisonnée par serveur** (`!ai remember`, `!ai memory`, `!ai forget`), mémoire collective de serveur pour les administrateurs, corrections explicites gérables en privé
+- Mémoire personnelle **optionnelle, chiffrée et cloisonnée par serveur** (`!ai remember`, `!ai memory`, `!ai forget`, `!souvenir` / `!memory` pour ressortir une note au hasard en DM, `!persona top` pour le classement des personas partagés les plus adoptés), mémoire collective de serveur pour les administrateurs, corrections explicites gérables en privé
 - Consentement explicite avant l'activation de la mémoire ; les souvenirs privés d'un membre ne sont jamais révélés à un autre
 - Recherche web avec sources affichées par bouton pour les questions d'actualité ou factuelles, graphiques depuis des données officielles, météo, Pokédex, dictionnaire
 - Rappels, minuteurs et agenda privé en langage naturel, avec confirmations avant suppression ou déplacement

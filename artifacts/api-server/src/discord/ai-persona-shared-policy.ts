@@ -24,6 +24,7 @@ export function publishPersonaRecord(persona: AiPersonaRecord, now: string, tone
       publishedAt: persona.shared?.publishedAt ?? now,
       tone: tone?.trim().slice(0, 120) || persona.shared?.tone,
       reports: persona.shared?.reports ?? [],
+      adoptions: persona.shared?.adoptions ?? 0,
     },
     updatedAt: now,
   };
@@ -94,4 +95,24 @@ export function galleryPage<T>(items: readonly T[], page: number, perPage = 5): 
   const pageCount = Math.max(1, Math.ceil(items.length / perPage));
   const bounded = Math.max(0, Math.min(pageCount - 1, Math.floor(page) || 0));
   return { items: items.slice(bounded * perPage, bounded * perPage + perPage), page: bounded, pageCount };
+}
+
+/** Count one adoption on the published source persona (retrocompatible: absent = 0). */
+export function recordAdoption(persona: AiPersonaRecord, now: string): AiPersonaRecord {
+  if (!persona.shared?.publishedAt) return persona;
+  return {
+    ...persona,
+    shared: { ...persona.shared, adoptions: (persona.shared.adoptions ?? 0) + 1 },
+    updatedAt: now,
+  };
+}
+
+/** Most adopted shared personas first; ties broken by earliest publication. */
+export function topSharedPersonas(personas: readonly AiPersonaRecord[], limit = 10): AiPersonaRecord[] {
+  return [...personas]
+    .filter((persona) => persona.shared?.publishedAt)
+    .sort((a, b) =>
+      (b.shared?.adoptions ?? 0) - (a.shared?.adoptions ?? 0)
+      || (a.shared?.publishedAt ?? "").localeCompare(b.shared?.publishedAt ?? ""))
+    .slice(0, Math.max(1, limit));
 }

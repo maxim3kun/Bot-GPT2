@@ -16,7 +16,7 @@ import {
 } from "./ai-consent.js";
 import { answerDirectlyWithGemini } from "./ai-gemini-multi-intent.js";
 import { formatSearchSources } from "../lib/web-search.js";
-import { handleAiMemoryCommand } from "./ai-memory.js";
+import { handleAiMemoryCommand, showRandomMemory } from "./ai-memory.js";
 import { handleAiPersonaCommand } from "./ai-personas.js";
 import { handleOneTimeApologyCommand } from "./one-time-apology.js";
 import { handleAiCustomCommand } from "./custom-commands.js";
@@ -278,6 +278,11 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
         });
       return true;
     }
+
+    case "souvenir":
+    case "memory":
+      await showRandomMemory(message, responseLang);
+      return true;
 
     case "persona":
       await handleAiPersonaCommand(message, args, openai, responseLang);

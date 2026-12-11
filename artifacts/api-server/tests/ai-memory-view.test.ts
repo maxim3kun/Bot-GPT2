@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildMemoryExport, categorizeMemoryEntry, formatMemoryView, parseMemoryEdit,
+  buildMemoryExport, categorizeMemoryEntry, formatMemoryView, formatSouvenir, parseMemoryEdit,
+  pickRandomMemoryEntry,
 } from "../src/discord/ai-memory-view-policy.js";
 
 const entries = [
@@ -43,4 +44,13 @@ test("memory edit parsing validates number and text", () => {
   assert.equal(parseMemoryEdit(["0", "x"]), null);
   assert.equal(parseMemoryEdit(["2"]), null);
   assert.equal(parseMemoryEdit(["abc", "x"]), null);
+});
+
+test("souvenir picks one entry and formats it FR/EN", () => {
+  assert.equal(pickRandomMemoryEntry([], () => 0), null);
+  assert.equal(pickRandomMemoryEntry(entries, () => 0)?.id, "1");
+  assert.equal(pickRandomMemoryEntry(entries, () => 0.999)?.id, "4");
+  assert.match(formatSouvenir(entries[0]!, "fr"), /petit souvenir/);
+  assert.match(formatSouvenir(entries[0]!, "en"), /little memory/);
+  assert.match(formatSouvenir(entries[0]!, "fr"), /J'aime le café/);
 });

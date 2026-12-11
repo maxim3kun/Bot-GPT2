@@ -148,6 +148,7 @@ export interface AiPersonaShared {
   publishedAt: string;
   tone?: string;
   reports?: AiPersonaSharedReport[];
+  adoptions?: number;
 }
 
 export interface AiPersonaRecord {

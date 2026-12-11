@@ -76,3 +76,21 @@ export function parseMemoryEdit(args: readonly string[]): { index: number; text:
   if (!Number.isInteger(index) || index < 0 || !text) return null;
   return { index, text: text.slice(0, 500) };
 }
+
+/** Pick one memory note at random; deterministic when a random source is injected. */
+export function pickRandomMemoryEntry(
+  entries: readonly AiMemoryEntry[],
+  random: () => number = Math.random,
+): AiMemoryEntry | null {
+  if (!entries.length) return null;
+  const index = Math.min(entries.length - 1, Math.max(0, Math.floor(random() * entries.length)));
+  return entries[index] ?? null;
+}
+
+export function formatSouvenir(entry: AiMemoryEntry, language: UserLang): string {
+  const fr = language === "fr";
+  const date = entry.createdAt ? entry.createdAt.slice(0, 10) : "";
+  return fr
+    ? `💭 **Un petit souvenir pour toi**${date ? ` (noté le ${date})` : ""}\n${entry.text}\n\n_\`!souvenir\` pour un autre · \`!ai memory\` pour tout voir en privé._`
+    : `💭 **A little memory for you**${date ? ` (saved on ${date})` : ""}\n${entry.text}\n\n_\`!memory\` for another one · \`!ai memory\` to see everything privately._`;
+}
