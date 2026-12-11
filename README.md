@@ -244,7 +244,12 @@ artifacts/
         radio-voice-connection.ts  — Connexion vocale et reprise de station
         radio-speech.ts            — Parole par-dessus la radio (mixage TTS)
         radio-station-playback.ts  — Démarrage/arrêt d’une station radio
-        radio-youtube.ts           — Lecture YouTube, effets sonores et recherche paginée
+        radio-youtube.ts           — Façade YouTube (ré-exporte les modules radio-youtube-*)
+        radio-youtube-exec.ts      — Exécution immédiate d’une lecture YouTube
+        radio-youtube-sound-effect.ts — Effets sonores du soundboard
+        radio-youtube-play.ts      — Lecture demandée, file d’attente et recherche avec lecture automatique
+        radio-youtube-search-pages.ts — Pagination des résultats de recherche YouTube
+        radio-youtube-search-picker.ts — Choix parmi les résultats de recherche en attente
         radio-controls.ts          — Skip, pause, stop, vote-skip, file et live
         dj.ts                      — Façade console DJ (ré-exporte les modules dj-*)
         dj-state.ts                — État DJ partagé (mode, presets FX, boucle, ajout en attente)
