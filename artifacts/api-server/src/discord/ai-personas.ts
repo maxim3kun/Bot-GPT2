@@ -56,6 +56,10 @@ import {
 import {
   activatePersona,
 } from "./ai-persona-natural.js";
+import {
+  adoptPersona, publishPersona, reportSharedPersona, showPersonaGallery,
+  takedownSharedPersona, unpublishPersona,
+} from "./ai-persona-shared.js";
 
 export { getPersonaRequestScope } from "./ai-persona-core.js";
 export { maybeAskMainAssistantCreatorPrivately } from "./ai-persona-private-questions.js";
@@ -96,6 +100,31 @@ export async function handleAiPersonaCommand(
       case "edit":
       case "modifier":
         await editPersona(message, args, openai, language);
+        return true;
+      case "publish":
+      case "publier":
+        await publishPersona(message, args.join(" "), language);
+        return true;
+      case "unpublish":
+      case "depublier":
+      case "dépublier":
+        await unpublishPersona(message, args.join(" "), language);
+        return true;
+      case "gallery":
+      case "galerie":
+        await showPersonaGallery(message, language);
+        return true;
+      case "adopt":
+      case "adopter":
+        await adoptPersona(message, args.join(" "), language);
+        return true;
+      case "report":
+      case "signaler":
+        await reportSharedPersona(message, args, language);
+        return true;
+      case "takedown":
+      case "retirer":
+        await takedownSharedPersona(message, args.join(" "), language);
         return true;
       case "list":
         await listPersonas(message, language);

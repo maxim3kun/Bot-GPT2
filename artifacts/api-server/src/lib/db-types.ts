@@ -138,6 +138,18 @@ export interface AiPersonaUserLearning {
   updatedAt: string;
 }
 
+export interface AiPersonaSharedReport {
+  reporterId: string;
+  reason?: string;
+  createdAt: string;
+}
+
+export interface AiPersonaShared {
+  publishedAt: string;
+  tone?: string;
+  reports?: AiPersonaSharedReport[];
+}
+
 export interface AiPersonaRecord {
   id: string;
   ttsVoiceId?: string;
@@ -150,6 +162,7 @@ export interface AiPersonaRecord {
   visualDescription?: string;
   visualSeed?: number;
   visibility: AiPersonaVisibility;
+  shared?: AiPersonaShared;
   avatarConsent: boolean;
   generatedAvatarBase64?: string;
   customAvatarBase64?: string;
@@ -176,7 +189,10 @@ export interface AiPersonaSessionRecord {
   pendingDraft?: {
     name: string;
     description: string;
-    waitingFor: "name" | "description";
+    waitingFor: "name" | "description" | "tone" | "avatar" | "preview";
+    tone?: string;
+    avatarUrl?: string;
+    guided?: boolean;
   };
 }
 
@@ -204,6 +220,9 @@ export interface AiPersonaDoc {
   guildKey: string | null;
   guildKeys?: string[];
   visibility: AiPersonaVisibility;
+  /** Non-sensitive index marker: true only when the creator opted in to the cross-server gallery. */
+  sharedPublished?: boolean;
+  sharedPublishedAt?: Date | null;
   encryptedData: string;
   updatedAt: Date;
 }

@@ -118,8 +118,21 @@ export async function createPersona(
   args: string[],
   openai: OpenAI | null,
   language: UserLang,
-  options: { allowPrivateInServer?: boolean; autoActivate?: boolean } = {},
+  options: {
+    allowPrivateInServer?: boolean; autoActivate?: boolean; tone?: string; avatarUrl?: string;
+  } = {},
 ): Promise<AiPersonaRecord | null> {
+  if (!args.join(" ").trim()) {
+    if (!await requireConsent(message, language)) return null;
+    const pendingDraft = { name: "", description: "", waitingFor: "name" as const, guided: true };
+    await persistPersonaSession({
+      userId: message.author.id, guildId: message.guildId, activePersonaId: null, pendingDraft,
+    });
+    await safeReply(message, localized(language,
+      "🎭 Création guidée, étape 1/4 : quel nom veux-tu donner à ton persona ? Réponds simplement par le nom. Dis `annule` pour arrêter.",
+      "🎭 Guided creation, step 1/4: what name should your persona have? Just reply with the name. Say `cancel` to stop."));
+    return null;
+  }
   const parsed = parseCreation(args);
   if (!parsed || parsed.name.length < 2 || parsed.description.length < 8) {
     await safeReply(message, localized(
@@ -178,7 +191,11 @@ export async function createPersona(
     return null;
   }
 
-  const generated = await generatePersonaContent(parsed.name, parsed.description, openai);
+  const generated = await generatePersonaContent(
+    parsed.name,
+    options.tone ? `${parsed.description}\nPreferred tone: ${options.tone}` : parsed.description,
+    openai,
+  );
   if (!generated) {
     await safeReply(message, localized(
       language,
@@ -211,6 +228,27 @@ export async function createPersona(
     updatedAt: now,
   };
   await saveAiPersona(persona);
+  if (options.avatarUrl) {
+    try {
+      const response = await fetch(options.avatarUrl, { signal: AbortSignal.timeout(15_000) });
+      if (response.ok) {
+        const source = Buffer.from(await response.arrayBuffer());
+        if (source.length > 0 && source.length <= 8 * 1024 * 1024) {
+          const sharp = (await import("sharp")).default;
+          const compressed = await sharp(source, { limitInputPixels: 16_777_216, failOn: "warning" })
+            .rotate().resize(256, 256, { fit: "cover" }).flatten({ background: "#ffffff" })
+            .jpeg({ quality: 68, mozjpeg: true }).toBuffer();
+          if (compressed.length <= 250 * 1024) {
+            persona.customAvatarBase64 = compressed.toString("base64");
+            persona.avatarImageOptimized = true;
+            await saveAiPersona(persona);
+          }
+        }
+      }
+    } catch (error) {
+      logger.warn({ error, personaId: persona.id }, "Could not apply guided persona avatar");
+    }
+  }
   if (options.autoActivate) {
     await persistPersonaSession({
       userId: message.author.id,

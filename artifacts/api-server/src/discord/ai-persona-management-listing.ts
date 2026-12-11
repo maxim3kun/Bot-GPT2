@@ -159,7 +159,7 @@ export async function listPersonas(message: Message, language: UserLang): Promis
           return;
         }
         const current = await loadPersonaSession(message.author.id, message.guildId);
-        const pendingDraft = { name: "", description: "", waitingFor: "name" as const };
+        const pendingDraft = { name: "", description: "", waitingFor: "name" as const, guided: true };
         await persistPersonaSession({
           userId: message.author.id,
           guildId: message.guildId,

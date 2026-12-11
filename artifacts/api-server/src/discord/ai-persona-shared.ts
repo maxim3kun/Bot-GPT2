@@ -1,0 +1,237 @@
+import { randomUUID } from "node:crypto";
+import {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder,
+  type Message,
+} from "discord.js";
+import {
+  getAiPersona, getSharedAiPersona, listAiPersonasOwnedBy, listSharedAiPersonas, saveAiPersona,
+  type AiPersonaRecord,
+} from "../lib/db.js";
+import { logger } from "../lib/logger.js";
+import { stablePersonaImageSeed } from "./persona-image-provider.js";
+import type { UserLang } from "./user-lang-store.js";
+import {
+  MAX_PERSONAS_PER_USER, escapeMarkdown, findOwnedPersona, isDiscordApplicationOwner,
+  localized, resolvePersona, safeName, safeReply, shortId,
+} from "./ai-persona-core.js";
+import {
+  buildAdoptedPersona, galleryPage, publishPersonaRecord, reportPersonaRecord, unpublishPersonaRecord,
+} from "./ai-persona-shared-policy.js";
+
+const GALLERY_PER_PAGE = 5;
+
+async function resolveShared(selector: string): Promise<AiPersonaRecord | null> {
+  const personas = await listSharedAiPersonas(200);
+  return resolvePersona(personas, selector);
+}
+
+export async function publishPersona(message: Message, selector: string, language: UserLang): Promise<void> {
+  const persona = await findOwnedPersona(message, selector);
+  if (!persona) {
+    await safeReply(message, localized(language,
+      "Persona introuvable ou tu n’en es pas le créateur. Utilise `!persona publish <nom ou id>`.",
+      "Persona not found or you are not its creator. Use `!persona publish <name or id>`."));
+    return;
+  }
+  if (persona.shared?.publishedAt) {
+    await safeReply(message, localized(language,
+      `🌍 **${escapeMarkdown(persona.name)}** est déjà dans la galerie partagée. ID : \`${shortId(persona.id)}\`.`,
+      `🌍 **${escapeMarkdown(persona.name)}** is already in the shared gallery. ID: \`${shortId(persona.id)}\`.`));
+    return;
+  }
+  await saveAiPersona(publishPersonaRecord(persona, new Date().toISOString()));
+  await safeReply(message, localized(language,
+    `🌍 **${escapeMarkdown(persona.name)}** est publié dans la galerie partagée entre serveurs. Les autres peuvent l’adopter avec \`!persona adopt ${shortId(persona.id)}\` ; seule sa fiche créative est copiée, jamais sa mémoire ni tes données. Retire-le avec \`!persona unpublish ${persona.name}\`.`,
+    `🌍 **${escapeMarkdown(persona.name)}** is published in the cross-server gallery. Others can adopt it with \`!persona adopt ${shortId(persona.id)}\`; only its creative profile is copied, never its memory or your data. Remove it with \`!persona unpublish ${persona.name}\`.`));
+}
+
+export async function unpublishPersona(message: Message, selector: string, language: UserLang): Promise<void> {
+  const persona = await findOwnedPersona(message, selector);
+  if (!persona) {
+    await safeReply(message, localized(language,
+      "Persona introuvable ou tu n’en es pas le créateur.",
+      "Persona not found or you are not its creator."));
+    return;
+  }
+  if (!persona.shared?.publishedAt) {
+    await safeReply(message, localized(language,
+      `**${escapeMarkdown(persona.name)}** n’est pas dans la galerie partagée.`,
+      `**${escapeMarkdown(persona.name)}** is not in the shared gallery.`));
+    return;
+  }
+  await saveAiPersona(unpublishPersonaRecord(persona, new Date().toISOString()));
+  await safeReply(message, localized(language,
+    `✅ **${escapeMarkdown(persona.name)}** a été retiré de la galerie. Ton persona et les copies déjà adoptées restent inchangés.`,
+    `✅ **${escapeMarkdown(persona.name)}** was removed from the gallery. Your persona and already-adopted copies are unchanged.`));
+}
+
+export async function adoptPersona(message: Message, selector: string, language: UserLang): Promise<void> {
+  if (!message.guildId) {
+    await safeReply(message, localized(language,
+      "Adopte un persona dans le serveur où il sera visible : `!persona adopt <id>` dans un serveur.",
+      "Adopt a persona in the server where it will be visible: run `!persona adopt <id>` in a server."));
+    return;
+  }
+  const source = await resolveShared(selector);
+  if (!source) {
+    await safeReply(message, localized(language,
+      "Ce persona n’est pas (ou plus) dans la galerie partagée. Parcours-la avec `!persona gallery`.",
+      "That persona is not (or no longer) in the shared gallery. Browse it with `!persona gallery`."));
+    return;
+  }
+  const owned = await listAiPersonasOwnedBy(message.author.id);
+  if (owned.length >= MAX_PERSONAS_PER_USER) {
+    await safeReply(message, localized(language,
+      `Tu as déjà atteint la limite de ${MAX_PERSONAS_PER_USER} personas. Supprime-en un avant d’en adopter un autre.`,
+      `You already have the limit of ${MAX_PERSONAS_PER_USER} personas. Delete one before adopting another.`));
+    return;
+  }
+  if (owned.some((persona) => persona.name.toLowerCase() === source.name.toLowerCase())) {
+    await safeReply(message, localized(language,
+      "Tu as déjà un persona avec ce nom, l’adoption est annulée pour éviter les doublons.",
+      "You already have a persona with that name, so adoption was cancelled to avoid duplicates."));
+    return;
+  }
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  const adopted = buildAdoptedPersona(source, message.author.id, message.guildId, id, now, stablePersonaImageSeed(id));
+  await saveAiPersona(adopted);
+  await safeReply(message, localized(language,
+    `✅ **${escapeMarkdown(adopted.name)}** adopté dans ce serveur, sans mémoire ni données du créateur. Active-le avec \`!persona start ${adopted.name}\`.`,
+    `✅ **${escapeMarkdown(adopted.name)}** adopted into this server, with none of the creator's memory or data. Activate it with \`!persona start ${adopted.name}\`.`));
+}
+
+export async function reportSharedPersona(message: Message, args: string[], language: UserLang): Promise<void> {
+  const selector = args[0] ?? "";
+  const source = await resolveShared(selector);
+  if (!source) {
+    await safeReply(message, localized(language,
+      "Ce persona n’est pas dans la galerie partagée. Utilise `!persona report <id> [raison]`.",
+      "That persona is not in the shared gallery. Use `!persona report <id> [reason]`."));
+    return;
+  }
+  const { persona, added } = reportPersonaRecord(source, message.author.id, args.slice(1).join(" "), new Date().toISOString());
+  if (added) await saveAiPersona(persona);
+  await safeReply(message, localized(language,
+    added ? "✅ Signalement enregistré. Merci, le propriétaire du bot pourra retirer ce persona de la galerie."
+      : "Tu as déjà signalé ce persona, ton signalement est déjà compté.",
+    added ? "✅ Report recorded. Thank you; the bot owner can remove this persona from the gallery."
+      : "You already reported this persona, so your report is already counted."));
+}
+
+export async function takedownSharedPersona(message: Message, selector: string, language: UserLang): Promise<void> {
+  if (!await isDiscordApplicationOwner(message)) {
+    await safeReply(message, localized(language,
+      "Seul le propriétaire du bot peut retirer un persona de la galerie.",
+      "Only the bot owner can remove a persona from the gallery."));
+    return;
+  }
+  const source = await resolveShared(selector) ?? await getAiPersona(selector.trim());
+  if (!source?.shared?.publishedAt) {
+    await safeReply(message, localized(language,
+      "Ce persona n’est pas dans la galerie partagée.",
+      "That persona is not in the shared gallery."));
+    return;
+  }
+  await saveAiPersona(unpublishPersonaRecord(source, new Date().toISOString()));
+  await safeReply(message, localized(language,
+    `✅ **${escapeMarkdown(source.name)}** retiré de la galerie (le persona original n’est pas supprimé).`,
+    `✅ **${escapeMarkdown(source.name)}** removed from the gallery (the original persona is not deleted).`));
+}
+
+function galleryPayload(personas: AiPersonaRecord[], page: number, language: UserLang, ownerId: string, messageId: string) {
+  const view = galleryPage(personas, page, GALLERY_PER_PAGE);
+  const embed = new EmbedBuilder()
+    .setColor(0x8b5cf6)
+    .setTitle(localized(language, "🌍 Galerie de personas partagés", "🌍 Shared persona gallery"))
+    .setDescription(personas.length
+      ? localized(language,
+        "Des personas publiés volontairement par leurs créateurs. Adopter copie seulement la fiche créative, jamais la mémoire.",
+        "Personas voluntarily published by their creators. Adopting copies only the creative profile, never memory.")
+      : localized(language,
+        "La galerie est vide pour le moment. Publie le tien avec `!persona publish <nom>`.",
+        "The gallery is empty for now. Publish yours with `!persona publish <name>`."))
+    .addFields(view.items.map((persona) => ({
+      name: `${escapeMarkdown(persona.name)} · \`${shortId(persona.id)}\`${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}`.slice(0, 256),
+      value: persona.description.replace(/\s+/g, " ").trim().slice(0, 220)
+        || localized(language, "Aucune description fournie.", "No description provided."),
+    })))
+    .setFooter({ text: localized(language,
+      `Page ${view.page + 1}/${view.pageCount} · ${personas.length} persona(s) · !persona adopt <id>`,
+      `Page ${view.page + 1}/${view.pageCount} · ${personas.length} persona(s) · !persona adopt <id>`) });
+  const components: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[] = [];
+  if (view.items.length) {
+    components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`persona_gallery:select:${ownerId}:${messageId}:${view.page}`)
+        .setPlaceholder(localized(language, "Choisir un persona de cette page", "Pick a persona on this page"))
+        .addOptions(view.items.map((persona) => ({
+          label: safeName(persona.name).slice(0, 100),
+          value: persona.id,
+          description: persona.description.replace(/\s+/g, " ").trim().slice(0, 100) || shortId(persona.id),
+        }))),
+    ));
+  }
+  components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`persona_gallery:prev:${ownerId}:${messageId}:${view.page}`)
+      .setLabel(localized(language, "Précédent", "Previous")).setStyle(ButtonStyle.Secondary)
+      .setDisabled(view.page <= 0),
+    new ButtonBuilder().setCustomId(`persona_gallery:next:${ownerId}:${messageId}:${view.page}`)
+      .setLabel(localized(language, "Suivant", "Next")).setStyle(ButtonStyle.Secondary)
+      .setDisabled(view.page >= view.pageCount - 1),
+  ));
+  return { embeds: [embed], components, allowedMentions: { parse: [] as never[] } };
+}
+
+export async function showPersonaGallery(message: Message, language: UserLang): Promise<void> {
+  let personas = await listSharedAiPersonas(200);
+  let page = 0;
+  let selectedId: string | null = null;
+  const reply = await message.reply(galleryPayload(personas, page, language, message.author.id, message.id));
+  const collector = reply.createMessageComponentCollector({
+    time: 5 * 60_000,
+    filter: (interaction) => interaction.customId.startsWith("persona_gallery:")
+      && interaction.customId.includes(`:${message.author.id}:${message.id}:`),
+  });
+  collector.on("collect", async (interaction) => {
+    try {
+      if (interaction.user.id !== message.author.id) {
+        await interaction.reply({
+          content: localized(language, "Cette galerie appartient à une autre personne, ouvre la tienne avec `!persona gallery`.",
+            "This gallery belongs to someone else; open yours with `!persona gallery`."),
+          ephemeral: true,
+        });
+        return;
+      }
+      const [, action] = interaction.customId.split(":");
+      personas = await listSharedAiPersonas(200);
+      if (action === "prev") page -= 1;
+      if (action === "next") page += 1;
+      if (action === "select" && interaction.isStringSelectMenu()) {
+        selectedId = interaction.values[0] ?? null;
+        const selected = selectedId ? await getSharedAiPersona(selectedId) : null;
+        await interaction.reply({
+          content: selected
+            ? localized(language,
+              `🎭 **${escapeMarkdown(selected.name)}** (\`${shortId(selected.id)}\`)\n${selected.description.slice(0, 600)}\n\nAdopte-le dans ce serveur avec \`!persona adopt ${shortId(selected.id)}\`, ou signale-le avec \`!persona report ${shortId(selected.id)}\`.`,
+              `🎭 **${escapeMarkdown(selected.name)}** (\`${shortId(selected.id)}\`)\n${selected.description.slice(0, 600)}\n\nAdopt it into this server with \`!persona adopt ${shortId(selected.id)}\`, or report it with \`!persona report ${shortId(selected.id)}\`.`)
+            : localized(language, "Ce persona n’est plus dans la galerie.", "That persona is no longer in the gallery."),
+          ephemeral: true,
+          allowedMentions: { parse: [] },
+        });
+        return;
+      }
+      page = galleryPage(personas, page, GALLERY_PER_PAGE).page;
+      await interaction.update(galleryPayload(personas, page, language, message.author.id, message.id));
+    } catch (error) {
+      logger.warn({ error }, "Could not update persona gallery");
+      const errorReply = {
+        content: localized(language, "Impossible d’actualiser la galerie pour le moment.", "Could not refresh the gallery right now."),
+        ephemeral: true,
+      };
+      if (interaction.deferred || interaction.replied) await interaction.followUp(errorReply).catch(() => null);
+      else await interaction.reply(errorReply).catch(() => null);
+    }
+  });
+  collector.on("end", () => { void reply.edit({ components: [] }).catch(() => null); });
+}

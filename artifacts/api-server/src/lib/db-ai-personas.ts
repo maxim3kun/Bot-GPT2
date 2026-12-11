@@ -55,6 +55,24 @@ export async function listVisibleAiPersonas(
     .filter((persona) => isAiPersonaVisibleToViewer(persona, guildId, userId));
 }
 
+/** Cross-server gallery: only personas whose creator explicitly opted in. */
+export async function listSharedAiPersonas(limit = 100): Promise<AiPersonaRecord[]> {
+  const collection = requireAiPersonaStorage();
+  const docs = await collection.find({ sharedPublished: true })
+    .sort({ sharedPublishedAt: -1 })
+    .limit(Math.max(1, Math.min(200, Math.floor(limit))))
+    .toArray();
+  return docs.map(decodeAiPersona).filter((persona) => Boolean(persona.shared?.publishedAt));
+}
+
+export async function getSharedAiPersona(id: string): Promise<AiPersonaRecord | null> {
+  const collection = requireAiPersonaStorage();
+  const doc = await collection.findOne({ _id: id, sharedPublished: true });
+  if (!doc) return null;
+  const persona = decodeAiPersona(doc);
+  return persona.shared?.publishedAt ? persona : null;
+}
+
 /**
  * Creates one shared Bully persona per server. Its stable server-derived id
  * uses MongoDB's unique _id constraint to make concurrent first activations safe.
@@ -202,6 +220,18 @@ export async function saveAiPersona(persona: AiPersonaRecord): Promise<void> {
     avatarCdnUrl: persona.avatarCdnUrl?.slice(0, 2_000),
     avatarCdnUpdatedAt: persona.avatarCdnUpdatedAt?.slice(0, 40),
     avatarImageOptimized: persona.avatarImageOptimized === true,
+    shared: persona.shared?.publishedAt ? {
+      publishedAt: persona.shared.publishedAt.slice(0, 40),
+      tone: persona.shared.tone?.trim().slice(0, 120) || undefined,
+      reports: (persona.shared.reports ?? [])
+        .filter((report) => report.reporterId)
+        .map((report) => ({
+          reporterId: report.reporterId.slice(0, 64),
+          reason: report.reason?.trim().slice(0, 300) || undefined,
+          createdAt: report.createdAt.slice(0, 40),
+        }))
+        .slice(-100),
+    } : undefined,
     recentReplyMessageIds: [...new Set(persona.recentReplyMessageIds ?? [])].slice(-300),
   };
   const updatedAt = new Date();
@@ -218,6 +248,8 @@ export async function saveAiPersona(persona: AiPersonaRecord): Promise<void> {
           ? (bounded.guildId ? [hashUserId(bounded.guildId)] : [])
           : bounded.authorizedGuildIds.map(hashUserId),
         visibility: bounded.visibility,
+        sharedPublished: Boolean(bounded.shared?.publishedAt),
+        sharedPublishedAt: bounded.shared?.publishedAt ? new Date(bounded.shared.publishedAt) : null,
         encryptedData: encrypt(JSON.stringify(bounded)),
         updatedAt,
       },
@@ -265,6 +297,9 @@ export async function saveAiPersonaSession(session: AiPersonaSessionRecord): Pro
         name: session.pendingDraft.name.trim().slice(0, 50),
         description: session.pendingDraft.description.trim().slice(0, 2_000),
         waitingFor: session.pendingDraft.waitingFor,
+        tone: session.pendingDraft.tone?.trim().slice(0, 120) || undefined,
+        avatarUrl: session.pendingDraft.avatarUrl?.slice(0, 2_000) || undefined,
+        guided: session.pendingDraft.guided === true,
       },
     } : {}),
   };

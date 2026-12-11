@@ -1,4 +1,5 @@
 import {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
   type Message,
 } from "discord.js";
 import {
@@ -53,7 +54,6 @@ import {
   parseGuidedPersonaDraft,
   parsePersonaStartRequest,
   persistPersonaSession,
-  personaDraftQuestion,
   safeName,
   safeReply,
 } from "./ai-persona-core.js";
@@ -62,8 +62,10 @@ import {
   listPersonas,
 } from "./ai-persona-management.js";
 import {
+  isImageAttachment,
   setPersonaAvatarFromAttachment,
 } from "./ai-persona-avatar.js";
+import { PERSONA_TONE_CHOICES, normalizePersonaTone } from "./ai-persona-shared-policy.js";
 import {
   respondWithPersona,
 } from "./ai-persona-respond.js";
@@ -84,17 +86,12 @@ export async function startGuidedPersona(
   if (!await requireConsent(message, language)) return;
 
   const draft = parseGuidedPersonaDraft(text);
-  if (draft.name.length >= 2 && hasUsefulPersonaDescription(draft.description)) {
-    await createPersona(message, [`${draft.name} | ${draft.description}`], openai, language, {
-      allowPrivateInServer: true,
-      autoActivate: true,
-    });
-    return;
-  }
   const pendingDraft = {
     name: draft.name.length >= 2 ? draft.name : "",
     description: draft.description,
-    waitingFor: draft.name.length >= 2 ? "description" as const : "name" as const,
+    waitingFor: draft.name.length < 2 ? "name" as const
+      : hasUsefulPersonaDescription(draft.description) ? "tone" as const : "description" as const,
+    guided: true,
   };
   await persistPersonaSession({
     userId: message.author.id,
@@ -102,7 +99,114 @@ export async function startGuidedPersona(
     activePersonaId: null,
     pendingDraft,
   });
-  await safeReply(message, personaDraftQuestion(pendingDraft, language));
+  await safeReply(message, guidedPersonaQuestion(pendingDraft, language));
+}
+
+export function guidedPersonaQuestion(
+  draft: NonNullable<AiPersonaSessionRecord["pendingDraft"]>,
+  language: UserLang,
+): string {
+  if (draft.waitingFor === "tone") {
+    const choices = PERSONA_TONE_CHOICES
+      .map((tone, index) => `${index + 1}. ${language === "fr" ? tone.fr : tone.en}`).join(" · ");
+    return localized(language,
+      `🎭 Étape 3/4 : quel ton pour **${draft.name}** ? ${choices}. Réponds par un numéro, un mot de la liste, ou ton propre ton en texte libre.`,
+      `🎭 Step 3/4: what tone for **${draft.name}**? ${choices}. Reply with a number, a listed word, or your own tone in free text.`);
+  }
+  if (draft.waitingFor === "avatar") {
+    return localized(language,
+      "🎭 Étape 4/4 : joins une image pour son avatar, ou réponds `passer` pour laisser l’avatar généré au premier usage.",
+      "🎭 Step 4/4: attach an image for its avatar, or reply `skip` to keep the avatar generated on first use.");
+  }
+  if (draft.waitingFor === "name") {
+    return localized(language,
+      "🎭 Étape 1/4 : quel nom veux-tu lui donner ? Réponds simplement par le nom, ou `annule` pour arrêter.",
+      "🎭 Step 1/4: what name should it have? Just reply with the name, or `cancel` to stop.");
+  }
+  return localized(language,
+    `🎭 Étape 2/4 : décris la personnalité de **${draft.name || "ton persona"}**, ses centres d’intérêt et son style, avec quelques détails concrets.`,
+    `🎭 Step 2/4: describe **${draft.name || "your persona"}**'s personality, interests, and style with a few concrete details.`);
+}
+
+async function sendPersonaPreview(
+  message: Message,
+  session: AiPersonaSessionRecord,
+  openai: OpenAI | null,
+  language: UserLang,
+): Promise<void> {
+  const draft = session.pendingDraft!;
+  const key = `persona_preview:${message.author.id}:${message.id}:`;
+  const embed = new EmbedBuilder()
+    .setColor(0x8b5cf6)
+    .setTitle(localized(language, `🎭 Aperçu de ${draft.name}`, `🎭 Preview of ${draft.name}`))
+    .setDescription(draft.description.slice(0, 1_000))
+    .addFields(
+      { name: localized(language, "Ton", "Tone"), value: draft.tone || localized(language, "Libre", "Free"), inline: true },
+      { name: "Avatar", value: draft.avatarUrl
+        ? localized(language, "Image jointe", "Attached image")
+        : localized(language, "Généré au premier usage", "Generated on first use"), inline: true },
+    )
+    .setFooter({ text: localized(language,
+      "Rien n’est enregistré tant que tu ne valides pas.",
+      "Nothing is saved until you confirm.") });
+  const row = (disabled = false) => new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`${key}validate`).setStyle(ButtonStyle.Success).setDisabled(disabled)
+      .setLabel(localized(language, "Valider", "Confirm")),
+    new ButtonBuilder().setCustomId(`${key}modify`).setStyle(ButtonStyle.Secondary).setDisabled(disabled)
+      .setLabel(localized(language, "Modifier", "Edit")),
+    new ButtonBuilder().setCustomId(`${key}cancel`).setStyle(ButtonStyle.Danger).setDisabled(disabled)
+      .setLabel(localized(language, "Annuler", "Cancel")),
+  );
+  const reply = await message.reply({ embeds: [embed], components: [row()], allowedMentions: { parse: [] } });
+  const collector = reply.createMessageComponentCollector({
+    time: 5 * 60_000,
+    filter: (interaction) => interaction.customId.startsWith(key),
+  });
+  collector.on("collect", async (interaction) => {
+    try {
+      if (interaction.user.id !== message.author.id) {
+        await interaction.reply({
+          content: localized(language, "Cet aperçu appartient à une autre personne.", "This preview belongs to someone else."),
+          ephemeral: true,
+        });
+        return;
+      }
+      const action = interaction.customId.slice(key.length);
+      collector.stop(action);
+      if (action === "cancel") {
+        await persistPersonaSession({ ...session, activePersonaId: null, pendingDraft: undefined });
+        await interaction.update({
+          content: localized(language, "Création du persona annulée, rien n’a été enregistré.", "Persona creation cancelled; nothing was saved."),
+          embeds: [], components: [],
+        });
+        return;
+      }
+      if (action === "modify") {
+        const nextDraft = { ...draft, waitingFor: "description" as const, description: "" };
+        await persistPersonaSession({ ...session, activePersonaId: null, pendingDraft: nextDraft });
+        await interaction.update({ content: guidedPersonaQuestion(nextDraft, language), embeds: [], components: [] });
+        return;
+      }
+      await interaction.deferUpdate();
+      const created = await createPersona(message, [`${draft.name} | ${draft.description}`], openai, language, {
+        allowPrivateInServer: true, autoActivate: true, tone: draft.tone, avatarUrl: draft.avatarUrl,
+      });
+      if (created) {
+        await persistPersonaSession({
+          userId: message.author.id, guildId: message.guildId,
+          activePersonaId: created.id, lastPersonaId: created.id, pendingDraft: undefined,
+        });
+        await reply.edit({ components: [] }).catch(() => null);
+      } else {
+        await reply.edit({ components: [row()] }).catch(() => null);
+      }
+    } catch (error) {
+      logger.warn({ error }, "Could not finish guided persona preview");
+    }
+  });
+  collector.on("end", (_collected, reason) => {
+    if (reason === "time") void reply.edit({ components: [row(true)] }).catch(() => null);
+  });
 }
 
 export async function continueGuidedPersona(
@@ -112,35 +216,44 @@ export async function continueGuidedPersona(
   openai: OpenAI | null,
   language: UserLang,
 ): Promise<void> {
-  const draft = session.pendingDraft!;
+  const draft = { ...session.pendingDraft! };
   if (isPersonaDraftCancel(text)) {
     await persistPersonaSession({ ...session, activePersonaId: null, pendingDraft: undefined });
     await safeReply(message, localized(language, "Création du persona annulée.", "Persona creation cancelled."));
     return;
   }
-
+  if (draft.waitingFor === "preview") {
+    await sendPersonaPreview(message, { ...session, pendingDraft: draft }, openai, language);
+    return;
+  }
   if (draft.waitingFor === "name") {
     const parts = text.split("|");
     draft.name = safeName(parts[0] ?? "");
     if (parts.length > 1) draft.description = [draft.description, parts.slice(1).join(" | ")].filter(Boolean).join(" ").slice(0, 2_000);
-  } else {
+    draft.waitingFor = draft.name.length < 2 ? "name"
+      : hasUsefulPersonaDescription(draft.description) ? "tone" : "description";
+  } else if (draft.waitingFor === "description") {
     draft.description = [draft.description, text].filter(Boolean).join(" ").slice(0, 2_000);
+    draft.waitingFor = hasUsefulPersonaDescription(draft.description) ? "tone" : "description";
+  } else if (draft.waitingFor === "tone") {
+    draft.tone = normalizePersonaTone(text);
+    draft.waitingFor = "avatar";
+  } else if (draft.waitingFor === "avatar") {
+    const attachment = message.attachments.find(isImageAttachment);
+    if (attachment) draft.avatarUrl = attachment.url;
+    else if (!/^(passer|skip|non|no|aucun|none)$/i.test(text.trim())) {
+      await safeReply(message, guidedPersonaQuestion(draft, language));
+      return;
+    }
+    draft.waitingFor = "preview";
   }
-  draft.waitingFor = draft.name.length >= 2 ? "description" : "name";
-
-  if (draft.name.length < 2 || !hasUsefulPersonaDescription(draft.description)) {
-    await persistPersonaSession({ ...session, activePersonaId: null, pendingDraft: draft });
-    await safeReply(message, personaDraftQuestion(draft, language));
+  const nextSession = { ...session, activePersonaId: null, pendingDraft: draft };
+  await persistPersonaSession(nextSession);
+  if (draft.waitingFor === "preview") {
+    await sendPersonaPreview(message, nextSession, openai, language);
     return;
   }
-  if (!openai) {
-    await safeReply(message, localized(language, "Les fonctions IA ne sont pas configurées.", "AI features are not configured."));
-    return;
-  }
-  await createPersona(message, [`${draft.name} | ${draft.description}`], openai, language, {
-    allowPrivateInServer: true,
-    autoActivate: true,
-  });
+  await safeReply(message, guidedPersonaQuestion(draft, language));
 }
 
 export async function activatePersona(

@@ -24,7 +24,7 @@ export function buildPersonaHelp(language: UserLang, page = 0, prefix = "!") {
         { name: "Lui parler", value: `${cmd("Azumi | Coucou !")}\nUtilise son nom ou son identifiant.` },
         { name: "Modifier", value: `${cmd("edit Azumi | Une amie calme et drôle.")}\nSeule sa description change.` },
         { name: "Choisir ou arrêter", value: `${cmd("list")} pour choisir · ${cmd("start Azumi")} pour activer · ${cmd("stop")} pour arrêter.\nLa liste affiche aussi un bouton d’arrêt.` },
-        { name: "Création guidée", value: "Mentionne le bot avec « crée un persona » et réponds à ses questions. « Annule » arrête." },
+        { name: "Création guidée", value: `${cmd("create")} sans argument : nom → personnalité → ton → avatar optionnel → aperçu à valider. Mentionne aussi le bot avec « crée un persona ». « Annule » arrête.` },
       ],
     },
     {
@@ -33,7 +33,7 @@ export function buildPersonaHelp(language: UserLang, page = 0, prefix = "!") {
       fields: [
         { name: "Reprendre", value: `${cmd("start")} reprend ton dernier persona. ${cmd("stop")} l’arrête.` },
         { name: "Voir la fiche", value: `${cmd("show <nom ou id>")} affiche les détails en privé.` },
-        { name: "Partager", value: `${cmd("create public | Azumi | Une guide curieuse.")}\nVisible dans ce serveur; chacun l’active pour soi.` },
+        { name: "Partager", value: `${cmd("create public | Azumi | Une guide curieuse.")} visible dans ce serveur. Galerie entre serveurs : ${cmd("publish Azumi")} (opt-in) · ${cmd("gallery")} · ${cmd("adopt <id>")} sans sa mémoire · ${cmd("unpublish Azumi")} · ${cmd("report <id>")}.` },
         { name: "Serveur de Maxime", value: `${cmd("Maxime")} autorise le persona du créateur dans ce serveur; chacun peut ensuite l’activer avec la même commande. Seul son créateur peut retirer l’accès avec ${cmd("Maxime off")}.` },
         { name: "Persona Bully", value: `${cmd("bully")} l’active pour toi seul. Il ne vise ni les autres ni les caractéristiques sensibles, et ne change pas les rappels de quêtes. ${cmd("stop")} l’arrête.` },
       ],
@@ -68,7 +68,7 @@ export function buildPersonaHelp(language: UserLang, page = 0, prefix = "!") {
         { name: "Chat", value: `${cmd("Azumi | Hi!")}\nUse its name or ID.` },
         { name: "Edit", value: `${cmd("edit Azumi | A calm, funny friend.")}\nOnly its description changes.` },
         { name: "Choose or stop", value: `${cmd("list")} to choose · ${cmd("start Azumi")} to activate · ${cmd("stop")} to stop.\nThe list also has a stop button.` },
-        { name: "Guided setup", value: "Mention the bot with “create a persona” and answer its prompts. Say “cancel” to stop." },
+        { name: "Guided setup", value: `${cmd("create")} with no argument: name → personality → tone → optional avatar → preview to confirm. You can also mention the bot with “create a persona”. Say “cancel” to stop.` },
       ],
     },
     {
@@ -77,7 +77,7 @@ export function buildPersonaHelp(language: UserLang, page = 0, prefix = "!") {
       fields: [
         { name: "Resume", value: `${cmd("start")} resumes your last persona. Use ${cmd("stop")} to stop it.` },
         { name: "View details", value: `${cmd("show <name or id>")} sends the profile privately.` },
-        { name: "Share", value: `${cmd("create public | Azumi | A curious guide.")}\nVisible in this server; each member activates it for themselves.` },
+        { name: "Share", value: `${cmd("create public | Azumi | A curious guide.")} visible in this server. Cross-server gallery: ${cmd("publish Azumi")} (opt-in) · ${cmd("gallery")} · ${cmd("adopt <id>")} without its memory · ${cmd("unpublish Azumi")} · ${cmd("report <id>")}.` },
         { name: "Maxime's server access", value: `${cmd("Maxime")} lets its creator enable the persona in this server; anyone can then activate it with the same command. Only the creator can remove access with ${cmd("Maxime off")}.` },
         { name: "Bully persona", value: `${cmd("bully")} targets only you, never other members or sensitive traits or quest reminders. Use ${cmd("stop")} to turn it off.` },
       ],
