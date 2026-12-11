@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MessageFlags } from "discord.js";
+import { readFileSync } from "node:fs";
 import {
   acknowledgeInteractionError,
   guardButtonInteraction,
@@ -83,4 +84,15 @@ test("safeAutocompleteRespond swallows expired-interaction failures", async () =
     { respond: async () => { throw new Error("Unknown interaction (10062)"); } },
     [],
   );
+});
+
+test("autocomplete and chart modal route failures through the safe acknowledgement", () => {
+  const autocomplete = readFileSync("src/discord/interaction-autocomplete.ts", "utf8");
+  assert.equal(autocomplete.includes("interaction.respond("), false);
+  assert.ok(autocomplete.includes("safeAutocompleteRespond(interaction, [])"));
+  const modal = readFileSync("src/discord/interaction-chart-modal.ts", "utf8");
+  // Server language must count for modal errors, not only the user override.
+  assert.ok(modal.includes("getEffectiveLanguage(interaction.guildId, interaction.user.id)"));
+  assert.equal(modal.includes("getEffectiveLanguage(null,"), false);
+  assert.ok(modal.includes("acknowledgeInteractionError(interaction, french)"));
 });

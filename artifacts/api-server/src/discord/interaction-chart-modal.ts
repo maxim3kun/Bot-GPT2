@@ -3,6 +3,7 @@ import { logger } from "../lib/logger";
 import { getEffectiveLanguage } from "./effective-language.js";
 import { submitResearchChartInput } from "./research-chart-input.js";
 import { registerChart } from "./ai-chart-context.js";
+import { acknowledgeInteractionError } from "./interaction-error-reply.js";
 
 // Research-chart input modal submissions (ai_chart_input_submit:).
 // Extracted from interaction-handlers.ts without behaviour changes.
@@ -36,13 +37,20 @@ client.on("interactionCreate", async (interaction) => {
     });
   } catch (error) {
     logger.warn({ err: error }, "Custom research chart input failed");
-    await interaction.reply({
-      content: getEffectiveLanguage(null, interaction.user.id) === "fr"
-        ? "Je n’ai pas pu créer le graphique. Vérifie les valeurs et réessaie."
-        : "I couldn't create that chart. Check the values and try again.",
-      ...(interaction.guildId ? { ephemeral: true } : {}),
-      allowedMentions: { parse: [] },
-    }).catch(() => null);
+    // Guild language counts too (null here ignored the server setting),
+    // and the acknowledgement must survive an already-answered submit.
+    const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
+    if (interaction.replied || interaction.deferred) {
+      await acknowledgeInteractionError(interaction, french);
+    } else {
+      await interaction.reply({
+        content: french
+          ? "Je n’ai pas pu créer le graphique. Vérifie les valeurs et réessaie."
+          : "I couldn't create that chart. Check the values and try again.",
+        ...(interaction.guildId ? { ephemeral: true } : {}),
+        allowedMentions: { parse: [] },
+      }).catch(() => null);
+    }
   }
 });
 }

@@ -1,6 +1,7 @@
-import { Client } from "discord.js";
+import { Client, type AutocompleteInteraction } from "discord.js";
 import { getMatchingArtists } from "./artist-cache";
 import { transportCityAutocomplete } from "./transport-menu.js";
+import { safeAutocompleteRespond } from "./interaction-error-reply.js";
 
 // Autocomplete for the /bus city option and the /youtube artist/song
 // options. Extracted from interaction-handlers.ts without behaviour changes.
@@ -16,10 +17,20 @@ const getAcPlay = async (): Promise<typeof import("play-dl")> => {
 
 client.on("interactionCreate", async (interaction) => {
   if (!interaction.isAutocomplete()) return;
+  try {
+    await handleAutocomplete(interaction);
+  } catch {
+    // getFocused() and friends can throw before any branch runs; an
+    // autocomplete interaction must still be answered (or expire quietly).
+    await safeAutocompleteRespond(interaction, []);
+  }
+});
+
+async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
   if (interaction.commandName === "bus") {
     const focused = interaction.options.getFocused(true);
     if (focused.name !== "ville" || typeof focused.value !== "string" || focused.value.trim().length < 3) {
-      await interaction.respond([]);
+      await safeAutocompleteRespond(interaction, []);
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,9 +42,9 @@ client.on("interactionCreate", async (interaction) => {
           timer.unref();
         }),
       ]);
-      await interaction.respond(suggestions);
+      await safeAutocompleteRespond(interaction, suggestions);
     } catch {
-      await interaction.respond([]);
+      await safeAutocompleteRespond(interaction, []);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -45,11 +56,11 @@ client.on("interactionCreate", async (interaction) => {
   try {
     if (focused.name === "artist") {
       const query = focused.value.trim();
-      if (!query) { await interaction.respond([]); return; }
+      if (!query) { await safeAutocompleteRespond(interaction, []); return; }
 
       // 1. Pull from local artist cache
       const cached = getMatchingArtists(query, 15).map(a => ({ name: a, value: a }));
-      if (cached.length >= 20) { await interaction.respond(cached.slice(0, 25)); return; }
+      if (cached.length >= 20) { await safeAutocompleteRespond(interaction, cached.slice(0, 25)); return; }
 
       // 2. Supplement with YouTube channel names via play-dl
       try {
@@ -70,9 +81,9 @@ client.on("interactionCreate", async (interaction) => {
         for (const ch of channels) {
           if (!all.find(a => a.value.toLowerCase() === ch.toLowerCase())) all.push({ name: ch, value: ch });
         }
-        await interaction.respond(all.slice(0, 25));
+        await safeAutocompleteRespond(interaction, all.slice(0, 25));
       } catch {
-        await interaction.respond(cached.slice(0, 25));
+        await safeAutocompleteRespond(interaction, cached.slice(0, 25));
       }
       return;
     }
@@ -81,7 +92,7 @@ client.on("interactionCreate", async (interaction) => {
       const artist = interaction.options.getString("artist") ?? "";
       const partial = focused.value.trim();
       const searchQ = [artist, partial].filter(Boolean).join(" ");
-      if (!searchQ) { await interaction.respond([]); return; }
+      if (!searchQ) { await safeAutocompleteRespond(interaction, []); return; }
       try {
         const play = await getAcPlay();
         const results = await Promise.race([
@@ -92,16 +103,16 @@ client.on("interactionCreate", async (interaction) => {
           .filter((r: any) => r?.url && r?.title)
           .map((r: any) => ({ name: (r.title as string).slice(0, 100), value: r.url as string }))
           .slice(0, 25);
-        await interaction.respond(choices);
+        await safeAutocompleteRespond(interaction, choices);
       } catch {
-        await interaction.respond([]);
+        await safeAutocompleteRespond(interaction, []);
       }
       return;
     }
 
-    await interaction.respond([]);
+    await safeAutocompleteRespond(interaction, []);
   } catch {
-    await interaction.respond([]).catch(() => null);
+    await safeAutocompleteRespond(interaction, []);
   }
-});
+}
 }
