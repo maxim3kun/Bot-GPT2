@@ -34,6 +34,8 @@ import {
   casinoChallengeIncompleteReply,
   casinoChallengeRewardReply,
 } from "../src/discord/casino-challenges.js";
+import { casinoRouletteReply } from "../src/discord/casino-roulette.js";
+import { validateWager } from "../src/discord/casino-shared.js";
 
 function shopRole(options: {
   id?: string;
@@ -408,4 +410,17 @@ test("casino challenges list and claim replies are available in English", () => 
   // French remains the default for existing callers.
   assert.match(buildGameChallengesReply([status({}), status({})]), /Défis de jeu/);
   assert.match(casinoChallengeRewardReply(100, 700, false), /Défi terminé/);
+});
+
+test("roulette validation and state replies are available in English", () => {
+  assert.match(validateWager(0, false) ?? "", /wager must be a whole number between 1 and 5,000 coins/);
+  assert.equal(validateWager(100, false), null);
+  assert.match(casinoRouletteReply("unknownBet", false), /bet type isn't recognized/);
+  assert.match(casinoRouletteReply("numberRequired", false), /also provide `numero` between 0 and 36/);
+  assert.match(casinoRouletteReply("gameInProgress", false), /already have a game in progress/);
+  assert.match(casinoRouletteReply("alreadySettled", false), /already settled/);
+  assert.match(casinoRouletteReply("cancelled", false), /cancelled and its wager was refunded/);
+  // French remains the default for existing callers.
+  assert.match(validateWager(0) ?? "", /La mise doit être un nombre entier/);
+  assert.match(casinoRouletteReply("rejected"), /Mise refusée/);
 });

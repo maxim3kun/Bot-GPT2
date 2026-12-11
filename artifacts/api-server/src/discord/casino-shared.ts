@@ -1,10 +1,11 @@
 import type { CasinoGameDoc } from "../lib/db.js";
 import { MAX_GAME_WAGER } from "./game-economy-logic.js";
 
-export function validateWager(wager: number): string | null {
-  return Number.isSafeInteger(wager) && wager >= 1 && wager <= MAX_GAME_WAGER
-    ? null
-    : `La mise doit être un nombre entier entre 1 et ${MAX_GAME_WAGER.toLocaleString("fr-FR")} pièces.`;
+export function validateWager(wager: number, french = true): string | null {
+  if (Number.isSafeInteger(wager) && wager >= 1 && wager <= MAX_GAME_WAGER) return null;
+  return french
+    ? `La mise doit être un nombre entier entre 1 et ${MAX_GAME_WAGER.toLocaleString("fr-FR")} pièces.`
+    : `The wager must be a whole number between 1 and ${MAX_GAME_WAGER.toLocaleString("en-US")} coins.`;
 }
 
 export function makeBaseGame(
