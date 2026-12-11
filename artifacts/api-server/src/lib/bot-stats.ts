@@ -34,7 +34,7 @@ export function getUptimeSeconds(): number {
 // Optional alert thresholds (per session) are surfaced in !status and
 // /api/stats; they never stop a request.
 
-export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search" | "youtube" | "weather" | "nominatim";
+export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images" | "google-tts" | "web-search" | "youtube" | "weather" | "nominatim" | "dictionary";
 
 export interface UsageSnapshot {
   groqCalls: number;
@@ -55,6 +55,8 @@ export interface UsageSnapshot {
   weatherCalls: number;
   /** Successful Nominatim geocoding calls (cache hits excluded; 1 req/s policy). */
   nominatimCalls: number;
+  /** Successful Free Dictionary API calls (dictionaryapi.dev; 404/failures excluded). */
+  dictionaryCalls: number;
 }
 
 const usage: UsageSnapshot = {
@@ -70,6 +72,7 @@ const usage: UsageSnapshot = {
   youtubeResolutions: 0,
   weatherCalls: 0,
   nominatimCalls: 0,
+  dictionaryCalls: 0,
 };
 
 export type UsageRecorder = (delta: UsageSnapshot) => void;
@@ -91,7 +94,7 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
   const delta: UsageSnapshot = {
     groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
     sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-    googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0,
+    googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0, nominatimCalls: 0, dictionaryCalls: 0,
   };
   switch (provider) {
     case "groq": usage.groqCalls += amount; delta.groqCalls = amount; break;
@@ -114,6 +117,7 @@ export function recordUsage(provider: UsageProvider, units = 1): void {
     case "youtube": usage.youtubeResolutions += amount; delta.youtubeResolutions = amount; break;
     case "weather": usage.weatherCalls += amount; delta.weatherCalls = amount; break;
     case "nominatim": usage.nominatimCalls += amount; delta.nominatimCalls = amount; break;
+    case "dictionary": usage.dictionaryCalls += amount; delta.dictionaryCalls = amount; break;
   }
   try { usageRecorder?.(delta); } catch { /* counters only: never break callers */ }
 }
@@ -140,6 +144,7 @@ export function resetUsageCounters(): void {
   usage.youtubeResolutions = 0;
   usage.weatherCalls = 0;
   usage.nominatimCalls = 0;
+  usage.dictionaryCalls = 0;
 }
 
 export interface UsageThresholds {
@@ -153,6 +158,7 @@ export interface UsageThresholds {
   youtubeResolutions: number;
   weatherCalls: number;
   nominatimCalls: number;
+  dictionaryCalls: number;
 }
 
 /** Prudent per-session defaults; override via USAGE_ALERT_* (0 disables). */
@@ -167,6 +173,7 @@ export const DEFAULT_USAGE_THRESHOLDS: UsageThresholds = {
   youtubeResolutions: 2_000,
   weatherCalls: 500,
   nominatimCalls: 500,
+  dictionaryCalls: 500,
 };
 
 function parseThreshold(raw: string | undefined, fallback: number): number {
@@ -189,6 +196,7 @@ export function usageThresholdsFromEnv(
     youtubeResolutions: parseThreshold(env["USAGE_ALERT_YOUTUBE_RESOLUTIONS"], DEFAULT_USAGE_THRESHOLDS.youtubeResolutions),
     weatherCalls: parseThreshold(env["USAGE_ALERT_WEATHER_CALLS"], DEFAULT_USAGE_THRESHOLDS.weatherCalls),
     nominatimCalls: parseThreshold(env["USAGE_ALERT_NOMINATIM_CALLS"], DEFAULT_USAGE_THRESHOLDS.nominatimCalls),
+    dictionaryCalls: parseThreshold(env["USAGE_ALERT_DICTIONARY_CALLS"], DEFAULT_USAGE_THRESHOLDS.dictionaryCalls),
   };
 }
 
@@ -208,6 +216,7 @@ export function exceededUsageThresholds(
   if (thresholds.youtubeResolutions > 0 && snapshot.youtubeResolutions >= thresholds.youtubeResolutions) exceeded.push("YouTube");
   if (thresholds.weatherCalls > 0 && snapshot.weatherCalls >= thresholds.weatherCalls) exceeded.push("Météo");
   if (thresholds.nominatimCalls > 0 && snapshot.nominatimCalls >= thresholds.nominatimCalls) exceeded.push("Géocodage");
+  if (thresholds.dictionaryCalls > 0 && snapshot.dictionaryCalls >= thresholds.dictionaryCalls) exceeded.push("Dictionnaire");
   return exceeded;
 }
 
@@ -230,6 +239,7 @@ export const DEFAULT_MONTHLY_USAGE_THRESHOLDS: UsageThresholds = {
   youtubeResolutions: 20_000,
   weatherCalls: 5_000,
   nominatimCalls: 5_000,
+  dictionaryCalls: 5_000,
 };
 
 export function monthlyUsageThresholdsFromEnv(
@@ -246,6 +256,7 @@ export function monthlyUsageThresholdsFromEnv(
     youtubeResolutions: parseThreshold(env["USAGE_ALERT_MONTHLY_YOUTUBE_RESOLUTIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.youtubeResolutions),
     weatherCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_WEATHER_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.weatherCalls),
     nominatimCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_NOMINATIM_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.nominatimCalls),
+    dictionaryCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_DICTIONARY_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.dictionaryCalls),
   };
 }
 

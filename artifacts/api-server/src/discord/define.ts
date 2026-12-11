@@ -1,6 +1,7 @@
 import { EmbedBuilder } from "discord.js";
 import { logger } from "../lib/logger.js";
 import { fetchWithRetry } from "../lib/http-fetch.js";
+import { recordUsage } from "../lib/bot-stats.js";
 
 const LOCALE_STRINGS: Record<string, {
   notFound: string;
@@ -89,6 +90,7 @@ export async function handleDefine(
     if (!res.ok) throw new Error(`API ${res.status}`);
 
     const data = (await res.json()) as DictEntry[];
+    recordUsage("dictionary"); // API succeeded; 404/errors above never count
     const entry = data[0];
     if (!entry) { await reply(s.notFound); return; }
 
