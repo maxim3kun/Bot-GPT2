@@ -84,6 +84,7 @@ interface LiveVrmAvatarProps {
   mode: LiveAvatarModelMode;
   audioLevel: number;
   blinking: boolean;
+  onLoadedChange?: (loaded: boolean) => void;
 }
 
 type BoneName =
@@ -170,7 +171,7 @@ const MOTION_BONE_SOURCES: readonly [BoneName, string][] = [
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps) {
+export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: LiveVrmAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef(mode);
   const audioLevelRef = useRef(audioLevel);
@@ -196,9 +197,9 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
     try {
       renderer = new WebGLRenderer({
         alpha: true,
-        // MSAA at phone resolution is one of the main frame costs in the
-        // Discord webview; the lower pixel ratio below keeps edges clean.
-        antialias: !isPhone,
+        // MSAA on: without it phone contours alias badly (pixelated look).
+        // The scene is light (28k tris, static avatar) so it stays fluid.
+        antialias: true,
         stencil: false,
         powerPreference: 'high-performance',
       });
@@ -271,7 +272,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
     // 2.65 on phones rendered ~1.6M pixels per frame inside Discord and
     // was the main fluidity killer. 1.5 keeps the avatar crisp on a
     // phone-width canvas while cutting fragment work by ~3x.
-    const maxPixelRatio = isPhone ? (lowPowerDevice ? 1.25 : 1.5) : 1.75;
+    const maxPixelRatio = isPhone ? (lowPowerDevice ? 1.75 : 2) : 2;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     renderer.setClearColor(0xf1f0eb, 0);
     renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -311,6 +312,11 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
       scene.add(bedroom.group);
     };
 
+    // Portrait phones need the camera much farther back, otherwise the
+    // avatar is cropped (head/feet out of frame). Distance follows aspect.
+    const cameraDistance = () => avatarHeight * (
+      camera.aspect < 0.75 ? 3.1 : camera.aspect < 1 ? 2.55 : camera.aspect < 1.4 ? 2.05 : 1.65
+    );
     const resize = () => {
       const width = host.clientWidth;
       const height = host.clientHeight;
@@ -318,6 +324,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      if (vrm) camera.position.z = cameraDistance();
       if (vrm && Math.abs(camera.aspect - bedroomAspect) > 0.01) rebuildBedroom();
     };
     const resizeObserver = new ResizeObserver(resize);
@@ -397,8 +404,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
         );
         bedRouteLengthValue = roomRouteLength(bedRoutePoints);
 
-        camera.position.set(deskPositionX, height * 0.9, height * 1.65);
-        camera.lookAt(deskPositionX, height * 0.47, modelRoot.position.z);
+        camera.position.set(deskPositionX, height * 0.82, cameraDistance());
+        camera.lookAt(deskPositionX, height * 0.5, modelRoot.position.z);
         previousRouteX = deskPositionX;
         previousRouteZ = modelRoot.position.z;
         smoothedVelocityX = 0;
@@ -460,6 +467,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
         vrm.lookAt && (vrm.lookAt.target = gazeTarget);
         setError('');
         setLoaded(true);
+        onLoadedChange?.(true);
 
         const motionLoader = new GLTFLoader();
         motionLoader.load(
@@ -537,7 +545,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
     // Cap the frame rate: 30 fps on phones halves GPU/CPU work in the
     // Discord webview with no visible loss for this scene, and hidden
     // tabs render nothing at all.
-    const frameIntervalMs = isPhone ? 1000 / 30 : 1000 / 60;
+    const frameIntervalMs = isPhone ? 1000 / 45 : 1000 / 60;
     renderer.setAnimationLoop((time) => {
       if (document.visibilityState !== 'visible') return;
       if (lastFrame && time - lastFrame < frameIntervalMs) return;
@@ -565,12 +573,10 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
           modelRoot.position.z,
           previousRoutePoints,
         );
-        const activity = roomAutonomy.update(
-          delta,
-          document.visibilityState !== 'visible',
-          motionFactor > 0,
-          currentPositionProgress,
-        );
+        // Walking/autonomy disabled: the retargeted gait looked broken.
+        // The avatar stays in place with clean idle, breathing, blinking
+        // and speech gestures instead of a bad walk around the room.
+        const activity = roomAutonomy.update(delta, true, false, currentPositionProgress);
         if (activity.activity === 'walking-to-bed' && previousActivity !== 'walking-to-bed') {
           const start = { x: modelRoot.position.x, z: modelRoot.position.z };
           const bedApproach = {
@@ -728,7 +734,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
         const follow = bedPose ? 0.78 : 0.48;
         const cameraTargetX = deskPositionX + (cameraRoutePosition.x - deskPositionX) * follow
           + clamp(smoothedVelocityX * 0.045, -avatarHeight * 0.045, avatarHeight * 0.045);
-        const cameraTargetZ = avatarHeight * 1.65 + (cameraRoutePosition.z - deskPositionZ) * follow;
+        const cameraTargetZ = cameraDistance() + (cameraRoutePosition.z - deskPositionZ) * follow;
         camera.position.x = MathUtils.damp(camera.position.x, cameraTargetX, 1.9, delta);
         camera.position.z = MathUtils.damp(camera.position.z, cameraTargetZ, 1.9, delta);
         const lookTargetX = deskPositionX + (cameraRoutePosition.x - deskPositionX) * follow
@@ -736,7 +742,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
         const lookTargetZ = deskPositionZ + (cameraRoutePosition.z - deskPositionZ) * follow;
         cameraLookX = MathUtils.damp(cameraLookX, lookTargetX, 3.1, delta);
         cameraLookZ = MathUtils.damp(cameraLookZ, lookTargetZ, 3.1, delta);
-        camera.lookAt(cameraLookX, avatarHeight * (bedPose ? 0.38 : 0.47), cameraLookZ);
+        camera.lookAt(cameraLookX, avatarHeight * (bedPose ? 0.38 : 0.5), cameraLookZ);
 
         const deskHeading = Math.atan2(
           monitorPositionX - modelRoot.position.x,

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import {
   AudioLines,
   CircleHelp,
@@ -75,6 +75,7 @@ export function LiveAvatarCall({
   onSelectDevice,
   onDismissError,
 }: LiveAvatarCallProps) {
+  const [vrmLoaded, setVrmLoaded] = useState(false);
   const mode: AvatarMode = status === 'ready' || status === 'error' ? 'idle' : status;
   const currentLabel = starting ? 'Connexion au micro…' : modeLabel[status];
   const safeLevel = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
@@ -144,7 +145,7 @@ export function LiveAvatarCall({
           <div className={`live-avatar-scene live-avatar-scene--${mode}`} data-mode={mode}>
             <div className="live-avatar-aura" aria-hidden="true" />
             <div className="live-avatar-video" data-mode={mode}>
-              <div className="live-vrm-fallback" aria-hidden="true">
+              <div className={`live-vrm-fallback${vrmLoaded ? ' live-vrm-fallback--hidden' : ''}`} aria-hidden="true">
                 <AvatarCharacter mode={mode} audioLevel={safeLevel} accessibleLabel="Maxime" />
               </div>
               <Suspense fallback={null}>
@@ -152,6 +153,7 @@ export function LiveAvatarCall({
                   mode={mode === 'idle' ? 'ready' : mode}
                   audioLevel={safeLevel}
                   blinking={false}
+                  onLoadedChange={setVrmLoaded}
                 />
               </Suspense>
             </div>
