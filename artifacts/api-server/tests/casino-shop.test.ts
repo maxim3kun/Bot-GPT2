@@ -36,6 +36,7 @@ import {
 } from "../src/discord/casino-challenges.js";
 import { casinoRouletteReply } from "../src/discord/casino-roulette.js";
 import { validateWager } from "../src/discord/casino-shared.js";
+import { blackjackButtons, casinoBlackjackReply } from "../src/discord/casino-blackjack.js";
 
 function shopRole(options: {
   id?: string;
@@ -423,4 +424,20 @@ test("roulette validation and state replies are available in English", () => {
   // French remains the default for existing callers.
   assert.match(validateWager(0) ?? "", /La mise doit être un nombre entier/);
   assert.match(casinoRouletteReply("rejected"), /Mise refusée/);
+});
+
+test("blackjack buttons and state replies are available in English", () => {
+  const labels = blackjackButtons("game-1", false, false)[0]!.components
+    .map(button => (button.data as { label?: string }).label);
+  assert.deepEqual(labels, ["Hit", "Stand"]);
+  assert.match(casinoBlackjackReply("gameInProgress", false), /already have a game in progress/);
+  assert.match(casinoBlackjackReply("invalidAction", false), /Invalid blackjack action/);
+  assert.match(casinoBlackjackReply("notYours", false), /doesn't belong to you/);
+  assert.match(casinoBlackjackReply("expiredRefunded", false), /game expired\. Your wager was refunded/);
+  assert.match(casinoBlackjackReply("alreadyHandled", false), /already handled/);
+  // French remains the default for existing callers.
+  const frenchLabels = blackjackButtons("game-1")[0]!.components
+    .map(button => (button.data as { label?: string }).label);
+  assert.deepEqual(frenchLabels, ["Tirer", "Rester"]);
+  assert.match(casinoBlackjackReply("notActive"), /n’est plus active/);
 });

@@ -29,6 +29,58 @@ import {
   type PlayingCard,
 } from "./game-economy-logic.js";
 import { makeBaseGame, validateWager } from "./casino-shared.js";
+import { getEffectiveLanguage } from "./effective-language.js";
+
+export type CasinoBlackjackMessage =
+  | "gameInProgress" | "notSaved" | "cancelled" | "rejected" | "cannotResume"
+  | "invalidAction" | "notYours" | "staleButton" | "notActive"
+  | "expiredTitle" | "expiredRefunded" | "expiredChecking"
+  | "invalidSaved" | "alreadyHandled";
+
+const BLACKJACK_MESSAGES: Record<CasinoBlackjackMessage, { fr: string; en: string }> = {
+  gameInProgress: {
+    fr: "Tu as déjà une partie en cours. Termine-la avant d’en lancer une autre.",
+    en: "You already have a game in progress. Finish it before starting another.",
+  },
+  notSaved: {
+    fr: "La partie n’a pas pu être enregistrée. Aucune mise n’a été prélevée.",
+    en: "The game couldn't be saved. No wager was taken.",
+  },
+  cancelled: {
+    fr: "Cette partie a été annulée et sa mise a été rendue.",
+    en: "This game was cancelled and its wager was refunded.",
+  },
+  rejected: { fr: "Mise refusée : ton solde était insuffisant.", en: "Wager refused: your balance was insufficient." },
+  cannotResume: { fr: "Cette partie ne peut plus être reprise.", en: "This game can no longer be resumed." },
+  invalidAction: { fr: "Action de blackjack invalide.", en: "Invalid blackjack action." },
+  notYours: {
+    fr: "Cette partie n’existe plus ou ne t’appartient pas.",
+    en: "This game no longer exists or doesn't belong to you.",
+  },
+  staleButton: {
+    fr: "Ce bouton ne correspond plus à ta partie active.",
+    en: "This button no longer matches your active game.",
+  },
+  notActive: { fr: "Cette partie n’est plus active.", en: "This game is no longer active." },
+  expiredTitle: { fr: "🕒 Blackjack terminé", en: "🕒 Blackjack over" },
+  expiredRefunded: { fr: "La partie a expiré. Ta mise a été rendue.", en: "The game expired. Your wager was refunded." },
+  expiredChecking: {
+    fr: "La banque vérifie la partie et régularisera ton solde.",
+    en: "The bank is checking the game and will settle your balance.",
+  },
+  invalidSaved: {
+    fr: "La partie enregistrée est invalide. Contacte un administrateur.",
+    en: "The saved game is invalid. Please contact an admin.",
+  },
+  alreadyHandled: {
+    fr: "Cette action a déjà été traitée. Regarde l’état actuel de la partie.",
+    en: "This action was already handled. Check the game's current state.",
+  },
+};
+
+export function casinoBlackjackReply(message: CasinoBlackjackMessage, french = true): string {
+  return BLACKJACK_MESSAGES[message][french ? "fr" : "en"];
+}
 
 const BLACKJACK_EXPIRY_MS = 10 * 60 * 1000;
 
@@ -62,17 +114,17 @@ function playDealerHand(state: BlackjackState): void {
   while (dealerShouldHit(state.dealerCards)) state.dealerCards.push(drawCard(state));
 }
 
-function blackjackButtons(gameId: string, disabled = false): ActionRowBuilder<ButtonBuilder>[] {
+export function blackjackButtons(gameId: string, disabled = false, french = true): ActionRowBuilder<ButtonBuilder>[] {
   if (disabled) return [];
   return [new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(`casino:blackjack:hit:${gameId}`)
-      .setLabel("Tirer")
+      .setLabel(french ? "Tirer" : "Hit")
       .setEmoji("🃏")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(`casino:blackjack:stand:${gameId}`)
-      .setLabel("Rester")
+      .setLabel(french ? "Rester" : "Stand")
       .setEmoji("✋")
       .setStyle(ButtonStyle.Secondary),
   )];
@@ -80,13 +132,14 @@ function blackjackButtons(gameId: string, disabled = false): ActionRowBuilder<Bu
 
 export async function startBlackjack(interaction: ChatInputCommandInteraction): Promise<void> {
   const wager = interaction.options.getInteger("mise", true);
-  const wagerError = validateWager(wager);
+  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
+  const wagerError = validateWager(wager, french);
   if (wagerError) { await interaction.editReply(wagerError); return; }
 
   const gameId = interaction.id;
   const locked = await casinoWallet.lockGame(interaction.user.id, gameId);
   if (!locked) {
-    await interaction.editReply("Tu as déjà une partie en cours. Termine-la avant d’en lancer une autre.");
+    await interaction.editReply(casinoBlackjackReply("gameInProgress", french));
     return;
   }
 
@@ -101,7 +154,7 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
     const stored = created ? game : await findCasinoGame(gameId, interaction.user.id);
     if (!stored || stored.game !== "blackjack") {
       await casinoWallet.unlockGame(interaction.user.id, gameId);
-      await interaction.editReply("La partie n’a pas pu être enregistrée. Aucune mise n’a été prélevée.");
+      await interaction.editReply(casinoBlackjackReply("notSaved", french));
       return;
     }
     if (stored.status === "active") {
@@ -123,7 +176,7 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
       }
       const message = await interaction.editReply({
         embeds: [buildBlackjackEmbed(stored, state, false)],
-        components: blackjackButtons(gameId),
+        components: blackjackButtons(gameId, false, french),
       });
       await updateCasinoGame(gameId, { messageId: message.id });
       return;
@@ -147,13 +200,11 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
     }
     if (stored.status === "cancelled" || stored.status === "rejected") {
       await casinoWallet.unlockGame(interaction.user.id, gameId);
-      await interaction.editReply(stored.status === "cancelled"
-        ? "Cette partie a été annulée et sa mise a été rendue."
-        : "Mise refusée : ton solde était insuffisant.");
+      await interaction.editReply(casinoBlackjackReply(stored.status === "cancelled" ? "cancelled" : "rejected", french));
       return;
     }
     if (stored.status !== "starting") {
-      await interaction.editReply("Cette partie ne peut plus être reprise.");
+      await interaction.editReply(casinoBlackjackReply("cannotResume", french));
       return;
     }
 
@@ -183,14 +234,14 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
 
     const message = await interaction.editReply({
       embeds: [buildBlackjackEmbed(current, state, false)],
-      components: blackjackButtons(gameId),
+      components: blackjackButtons(gameId, false, french),
     });
     await updateCasinoGame(gameId, { messageId: message.id });
   } catch (error) {
     if (error instanceof InsufficientCoinsError) {
       await updateCasinoGame(gameId, { status: "rejected", result: "Insufficient balance", revision: game.revision + 1 }, "starting", game.revision);
       await casinoWallet.unlockGame(interaction.user.id, gameId);
-      await interaction.editReply(`Solde insuffisant : tu as **${formatCoins(error.balance)}**.`);
+      await interaction.editReply(french ? `Solde insuffisant : tu as **${formatCoins(error.balance, french)}**.` : `Insufficient balance: you have **${formatCoins(error.balance, french)}**.`);
       return;
     }
     throw error;
@@ -201,19 +252,20 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
   const parts = interaction.customId.split(":");
   const action = parts[2];
   const gameId = parts[3];
+  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
   if (!gameId || (action !== "hit" && action !== "stand")) {
-    await interaction.reply({ content: "Action de blackjack invalide.", ephemeral: true });
+    await interaction.reply({ content: casinoBlackjackReply("invalidAction", french), ephemeral: true });
     return;
   }
   await interaction.deferUpdate();
 
   const game = await findCasinoGame(gameId, interaction.user.id);
   if (!game || game.game !== "blackjack") {
-    await interaction.followUp({ content: "Cette partie n’existe plus ou ne t’appartient pas.", ephemeral: true });
+    await interaction.followUp({ content: casinoBlackjackReply("notYours", french), ephemeral: true });
     return;
   }
   if (game.messageId && interaction.message.id !== game.messageId) {
-    await interaction.followUp({ content: "Ce bouton ne correspond plus à ta partie active.", ephemeral: true });
+    await interaction.followUp({ content: casinoBlackjackReply("staleButton", french), ephemeral: true });
     return;
   }
   if (game.status === "settling") {
@@ -232,7 +284,7 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
     return;
   }
   if (game.status !== "active") {
-    await interaction.followUp({ content: "Cette partie n’est plus active.", ephemeral: true });
+    await interaction.followUp({ content: casinoBlackjackReply("notActive", french), ephemeral: true });
     return;
   }
   if (Date.now() - game.updatedAt.getTime() >= BLACKJACK_EXPIRY_MS) {
@@ -240,11 +292,9 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
     await interaction.editReply({
       embeds: [addBotSectionBrand(new EmbedBuilder()
         .setColor(BOT_EMBED_COLORS.neutral)
-        .setTitle("🕒 Blackjack terminé")
-        .setDescription(refunded
-          ? "La partie a expiré. Ta mise a été rendue."
-          : "La banque vérifie la partie et régularisera ton solde.")
-        .setFooter({ text: "Solde global · /casino solde" }), "CASINO", true)],
+        .setTitle(casinoBlackjackReply("expiredTitle", french))
+        .setDescription(casinoBlackjackReply(refunded ? "expiredRefunded" : "expiredChecking", french))
+        .setFooter({ text: french ? "Solde global · /casino solde" : "Global balance · /casino solde" }), "CASINO", true)],
       components: blackjackButtons(gameId, true),
     });
     return;
@@ -252,7 +302,7 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
 
   const state = asBlackjackState(game.state);
   if (!state) {
-    await interaction.followUp({ content: "La partie enregistrée est invalide. Contacte un administrateur.", ephemeral: true });
+    await interaction.followUp({ content: casinoBlackjackReply("invalidSaved", french), ephemeral: true });
     return;
   }
 
@@ -276,7 +326,7 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
     } : {}),
   }, "active", game.revision);
   if (!update) {
-    await interaction.followUp({ content: "Cette action a déjà été traitée. Regarde l’état actuel de la partie.", ephemeral: true });
+    await interaction.followUp({ content: casinoBlackjackReply("alreadyHandled", french), ephemeral: true });
     return;
   }
 
@@ -295,7 +345,7 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
     const latest = await findCasinoGame(gameId, interaction.user.id);
     await interaction.editReply({
       embeds: [buildBlackjackEmbed(latest ?? game, state, false)],
-      components: blackjackButtons(gameId),
+      components: blackjackButtons(gameId, false, french),
     });
   }
 }
