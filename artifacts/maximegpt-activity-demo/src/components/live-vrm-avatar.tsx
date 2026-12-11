@@ -87,6 +87,8 @@ import motionPackUrl from '../assets/animations/cc0-humanoid-motions.glb?url';
 import walkClipData from '../assets/quaternius-walk-loop.json';
 
 export interface LiveMoveRequest { xRatio: number; yRatio: number; at: number }
+/** Server-shared companion position (avatar-height units), updated by polling. */
+export interface LiveSharedPosition { x: number; z: number; heading: number; moving: boolean; receivedAt: number }
 export interface LiveCameraOrbit { azimuth: number; elevation: number; zoom: number }
 
 interface LiveVrmAvatarProps {
@@ -97,6 +99,7 @@ interface LiveVrmAvatarProps {
   /** Pause wandering (sleeping, being fed/petted, talking). */
   wanderingPaused?: boolean;
   moveRequest?: LiveMoveRequest | null;
+  sharedPositionRef?: { current: LiveSharedPosition | null };
   cameraOrbitRef?: { current: LiveCameraOrbit };
   onLoadedChange?: (loaded: boolean) => void;
 }
@@ -185,7 +188,7 @@ const MOTION_BONE_SOURCES: readonly [BoneName, string][] = [
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaused, moveRequest, cameraOrbitRef, onLoadedChange }: LiveVrmAvatarProps) {
+export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaused, moveRequest, sharedPositionRef, cameraOrbitRef, onLoadedChange }: LiveVrmAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef(mode);
   const audioLevelRef = useRef(audioLevel);
@@ -701,15 +704,35 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           });
         }
         const wanderPaused = wanderingPausedRef.current || currentMode !== 'ready';
-        if (!wanderTarget && !wanderPaused && motionFactor > 0) {
+        // Shared companion: the server owns the stroll, every screen
+        // follows the same position (extrapolated between 2s polls).
+        const shared = sharedPositionRef?.current;
+        let sharedWalking = false;
+        if (shared && motionFactor > 0 && !bedPose) {
+          const age = Math.min((performance.now() - shared.receivedAt) / 1000, 2.5);
+          const predictedX = (shared.x + (shared.moving ? Math.sin(shared.heading) * 0.3 * age : 0)) * h;
+          const predictedZ = (shared.z + (shared.moving ? Math.cos(shared.heading) * 0.3 * age : 0)) * h;
+          const beforeX = modelRoot.position.x;
+          const beforeZ = modelRoot.position.z;
+          const lambda = shared.moving ? 3.2 : 2.2;
+          modelRoot.position.x = MathUtils.damp(modelRoot.position.x, predictedX, lambda, delta);
+          modelRoot.position.z = MathUtils.damp(modelRoot.position.z, predictedZ, lambda, delta);
+          const stepped = Math.hypot(modelRoot.position.x - beforeX, modelRoot.position.z - beforeZ);
+          wanderDistance += stepped;
+          sharedWalking = shared.moving && stepped > h * 0.0004;
+          if (shared.moving) wanderHeading = shared.heading;
+          wanderTarget = null;
+          wanderPath = [];
+        }
+        if (!shared && !wanderTarget && !wanderPaused && motionFactor > 0) {
           wanderIdleFor -= delta;
           if (wanderIdleFor <= 0) {
             const far = pois.filter((poi) => Math.hypot(poi.x - modelRoot.position.x, poi.z - modelRoot.position.z) > h * 0.35);
             setWanderTarget(far[Math.floor(Math.random() * far.length)] ?? pois[2]!);
           }
         }
-        let wanderWalking = false;
-        if (wanderTarget && motionFactor > 0) {
+        let wanderWalking = sharedWalking;
+        if (!shared && wanderTarget && motionFactor > 0) {
           const finalDist = Math.hypot(
             wanderTarget.x - modelRoot.position.x,
             wanderTarget.z - modelRoot.position.z,

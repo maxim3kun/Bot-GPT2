@@ -81,6 +81,10 @@ export function getDiscordActivityStoriesCollection(): Collection<DiscordActivit
 export function getVoiceGreetingCacheCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("voice_greeting_audio_cache") ?? null;
 }
+/** Shared /live companion state: one public document, no personal data. */
+export function getCompanionStateCollection<T extends import("mongodb").Document>(): Collection<T> | null {
+  return db?.collection<T>("companion_state") ?? null;
+}
 /** Monthly provider-usage totals only (Groq/ElevenLabs/Suno/images); no user data. */
 export function getProviderUsageMonthlyCollection<T extends import("mongodb").Document>(): Collection<T> | null {
   return db?.collection<T>("provider_usage_monthly") ?? null;

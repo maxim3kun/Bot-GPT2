@@ -57,10 +57,22 @@ export interface LiveAvatarCallProps {
 }
 
 /* ------------------------------------------------------------------ */
-/* Companion (Mii / Tamagotchi style) state, saved locally.            */
-/* Gauges are 0-100 "fullness / mood / energy" and drift down slowly;  */
-/* feeding, petting, playing and complimenting bring them back up.     */
+/* Companion (Mii / Tamagotchi style) state, SHARED on the server:     */
+/* every visitor sees the same gauges, sleep, position and reactions. */
+/* The client polls the shared state and posts its interactions; the  */
+/* server answer is the truth for everyone.                            */
 /* ------------------------------------------------------------------ */
+
+const API_BASE = (import.meta.env.VITE_ACTIVITY_API_URL ?? '').trim().replace(/\/+$/, '');
+const apiUrl = (path: string) => `${API_BASE}${path}`;
+
+export interface SharedCompanionPosition {
+  x: number;
+  z: number;
+  heading: number;
+  moving: boolean;
+  receivedAt: number;
+}
 
 interface CompanionState {
   fullness: number;
@@ -70,32 +82,15 @@ interface CompanionState {
   updatedAt: number;
 }
 
-const STORAGE_KEY = 'maximegpt-companion-v1';
 const clampGauge = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+const DEFAULT_COMPANION: CompanionState = {
+  fullness: 70, mood: 75, energy: 80, sleeping: false, updatedAt: Date.now(),
+};
 
-function loadCompanion(): CompanionState {
-  const fallback: CompanionState = { fullness: 70, mood: 75, energy: 80, sleeping: false, updatedAt: Date.now() };
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<CompanionState>;
-    const state: CompanionState = {
-      fullness: clampGauge(Number(parsed.fullness ?? fallback.fullness)),
-      mood: clampGauge(Number(parsed.mood ?? fallback.mood)),
-      energy: clampGauge(Number(parsed.energy ?? fallback.energy)),
-      sleeping: Boolean(parsed.sleeping),
-      updatedAt: Number(parsed.updatedAt ?? Date.now()),
-    };
-    // Gentle decay for the time away (per hour), sleep restores energy.
-    const hours = Math.max(0, (Date.now() - state.updatedAt) / 3_600_000);
-    state.fullness = clampGauge(state.fullness - hours * 4);
-    state.mood = clampGauge(state.mood - hours * 2);
-    state.energy = clampGauge(state.energy + (state.sleeping ? hours * 18 : -hours * 3));
-    state.updatedAt = Date.now();
-    return state;
-  } catch {
-    return fallback;
-  }
+interface SharedCompanionResponse extends CompanionState {
+  position: { x: number; z: number; heading: number; moving: boolean };
+  lastAction: { kind: ReactionKind | 'move'; food?: string; id: string; at: number; seq: number } | null;
+  seq: number;
 }
 
 type ReactionKind = 'feed' | 'pet' | 'play' | 'compliment' | 'sleep' | 'wake';
@@ -130,12 +125,14 @@ export function LiveAvatarCall({
   onDismissError,
 }: LiveAvatarCallProps) {
   const [vrmLoaded, setVrmLoaded] = useState(false);
-  const [companion, setCompanion] = useState<CompanionState>(loadCompanion);
+  const [companion, setCompanion] = useState<CompanionState>(DEFAULT_COMPANION);
   const [foodOpen, setFoodOpen] = useState(false);
   const [bubble, setBubble] = useState('');
   const [reaction, setReaction] = useState<{ kind: ReactionKind; at: number } | null>(null);
   const [floaters, setFloaters] = useState<{ id: number; emoji: string; left: number }[]>([]);
-  const [moveRequest, setMoveRequest] = useState<{ xRatio: number; yRatio: number; at: number } | null>(null);
+  const sharedPositionRef = useRef<SharedCompanionPosition | null>(null);
+  const lastSeenSeqRef = useRef(-1);
+  const ownActionIdsRef = useRef(new Set<string>());
   const floaterId = useRef(0);
   const cameraOrbitRef = useRef({ azimuth: 0, elevation: 0, zoom: 1 });
   const [cameraMoved, setCameraMoved] = useState(false);
@@ -151,28 +148,6 @@ export function LiveAvatarCall({
 
   const mode: AvatarMode = status === 'ready' || status === 'error' ? 'idle' : status;
   const safeLevel = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
-
-  // Persist + slow drift while the page is open.
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(companion));
-    } catch {
-      /* private mode: companion just won't persist */
-    }
-  }, [companion]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setCompanion((prev) => ({
-        ...prev,
-        fullness: clampGauge(prev.fullness - 0.4),
-        mood: clampGauge(prev.mood - 0.2),
-        energy: clampGauge(prev.energy + (prev.sleeping ? 2.5 : -0.3)),
-        updatedAt: Date.now(),
-      }));
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -207,6 +182,67 @@ export function LiveAvatarCall({
     window.setTimeout(() => setReaction((prev) => (prev?.kind === kind ? null : prev)), 1600);
   }, [spawnFloaters]);
 
+  const applyShared = useCallback((shared: SharedCompanionResponse) => {
+    setCompanion({
+      fullness: clampGauge(shared.fullness),
+      mood: clampGauge(shared.mood),
+      energy: clampGauge(shared.energy),
+      sleeping: Boolean(shared.sleeping),
+      updatedAt: shared.updatedAt,
+    });
+    if (shared.position) {
+      sharedPositionRef.current = { ...shared.position, receivedAt: performance.now() };
+    }
+    const action = shared.lastAction;
+    if (action && action.seq > lastSeenSeqRef.current) {
+      const firstSync = lastSeenSeqRef.current < 0;
+      lastSeenSeqRef.current = action.seq;
+      // Someone else just interacted: show the same reaction here.
+      if (!firstSync && !ownActionIdsRef.current.has(action.id) && action.kind !== 'move') {
+        const food = FOODS.find((item) => item.id === action.food);
+        const emojis = action.kind === 'feed'
+          ? [food?.emoji ?? '🍎', '💛', '✨']
+          : action.kind === 'pet'
+            ? ['💛', '💛', '✨']
+            : action.kind === 'play'
+              ? ['⚽', '⭐', '💛']
+              : action.kind === 'compliment'
+                ? ['💖', '✨', '💖']
+                : action.kind === 'sleep'
+                  ? ['💤', '🌙']
+                  : ['☀️', '✨'];
+        react(action.kind, emojis);
+      }
+    }
+  }, [react]);
+
+  const postAction = useCallback((action: string, extra: Record<string, unknown> = {}) => {
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    ownActionIdsRef.current.add(id);
+    void fetch(apiUrl('/api/live/companion/action'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, id, ...extra }),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((shared) => { if (shared) applyShared(shared as SharedCompanionResponse); })
+      .catch(() => { /* offline: optimistic local state stays until next poll */ });
+  }, [applyShared]);
+
+  // Poll the shared companion: everyone converges on the same state.
+  useEffect(() => {
+    let cancelled = false;
+    const poll = () => {
+      void fetch(apiUrl('/api/live/companion'))
+        .then((response) => (response.ok ? response.json() : null))
+        .then((shared) => { if (!cancelled && shared) applyShared(shared as SharedCompanionResponse); })
+        .catch(() => { /* keep last known state */ });
+    };
+    poll();
+    const timer = window.setInterval(poll, 2_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [applyShared]);
+
   const wakeIfSleeping = useCallback(() => {
     setCompanion((prev) => (prev.sleeping ? { ...prev, sleeping: false, updatedAt: Date.now() } : prev));
   }, []);
@@ -221,6 +257,7 @@ export function LiveAvatarCall({
       mood: clampGauge(prev.mood + food.mood),
       updatedAt: Date.now(),
     }));
+    postAction('feed', { food: food.id });
     react('feed', [food.emoji, '💛', '✨']);
     say(
       companion.fullness > 85 ? 'Mmm… je suis déjà bien rempli, mais merci !' : `Miam, ${food.fr.toLowerCase()} ! Merci !`,
@@ -235,6 +272,7 @@ export function LiveAvatarCall({
       return;
     }
     setCompanion((prev) => ({ ...prev, mood: clampGauge(prev.mood + 6), updatedAt: Date.now() }));
+    postAction('pet');
     react('pet', ['💛', '💛', '✨']);
     say('Héhé, ça chatouille ! Encore ?', 'Hehe, that tickles! Again?');
   };
@@ -249,6 +287,7 @@ export function LiveAvatarCall({
       fullness: clampGauge(prev.fullness - 3),
       updatedAt: Date.now(),
     }));
+    postAction('play');
     react('play', ['⚽', '⭐', '💛']);
     say('Oui ! On joue ! Attrape !', "Yes! Let's play! Catch!");
   };
@@ -256,6 +295,7 @@ export function LiveAvatarCall({
   const compliment = () => {
     wakeIfSleeping();
     setCompanion((prev) => ({ ...prev, sleeping: false, mood: clampGauge(prev.mood + 8), updatedAt: Date.now() }));
+    postAction('compliment');
     react('compliment', ['💖', '✨', '💖']);
     say('Oh… merci, ça me fait trop plaisir !', 'Oh… thank you, that makes me so happy!');
   };
@@ -263,10 +303,12 @@ export function LiveAvatarCall({
   const toggleSleep = () => {
     if (companion.sleeping) {
       setCompanion((prev) => ({ ...prev, sleeping: false, updatedAt: Date.now() }));
+      postAction('wake');
       react('wake', ['☀️', '✨']);
       say('Bonjour ! J’ai bien dormi.', 'Hello! I slept well.');
     } else {
       setCompanion((prev) => ({ ...prev, sleeping: true, updatedAt: Date.now() }));
+      postAction('sleep');
       react('sleep', ['💤', '🌙']);
       say('Bonne nuit… à tout à l’heure.', 'Good night… see you soon.');
     }
@@ -360,7 +402,7 @@ export function LiveAvatarCall({
             const xRatio = ((event.clientX - rect.left) / rect.width) * 2 - 1;
             const yRatio = (event.clientY - rect.top) / rect.height;
             if (yRatio > 0.6 && !companion.sleeping) {
-              setMoveRequest({ xRatio, yRatio, at: Date.now() });
+              postAction('move', { xRatio, yRatio });
               say('J’arrive !', "I'm coming!");
             } else {
               pet();
@@ -393,7 +435,7 @@ export function LiveAvatarCall({
                 blinking={companion.sleeping}
                 happy={reaction !== null && reaction.kind !== 'sleep'}
                 wanderingPaused={companion.sleeping || reaction !== null}
-                moveRequest={moveRequest}
+                sharedPositionRef={sharedPositionRef}
                 cameraOrbitRef={cameraOrbitRef}
                 onLoadedChange={setVrmLoaded}
               />

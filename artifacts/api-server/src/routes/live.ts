@@ -10,6 +10,12 @@ import {
   isPublicLiveSessionId,
 } from "../discord/public-live-sessions.js";
 import {
+  SharedCompanion,
+  isCompanionActionKind,
+  type SharedCompanionState,
+} from "../lib/companion-state.js";
+import { getCompanionStateCollection } from "../lib/db-connection.js";
+import {
   synthesizePublicLiveSpeech,
   transcribePublicLiveAudio,
 } from "../discord/voice.js";
@@ -159,6 +165,93 @@ router.post("/live/close", (req: Request, res: Response) => {
   }
   sessions.clear(sessionId);
   res.json({ cleared: true });
+});
+
+
+// ── Shared companion: one state for every visitor ──────────────────────────
+// In-memory, lazily restored from / persisted to a single Mongo document
+// when available. Clients poll GET and POST their interactions; the
+// response (and everyone else's next poll) carries the shared truth.
+let companion: SharedCompanion | null = null;
+let companionRestore: Promise<SharedCompanion> | null = null;
+let companionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface CompanionCollection {
+  updateOne(filter: { _id: string }, update: { $set: Record<string, unknown> }, options: { upsert: true }): Promise<unknown>;
+  findOne(filter: { _id: string }): Promise<Partial<SharedCompanionState> | null>;
+}
+const companionCollection = () =>
+  getCompanionStateCollection() as unknown as CompanionCollection | null;
+
+function persistCompanion(snapshot: SharedCompanionState): void {
+  if (companionSaveTimer) return;
+  companionSaveTimer = setTimeout(() => {
+    companionSaveTimer = null;
+    const collection = companionCollection();
+    if (!collection) return;
+    void collection.updateOne(
+      { _id: "shared" },
+      { $set: { ...snapshot, _id: "shared" } },
+      { upsert: true },
+    ).catch(() => { /* in-memory state remains authoritative */ });
+  }, 2_000);
+  companionSaveTimer.unref();
+}
+
+async function getCompanion(): Promise<SharedCompanion> {
+  if (companion) return companion;
+  companionRestore ??= (async () => {
+    let restored: Partial<SharedCompanionState> | null = null;
+    try {
+      const collection = companionCollection();
+      if (collection) {
+        restored = await collection.findOne({ _id: "shared" });
+      }
+    } catch {
+      restored = null;
+    }
+    companion = new SharedCompanion({ restored, onChange: persistCompanion });
+    return companion;
+  })();
+  return companionRestore;
+}
+
+// Gentle per-IP cap on interactions so one visitor cannot spam the gauges.
+const companionActionHits = new Map<string, number[]>();
+function allowCompanionAction(ip: string, now = Date.now()): boolean {
+  const hits = (companionActionHits.get(ip) ?? []).filter((at) => now - at < 60_000);
+  if (hits.length >= 30) {
+    companionActionHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  companionActionHits.set(ip, hits);
+  if (companionActionHits.size > 2_000) companionActionHits.clear();
+  return true;
+}
+
+router.get("/live/companion", async (_req: Request, res: Response) => {
+  const shared = await getCompanion();
+  res.json(shared.snapshot());
+});
+
+router.post("/live/companion/action", async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (!isCompanionActionKind(body.action)) {
+    res.status(400).json({ error: "invalid_companion_action" });
+    return;
+  }
+  if (!allowCompanionAction(req.ip ?? "unknown")) {
+    res.status(429).json({ error: "companion_rate_limited" });
+    return;
+  }
+  const shared = await getCompanion();
+  res.json(shared.act(body.action, {
+    food: typeof body.food === "string" ? body.food : undefined,
+    xRatio: typeof body.xRatio === "number" ? body.xRatio : undefined,
+    yRatio: typeof body.yRatio === "number" ? body.yRatio : undefined,
+    id: typeof body.id === "string" ? body.id : undefined,
+  }));
 });
 
 router.use((error: unknown, _req: Request, res: Response, next: (error?: unknown) => void) => {
