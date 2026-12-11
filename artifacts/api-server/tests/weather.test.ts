@@ -13,6 +13,7 @@ import { commandSafety,selectAiCommand } from "../src/discord/ai-command-intent.
 import { TransportConversation } from "../src/discord/transport-conversation.js";
 import { travelScope } from "../src/discord/transport-dialogue.js";
 import { fakeDiscord } from "./fixtures/transport-discord.js";
+import { getUsageSnapshot,resetUsageCounters } from "../src/lib/bot-stats.js";
 const NOW=Date.UTC(2026,10,11,12);
 const place:WeatherPlace={id:"60057",name:"Beauvais",label:"Beauvais · 60 Oise · France",latitude:49.430123,longitude:2.080111,timezone:"Europe/Paris"};
 const config=()=>({accepted:true,contactUrl:"https://example.test/mock-only-contact"});
@@ -256,4 +257,17 @@ test("a verified journey exposes weather context only in its original unexpired 
     {...d.message,author:{...d.message.author,id:"other-user"}}])
     assert.equal(verified.verifiedWeatherDestination(travelScope(message as never,"p")),null);
   now+=5*60_000+1;assert.equal(verified.verifiedWeatherDestination(scope),null);
+});
+
+test("successful provider calls are counted once; cache hits and failures are not",async()=>{
+  resetUsageCounters();
+  let now=NOW,calls=0;const store=new MemoryWeatherCache();
+  const client=new MetWeather(async()=>{calls++;return calls===1?Response.json(body(),{headers:{expires:new Date(NOW+4*3600_000).toUTCString(),"last-modified":new Date(NOW-3600_000).toUTCString()}}):new Response(null,{status:304,headers:{expires:new Date(now+5*3600_000).toUTCString()}});},()=>now,config,store);
+  await client.forecast(place);assert.equal(getUsageSnapshot().weatherCalls,1);
+  await client.forecast(place);assert.equal(getUsageSnapshot().weatherCalls,1); // cache hit: no provider call
+  now+=4*3600_001;await client.forecast(place);assert.equal(getUsageSnapshot().weatherCalls,2); // 304 still consumed a provider call
+  const failing=new MetWeather(async()=>new Response(null,{status:503}),()=>NOW,config,new MemoryWeatherCache());
+  await assert.rejects(failing.forecast({...place,latitude:48.85,longitude:2.35}),WeatherError);
+  assert.equal(getUsageSnapshot().weatherCalls,2);
+  resetUsageCounters();
 });

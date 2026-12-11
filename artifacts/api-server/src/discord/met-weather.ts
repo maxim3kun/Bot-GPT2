@@ -1,6 +1,7 @@
 import { obj, list } from "./idfm-itinerary.js";
 import { WeatherError, type WeatherForecast, type WeatherPlace, type WeatherProvider } from "./weather-types.js";
 import { MongoWeatherCache,type WeatherCache } from "./weather-cache.js";
+import { recordUsage } from "../lib/bot-stats.js";
 export const WEATHER_SOURCE="https://api.met.no/weatherapi/locationforecast/2.0/documentation";
 export const WEATHER_LICENSE="https://creativecommons.org/licenses/by/4.0/";
 export interface MetConfiguration { accepted: boolean; contactUrl?: string }
@@ -88,7 +89,7 @@ export class MetWeather implements WeatherProvider {
       const until=Math.max(this.now()+3*3600_000,Date.parse(response.headers.get("expires")??"")||0);
       if(response.status===304&&old?.forecast){
         const forecast={...old.forecast,checked:this.now()/1000};
-        await save({...old,until,forecast});return forecast;
+        await save({...old,until,forecast});recordUsage("weather");return forecast;
       }
       if(response.status===429){
         const retry=response.headers.get("retry-after")??"";
@@ -108,7 +109,7 @@ export class MetWeather implements WeatherProvider {
         Math.abs(coords[0]-lon)>.02||Math.abs(coords[1]-lat)>.02)throw new WeatherError("invalid");
       const forecast=parseForecast(body,this.now()/1000,response.status===203);
       const modified=response.headers.get("last-modified")??undefined;
-      await save({forecast,until,...(modified&&Number.isFinite(Date.parse(modified))?{modified}:{})});return forecast;
+      await save({forecast,until,...(modified&&Number.isFinite(Date.parse(modified))?{modified}:{})});recordUsage("weather");return forecast;
     }catch(error){
       await response?.body?.cancel().catch(()=>undefined);
       const reason=error instanceof WeatherError?error:new WeatherError("unavailable");

@@ -82,7 +82,7 @@ export function resolveUsageHistoryMonths(
 const ZERO: UsageSnapshot = {
   groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0, googleTtsCalls: 0,
-  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0,
+  googleTtsChars: 0, webSearches: 0, youtubeResolutions: 0, weatherCalls: 0,
 };
 
 /** "YYYY-MM" for the Europe/Paris calendar month containing `date`. */
@@ -123,7 +123,7 @@ export function isZeroUsage(usage: UsageSnapshot): boolean {
     && usage.elevenLabsChars === 0 && usage.sunoGenerations === 0
     && usage.imageGenerations === 0 && usage.googleTtsCalls === 0
     && usage.googleTtsChars === 0 && usage.webSearches === 0
-    && usage.youtubeResolutions === 0;
+    && usage.youtubeResolutions === 0 && usage.weatherCalls === 0;
 }
 
 /**
@@ -145,6 +145,7 @@ export function formatUsageProvidersFr(usage: UsageSnapshot): string | null {
   }
   if (usage.webSearches > 0) parts.push(`Recherche web **${usage.webSearches}**`);
   if (usage.youtubeResolutions > 0) parts.push(`YouTube **${usage.youtubeResolutions}**`);
+  if (usage.weatherCalls > 0) parts.push(`Météo **${usage.weatherCalls}**`);
   return parts.length ? parts.join(" • ") : null;
 }
 
@@ -271,6 +272,7 @@ function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
   target.googleTtsChars += delta.googleTtsChars;
   target.webSearches += delta.webSearches;
   target.youtubeResolutions += delta.youtubeResolutions;
+  target.weatherCalls += delta.weatherCalls;
 }
 
 function isZero(snapshot: UsageSnapshot): boolean {
@@ -371,6 +373,7 @@ export function createUsageMonthlyStore(options: {
       googleTtsChars: doc?.googleTtsChars ?? 0,
       webSearches: doc?.webSearches ?? 0,
       youtubeResolutions: doc?.youtubeResolutions ?? 0,
+      weatherCalls: doc?.weatherCalls ?? 0,
     };
   }
 
