@@ -208,6 +208,14 @@ artifacts/
         player-profile-cosmetics-inventory.ts — Embed d'inventaire des cosmétiques de profil
         player-profile-cosmetics-purchase.ts — Achat, équipement et messages des cosmétiques de profil
         player-profile-cosmetics-handlers.ts — Handlers préfixe et slash des cosmétiques de profil
+        food.ts                    — Façade alimentation (ré-exporte les modules food-*)
+        food-shared.ts             — Types, textes FR/EN et produit Open Food Facts
+        food-off.ts                — Appels Open Food Facts (code-barres, recherche)
+        food-embed.ts              — Embed produit (Nutri-Score, NOVA, valeurs)
+        food-image.ts              — Photo : code-barres (zbar), OCR (tesseract)
+        food-vision.ts             — Repli IA vision et bouton « Essayer avec l’IA »
+        food-history.ts            — Historique alimentaire (!food history)
+        food-handlers.ts           — Handlers !food et !food rate
         website-message.ts         — Message du site officiel
         voice.ts                   — Façade vocale (ré-exporte les modules voice-*)
         voice-synthesis.ts         — Synthèse vocale (Google TTS, ElevenLabs, Piper)
