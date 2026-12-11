@@ -29,6 +29,11 @@ import {
   casinoTipReply,
 } from "../src/discord/casino-command.js";
 import { formatCasinoCoins } from "../src/discord/casino-visuals.js";
+import {
+  buildGameChallengesReply,
+  casinoChallengeIncompleteReply,
+  casinoChallengeRewardReply,
+} from "../src/discord/casino-challenges.js";
 
 function shopRole(options: {
   id?: string;
@@ -381,4 +386,26 @@ test("casino balance, daily and tip replies are available in English", () => {
   assert.match(casinoBalanceReply(1_234), /Solde global/);
   assert.match(casinoTipReply(10, 10, 5, true), /Merci pour ton tip virtuel/);
   assert.equal(formatCasinoCoins(1), "1 pièce");
+});
+
+test("casino challenges list and claim replies are available in English", () => {
+  const status = (over: Record<string, unknown>) => ({
+    games: [], progress: 0, complete: false, claimed: false,
+    periodKey: "2026-12-11", endsAt: new Date(0), boostsAvailable: 1, ...over,
+  }) as Parameters<typeof buildGameChallengesReply>[0][number];
+  const reply = buildGameChallengesReply([
+    status({ games: ["roulette", "blackjack"], progress: 2, complete: true }),
+    status({}),
+  ], false);
+  assert.match(reply, /Game challenges/);
+  assert.match(reply, /Daily · 100 coins.*Finish a game in two different games/);
+  assert.match(reply, /Ready to claim with `\/casino reclamer periode:daily`/);
+  assert.match(reply, /Weekly · 250 coins.*Finish a game in each of the three games/);
+  assert.match(reply, /Finished games: none/);
+  assert.match(reply, /×2 challenge tokens available: \*\*1\*\*/);
+  assert.match(casinoChallengeIncompleteReply("weekly", 1, 3, false), /Weekly challenge: progress \*\*1\/3\*\*/);
+  assert.match(casinoChallengeRewardReply(200, 700, true, false), /Challenge complete with the ×2 token: \*\*\+200 coins\*\*/);
+  // French remains the default for existing callers.
+  assert.match(buildGameChallengesReply([status({}), status({})]), /Défis de jeu/);
+  assert.match(casinoChallengeRewardReply(100, 700, false), /Défi terminé/);
 });
