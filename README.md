@@ -95,9 +95,9 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `IDFM_PRIM_API_KEY` | Calculateur d'itinéraires Île-de-France Mobilités / PRIM |
 | `PORT` | Port du serveur Express |
 | `API_RATE_LIMIT_PER_MINUTE` / `API_RATE_LIMIT_SENSITIVE_PER_MINUTE` | Limites de requêtes API par IP et par minute (globale / endpoints sensibles : login, génération Suno) ; `0` désactive ; `/api/healthz` et le webhook Suno sont exemptés |
-| `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
+| `USAGE_ALERT_GROQ_CALLS` / `USAGE_ALERT_GEMINI_CALLS` / `USAGE_ALERT_ELEVENLABS_CHARS` / `USAGE_ALERT_SUNO_GENERATIONS` / `USAGE_ALERT_IMAGE_GENERATIONS` | Seuils d'alerte d'usage par session affichés dans `!status` (propriétaire) et `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 | `USAGE_HISTORY_MONTHS` | Nombre de mois d'historique d'usage des fournisseurs affichés dans `!status` et `/api/stats` (défaut : 6, borné entre 1 et 24 ; valeur invalide = défaut) ; surchargeable par requête avec `!status <mois>` ou `/api/stats?months=<mois>` |
-| `USAGE_ALERT_MONTHLY_GROQ_CALLS` / `USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS` / `USAGE_ALERT_MONTHLY_SUNO_GENERATIONS` / `USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS` | Seuils d'alerte d'usage du mois en cours (défauts : 50 000 appels Groq, 100 000 caractères ElevenLabs, 500 générations Suno, 2 000 images) affichés dans `!status` et le champ `usageMonthlyAlerts` de `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
+| `USAGE_ALERT_MONTHLY_GROQ_CALLS` / `USAGE_ALERT_MONTHLY_GEMINI_CALLS` / `USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS` / `USAGE_ALERT_MONTHLY_SUNO_GENERATIONS` / `USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS` | Seuils d'alerte d'usage du mois en cours (défauts : 50 000 appels Groq, 10 000 appels Gemini, 100 000 caractères ElevenLabs, 500 générations Suno, 2 000 images) affichés dans `!status` et le champ `usageMonthlyAlerts` de `/api/stats` ; compteurs seulement, rien n'est bloqué ; `0` désactive un seuil |
 
 ---
 
@@ -122,7 +122,8 @@ vers les API publiques réessaient de façon bornée (erreur réseau ou
 d'images/audio sont plafonnés en taille ; les champs sensibles (clés API,
 tokens) sont censurés dans les logs, et les routes Suno renvoient un code
 d'erreur générique (`suno_generate_failed`, etc.) avec un message clair,
-le détail du fournisseur restant dans les logs. L'usage de session Groq, ElevenLabs
+le détail du fournisseur restant dans les logs. L'usage de session Groq, Gemini (question directe et routage mixte, compté
+après chaque appel API réussi), ElevenLabs
 (appels et caractères), Suno et images est compté et visible dans `!status`
 (propriétaire) et `/api/stats`, avec seuils d'alerte configurables ; les
 totaux du mois en cours sont en plus persistés dans MongoDB (collection

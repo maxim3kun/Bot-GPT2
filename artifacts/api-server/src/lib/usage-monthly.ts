@@ -5,7 +5,7 @@ import { logger } from "./logger.js";
 // ── Monthly provider-usage totals (MongoDB) ─────────────────────────────────
 //
 // Session counters (bot-stats.ts) reset on every Railway restart, so the
-// owner could not follow monthly Groq/ElevenLabs/Suno/image usage. This
+// owner could not follow monthly Groq/Gemini/ElevenLabs/Suno/image usage. This
 // module persists the same deltas into one document per month
 // (`provider_usage_monthly`, _id "YYYY-MM", Europe/Paris month) with $inc
 // upserts. Writes are debounced/bounded (one flush per interval at most,
@@ -80,7 +80,7 @@ export function resolveUsageHistoryMonths(
 }
 
 const ZERO: UsageSnapshot = {
-  groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
+  groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0,
 };
 
@@ -118,7 +118,7 @@ export function usageMonthLabelFr(monthKey: string): string {
 
 /** True when every provider counter is zero (nothing worth displaying). */
 export function isZeroUsage(usage: UsageSnapshot): boolean {
-  return usage.groqCalls === 0 && usage.elevenLabsCalls === 0
+  return usage.groqCalls === 0 && usage.geminiCalls === 0 && usage.elevenLabsCalls === 0
     && usage.elevenLabsChars === 0 && usage.sunoGenerations === 0
     && usage.imageGenerations === 0;
 }
@@ -131,6 +131,7 @@ export function isZeroUsage(usage: UsageSnapshot): boolean {
 export function formatUsageProvidersFr(usage: UsageSnapshot): string | null {
   const parts: string[] = [];
   if (usage.groqCalls > 0) parts.push(`Groq **${usage.groqCalls}**`);
+  if (usage.geminiCalls > 0) parts.push(`Gemini **${usage.geminiCalls}**`);
   if (usage.elevenLabsCalls > 0 || usage.elevenLabsChars > 0) {
     parts.push(`ElevenLabs **${usage.elevenLabsCalls}** appel${usage.elevenLabsCalls !== 1 ? "s" : ""} / **${usage.elevenLabsChars}** car.`);
   }
@@ -245,6 +246,7 @@ export function buildUsageStatusFieldsFr(options: {
 
 function addInto(target: UsageSnapshot, delta: UsageSnapshot): void {
   target.groqCalls += delta.groqCalls;
+  target.geminiCalls += delta.geminiCalls;
   target.elevenLabsCalls += delta.elevenLabsCalls;
   target.elevenLabsChars += delta.elevenLabsChars;
   target.sunoGenerations += delta.sunoGenerations;
@@ -338,6 +340,7 @@ export function createUsageMonthlyStore(options: {
         loaded = {
           month,
           groqCalls: doc?.groqCalls ?? 0,
+          geminiCalls: doc?.geminiCalls ?? 0,
           elevenLabsCalls: doc?.elevenLabsCalls ?? 0,
           elevenLabsChars: doc?.elevenLabsChars ?? 0,
           sunoGenerations: doc?.sunoGenerations ?? 0,
@@ -368,6 +371,7 @@ export function createUsageMonthlyStore(options: {
         const total: MonthlyUsage = {
           month,
           groqCalls: doc?.groqCalls ?? 0,
+          geminiCalls: doc?.geminiCalls ?? 0,
           elevenLabsCalls: doc?.elevenLabsCalls ?? 0,
           elevenLabsChars: doc?.elevenLabsChars ?? 0,
           sunoGenerations: doc?.sunoGenerations ?? 0,

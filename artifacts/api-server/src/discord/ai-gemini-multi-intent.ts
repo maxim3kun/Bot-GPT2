@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { Message } from "discord.js";
 import { logger } from "../lib/logger.js";
+import { recordUsage } from "../lib/bot-stats.js";
 import { formatSearchContext, searchWeb, type WebSearchResult } from "../lib/web-search.js";
 import { classifyAiMessage } from "./ai-router.js";
 import { travelTurn } from "./transport-intent.js";
@@ -92,6 +93,7 @@ export async function answerDirectlyWithGemini(
       max_tokens: 700,
       messages: [{ role: "user", content: userMessage }],
     }, { timeout: 30_000 });
+    recordUsage("gemini"); // API succeeded (quota consumed), even if empty
     const answer = response.choices[0]?.message?.content?.trim();
     if (!answer) return { ok: false, reason: "empty_response" };
     return { ok: true, answer, sources, searched };
@@ -251,6 +253,7 @@ export async function resolveMixedRequestWithGemini(
         { role: "user", content: text.replace(/<@!?\d+>/g, "[bot mention]").slice(0, 1_200) },
       ],
     });
+    recordUsage("gemini"); // API succeeded (quota consumed), even if unparsable
     const parsed = parseGeminiMultiIntentResponse(response.choices[0]?.message?.content);
     if (parsed?.plan) return { plan: parsed.plan, handled: false };
     // A low-confidence split is not a reason to stop the conversation. Keep a

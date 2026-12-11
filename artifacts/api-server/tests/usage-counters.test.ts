@@ -16,6 +16,8 @@ test.beforeEach(() => resetUsageCounters());
 test("usage counters track each provider, ElevenLabs in characters", () => {
   incrementGroqCalls();
   incrementGroqCalls();
+  recordUsage("gemini");
+  recordUsage("gemini");
   recordUsage("elevenlabs", 120);
   recordUsage("elevenlabs", 30);
   recordUsage("suno");
@@ -23,6 +25,7 @@ test("usage counters track each provider, ElevenLabs in characters", () => {
   recordUsage("images");
   assert.deepEqual(getUsageSnapshot(), {
     groqCalls: 2,
+    geminiCalls: 2,
     elevenLabsCalls: 2,
     elevenLabsChars: 150,
     sunoGenerations: 1,
@@ -45,10 +48,12 @@ test("thresholds default prudently, parse env overrides, 0 disables", () => {
   assert.deepEqual(usageThresholdsFromEnv({}), DEFAULT_USAGE_THRESHOLDS);
   const custom = usageThresholdsFromEnv({
     USAGE_ALERT_GROQ_CALLS: "10",
+    USAGE_ALERT_GEMINI_CALLS: "0",
     USAGE_ALERT_SUNO_GENERATIONS: "0",
     USAGE_ALERT_IMAGE_GENERATIONS: "not-a-number",
   });
   assert.equal(custom.groqCalls, 10);
+  assert.equal(custom.geminiCalls, 0);
   assert.equal(custom.sunoGenerations, 0);
   assert.equal(custom.imageGenerations, DEFAULT_USAGE_THRESHOLDS.imageGenerations);
 });
@@ -56,6 +61,7 @@ test("thresholds default prudently, parse env overrides, 0 disables", () => {
 test("exceeded thresholds are reported by label, disabled ones ignored", () => {
   const snapshot = {
     groqCalls: 10,
+    geminiCalls: 5,
     elevenLabsCalls: 3,
     elevenLabsChars: 999,
     sunoGenerations: 500,
@@ -63,11 +69,12 @@ test("exceeded thresholds are reported by label, disabled ones ignored", () => {
   };
   const thresholds = {
     groqCalls: 10,
+    geminiCalls: 5,
     elevenLabsChars: 1_000,
     sunoGenerations: 0,
     imageGenerations: 200,
   };
-  assert.deepEqual(exceededUsageThresholds(snapshot, thresholds), ["Groq"]);
+  assert.deepEqual(exceededUsageThresholds(snapshot, thresholds), ["Groq", "Gemini"]);
 });
 
 // ── Monthly Mongo persistence (fake collection, no network) ─────────────────
@@ -101,7 +108,7 @@ function fakeCollection(seed: Record<string, Record<string, number>> = {}) {
   return { collection, docs, writes, failOnce: () => { failNext = true; } };
 }
 
-const DELTA = { groqCalls: 2, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 1, imageGenerations: 3 };
+const DELTA = { groqCalls: 2, geminiCalls: 1, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 1, imageGenerations: 3 };
 
 test("month key follows the Europe/Paris calendar", () => {
   // 2026-12-31 23:30 UTC is already 2027-01-01 in Paris.
@@ -123,12 +130,13 @@ test("monthly store debounces into one $inc upsert per month", async () => {
   assert.equal(fake.writes.length, 1);
   assert.deepEqual(fake.writes[0], {
     _id: "2026-12",
-    inc: { groqCalls: 4, elevenLabsCalls: 2, elevenLabsChars: 80, sunoGenerations: 2, imageGenerations: 6 },
+    inc: { groqCalls: 4, geminiCalls: 2, elevenLabsCalls: 2, elevenLabsChars: 80, sunoGenerations: 2, imageGenerations: 6 },
   });
   const current = await store.current();
   assert.equal(current?.month, "2026-12");
   assert.equal(current?.groqCalls, 14);
   assert.equal(current?.elevenLabsChars, 80);
+  assert.equal(current?.geminiCalls, 2);
 });
 
 test("current() includes not-yet-flushed deltas exactly once", async () => {
@@ -191,8 +199,8 @@ test("recordUsage feeds the recorder hook and survives a throwing recorder", () 
     setUsageRecorder(null);
   }
   assert.deepEqual(seen, [
-    { groqCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 25, sunoGenerations: 0, imageGenerations: 0 },
-    { groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 1, imageGenerations: 0 },
+    { groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 25, sunoGenerations: 0, imageGenerations: 0 },
+    { groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 1, imageGenerations: 0 },
   ]);
   setUsageRecorder(() => { throw new Error("boom"); });
   try {
@@ -229,7 +237,7 @@ test("month keys walk backwards across year boundaries, newest first", () => {
 test("history returns previous months, zeros for missing, pending included", async () => {
   const fake = fakeCollection({
     "2026-12": { groqCalls: 10, sunoGenerations: 1 },
-    "2026-10": { groqCalls: 7, elevenLabsChars: 900, imageGenerations: 4 },
+    "2026-10": { groqCalls: 7, geminiCalls: 0, elevenLabsChars: 900, imageGenerations: 4 },
   });
   const store = createUsageMonthlyStore({
     getCollection: () => fake.collection,
@@ -242,7 +250,7 @@ test("history returns previous months, zeros for missing, pending included", asy
   assert.equal(history?.[0]?.groqCalls, 12);
   assert.equal(history?.[0]?.sunoGenerations, 2);
   assert.deepEqual(history?.[1], {
-    month: "2026-11", groqCalls: 0, elevenLabsCalls: 0,
+    month: "2026-11", groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0,
     elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0,
   });
   assert.equal(history?.[2]?.elevenLabsChars, 900);
@@ -276,8 +284,8 @@ test("history formats in French for !status", () => {
   assert.equal(usageMonthLabelFr("2026-12"), "déc. 2026");
   assert.equal(usageMonthLabelFr("bogus"), "bogus");
   const text = formatMonthlyUsageHistoryFr([
-    { month: "2026-12", groqCalls: 12, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 2, imageGenerations: 3 },
-    { month: "2026-11", groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0 },
+    { month: "2026-12", groqCalls: 12, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 2, imageGenerations: 3 },
+    { month: "2026-11", groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0 },
   ]);
   assert.match(text, /déc\. 2026 : Groq \*\*12\*\* • ElevenLabs \*\*1\*\* appel \/ \*\*40\*\* car\. • Suno \*\*2\*\* • Images \*\*3\*\*/);
   // All-zero months are hidden, not printed as a line of zeros.
@@ -324,7 +332,7 @@ test("default history length is 6 months in the store", async () => {
 
 test("24 months of history chunk into embed fields within Discord's limit", () => {
   const history = usageMonthKeys(24, new Date("2026-12-10T12:00:00Z")).map((month) => ({
-    month, groqCalls: 12345, elevenLabsCalls: 100, elevenLabsChars: 98765,
+    month, groqCalls: 12345, geminiCalls: 0, elevenLabsCalls: 100, elevenLabsChars: 98765,
     sunoGenerations: 500, imageGenerations: 2000,
   }));
   assert.ok(formatMonthlyUsageHistoryFr(history).length > EMBED_FIELD_VALUE_LIMIT);
@@ -346,7 +354,7 @@ import {
 } from "../src/lib/usage-monthly.js";
 
 const ZERO_MONTH = (month: string): MonthlyUsage => ({
-  month, groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
+  month, groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
   sunoGenerations: 0, imageGenerations: 0,
 });
 
@@ -354,11 +362,15 @@ test("provider summary shows only non-zero providers, null when all zero", () =>
   assert.equal(isZeroUsage(ZERO_MONTH("2026-12")), true);
   assert.equal(formatUsageProvidersFr(ZERO_MONTH("2026-12")), null);
   assert.equal(
-    formatUsageProvidersFr({ groqCalls: 5, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 2 }),
+    formatUsageProvidersFr({ groqCalls: 5, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 2 }),
     "Groq **5** • Images **2**",
   );
   assert.equal(
-    formatUsageProvidersFr({ groqCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 3, imageGenerations: 0 }),
+    formatUsageProvidersFr({ groqCalls: 0, geminiCalls: 7, elevenLabsCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0 }),
+    "Gemini **7**",
+  );
+  assert.equal(
+    formatUsageProvidersFr({ groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 1, elevenLabsChars: 40, sunoGenerations: 3, imageGenerations: 0 }),
     "ElevenLabs **1** appel / **40** car. • Suno **3**",
   );
 });
@@ -446,30 +458,70 @@ test("monthly thresholds default prudently, parse env, 0 disables", () => {
   assert.deepEqual(monthlyUsageThresholdsFromEnv({}), DEFAULT_MONTHLY_USAGE_THRESHOLDS);
   const custom = monthlyUsageThresholdsFromEnv({
     USAGE_ALERT_MONTHLY_GROQ_CALLS: "100",
+    USAGE_ALERT_MONTHLY_GEMINI_CALLS: "42",
     USAGE_ALERT_MONTHLY_SUNO_GENERATIONS: "0",
     USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS: "bogus",
   });
   assert.equal(custom.groqCalls, 100);
+  assert.equal(custom.geminiCalls, 42);
   assert.equal(custom.sunoGenerations, 0);
   assert.equal(custom.imageGenerations, DEFAULT_MONTHLY_USAGE_THRESHOLDS.imageGenerations);
   // Monthly defaults sit above the session ones (a month outlasts a session).
   assert.ok(DEFAULT_MONTHLY_USAGE_THRESHOLDS.groqCalls > DEFAULT_USAGE_THRESHOLDS.groqCalls);
   assert.ok(DEFAULT_MONTHLY_USAGE_THRESHOLDS.elevenLabsChars > DEFAULT_USAGE_THRESHOLDS.elevenLabsChars);
+  assert.ok(DEFAULT_MONTHLY_USAGE_THRESHOLDS.geminiCalls > DEFAULT_USAGE_THRESHOLDS.geminiCalls);
 });
 
 test("monthly alerts report labels and stay silent without Mongo", () => {
   const monthly = {
-    groqCalls: 60_000, elevenLabsCalls: 10, elevenLabsChars: 10,
+    groqCalls: 60_000, geminiCalls: 10_000, elevenLabsCalls: 10, elevenLabsChars: 10,
     sunoGenerations: 500, imageGenerations: 10,
   };
-  assert.deepEqual(exceededMonthlyUsageThresholds(monthly), ["Groq", "Suno"]);
+  assert.deepEqual(exceededMonthlyUsageThresholds(monthly), ["Groq", "Gemini", "Suno"]);
   assert.deepEqual(exceededMonthlyUsageThresholds(null), []);
   assert.deepEqual(
     exceededMonthlyUsageThresholds(monthly, {
-      groqCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0,
+      groqCalls: 0, geminiCalls: 0, elevenLabsChars: 0, sunoGenerations: 0, imageGenerations: 0,
     }),
     [],
   );
 });
 
 // Shutdown flushing is covered by tests/graceful-shutdown.test.ts.
+
+// ── Gemini usage counter ────────────────────────────────────────────────────
+
+test("direct Gemini counts once per successful API call, never on failure", async () => {
+  const { answerDirectlyWithGemini } = await import("../src/discord/ai-gemini-multi-intent.js");
+  const context = { authorName: "Maxime", createdAt: new Date("2026-12-10T12:00:00Z") };
+  const clientWith = (create: () => Promise<unknown>) =>
+    ({ chat: { completions: { create } } }) as never;
+  const ok = await answerDirectlyWithGemini("Comment tu vas ?", context,
+    clientWith(async () => ({ choices: [{ message: { content: "Bien !" } }] })), async () => []);
+  assert.equal(ok.ok, true);
+  assert.equal(getUsageSnapshot().geminiCalls, 1);
+  // Empty answer: the API call succeeded and consumed quota, so it counts.
+  const empty = await answerDirectlyWithGemini("Comment tu vas ?", context,
+    clientWith(async () => ({ choices: [{ message: { content: "  " } }] })), async () => []);
+  assert.deepEqual(empty, { ok: false, reason: "empty_response" });
+  assert.equal(getUsageSnapshot().geminiCalls, 2);
+  const failed = await answerDirectlyWithGemini("Comment tu vas ?", context,
+    clientWith(async () => { throw new Error("provider down"); }), async () => []);
+  assert.deepEqual(failed, { ok: false, reason: "provider_error" });
+  assert.equal(getUsageSnapshot().geminiCalls, 2); // failure does not count
+  const unconfigured = await answerDirectlyWithGemini("Comment tu vas ?", context, null, async () => []);
+  assert.deepEqual(unconfigured, { ok: false, reason: "not_configured" });
+  assert.equal(getUsageSnapshot().geminiCalls, 2);
+});
+
+test("every Gemini API call site is paired with a usage counter", async () => {
+  // Guard against a future Gemini call escaping the counter (as happened
+  // with 8 Groq call sites): each completions.create in the Gemini module
+  // must have its own recordUsage("gemini").
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile("src/discord/ai-gemini-multi-intent.ts", "utf8");
+  const calls = source.match(/chat\.completions\.create\(/g)?.length ?? 0;
+  const counted = source.match(/recordUsage\("gemini"\)/g)?.length ?? 0;
+  assert.ok(calls >= 2);
+  assert.equal(counted, calls);
+});

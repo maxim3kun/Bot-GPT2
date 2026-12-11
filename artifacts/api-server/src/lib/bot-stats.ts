@@ -28,16 +28,17 @@ export function getUptimeSeconds(): number {
 
 // ── Provider usage counters (this process/session only) ─────────────────────
 //
-// Groq calls were already counted; ElevenLabs, Suno and image generation
-// were not, so the owner had no visibility on the paid/quota-limited
+// Groq calls were already counted; ElevenLabs, Suno, image generation and
+// Gemini were not, so the owner had no visibility on the paid/quota-limited
 // providers between restarts. Counters only: nothing is blocked here.
 // Optional alert thresholds (per session) are surfaced in !status and
 // /api/stats; they never stop a request.
 
-export type UsageProvider = "groq" | "elevenlabs" | "suno" | "images";
+export type UsageProvider = "groq" | "gemini" | "elevenlabs" | "suno" | "images";
 
 export interface UsageSnapshot {
   groqCalls: number;
+  geminiCalls: number;
   elevenLabsCalls: number;
   /** Characters sent to ElevenLabs TTS (its billing unit). */
   elevenLabsChars: number;
@@ -47,6 +48,7 @@ export interface UsageSnapshot {
 
 const usage: UsageSnapshot = {
   groqCalls: 0,
+  geminiCalls: 0,
   elevenLabsCalls: 0,
   elevenLabsChars: 0,
   sunoGenerations: 0,
@@ -70,11 +72,12 @@ export function setUsageRecorder(recorder: UsageRecorder | null): void {
 export function recordUsage(provider: UsageProvider, units = 1): void {
   const amount = Number.isFinite(units) && units > 0 ? Math.floor(units) : 1;
   const delta: UsageSnapshot = {
-    groqCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
+    groqCalls: 0, geminiCalls: 0, elevenLabsCalls: 0, elevenLabsChars: 0,
     sunoGenerations: 0, imageGenerations: 0,
   };
   switch (provider) {
     case "groq": usage.groqCalls += amount; delta.groqCalls = amount; break;
+    case "gemini": usage.geminiCalls += amount; delta.geminiCalls = amount; break;
     case "elevenlabs":
       usage.elevenLabsCalls += 1;
       usage.elevenLabsChars += amount;
@@ -98,6 +101,7 @@ export function getUsageSnapshot(): UsageSnapshot {
 /** Test helper: counters are process-global, so suites reset them first. */
 export function resetUsageCounters(): void {
   usage.groqCalls = 0;
+  usage.geminiCalls = 0;
   usage.elevenLabsCalls = 0;
   usage.elevenLabsChars = 0;
   usage.sunoGenerations = 0;
@@ -106,6 +110,7 @@ export function resetUsageCounters(): void {
 
 export interface UsageThresholds {
   groqCalls: number;
+  geminiCalls: number;
   elevenLabsChars: number;
   sunoGenerations: number;
   imageGenerations: number;
@@ -114,6 +119,7 @@ export interface UsageThresholds {
 /** Prudent per-session defaults; override via USAGE_ALERT_* (0 disables). */
 export const DEFAULT_USAGE_THRESHOLDS: UsageThresholds = {
   groqCalls: 5_000,
+  geminiCalls: 1_000,
   elevenLabsChars: 50_000,
   sunoGenerations: 50,
   imageGenerations: 200,
@@ -130,6 +136,7 @@ export function usageThresholdsFromEnv(
 ): UsageThresholds {
   return {
     groqCalls: parseThreshold(env["USAGE_ALERT_GROQ_CALLS"], DEFAULT_USAGE_THRESHOLDS.groqCalls),
+    geminiCalls: parseThreshold(env["USAGE_ALERT_GEMINI_CALLS"], DEFAULT_USAGE_THRESHOLDS.geminiCalls),
     elevenLabsChars: parseThreshold(env["USAGE_ALERT_ELEVENLABS_CHARS"], DEFAULT_USAGE_THRESHOLDS.elevenLabsChars),
     sunoGenerations: parseThreshold(env["USAGE_ALERT_SUNO_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.sunoGenerations),
     imageGenerations: parseThreshold(env["USAGE_ALERT_IMAGE_GENERATIONS"], DEFAULT_USAGE_THRESHOLDS.imageGenerations),
@@ -143,6 +150,7 @@ export function exceededUsageThresholds(
 ): string[] {
   const exceeded: string[] = [];
   if (thresholds.groqCalls > 0 && snapshot.groqCalls >= thresholds.groqCalls) exceeded.push("Groq");
+  if (thresholds.geminiCalls > 0 && snapshot.geminiCalls >= thresholds.geminiCalls) exceeded.push("Gemini");
   if (thresholds.elevenLabsChars > 0 && snapshot.elevenLabsChars >= thresholds.elevenLabsChars) exceeded.push("ElevenLabs");
   if (thresholds.sunoGenerations > 0 && snapshot.sunoGenerations >= thresholds.sunoGenerations) exceeded.push("Suno");
   if (thresholds.imageGenerations > 0 && snapshot.imageGenerations >= thresholds.imageGenerations) exceeded.push("Images");
@@ -159,6 +167,7 @@ export function exceededUsageThresholds(
 
 export const DEFAULT_MONTHLY_USAGE_THRESHOLDS: UsageThresholds = {
   groqCalls: 50_000,
+  geminiCalls: 10_000,
   elevenLabsChars: 100_000,
   sunoGenerations: 500,
   imageGenerations: 2_000,
@@ -169,6 +178,7 @@ export function monthlyUsageThresholdsFromEnv(
 ): UsageThresholds {
   return {
     groqCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_GROQ_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.groqCalls),
+    geminiCalls: parseThreshold(env["USAGE_ALERT_MONTHLY_GEMINI_CALLS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.geminiCalls),
     elevenLabsChars: parseThreshold(env["USAGE_ALERT_MONTHLY_ELEVENLABS_CHARS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.elevenLabsChars),
     sunoGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_SUNO_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.sunoGenerations),
     imageGenerations: parseThreshold(env["USAGE_ALERT_MONTHLY_IMAGE_GENERATIONS"], DEFAULT_MONTHLY_USAGE_THRESHOLDS.imageGenerations),
