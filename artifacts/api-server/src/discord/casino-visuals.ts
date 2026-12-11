@@ -9,8 +9,10 @@ import {
 } from "./game-economy-logic.js";
 import { addBotSectionBrand, BOT_EMBED_COLORS } from "./bot-visual-style.js";
 
-export function formatCasinoCoins(amount: number): string {
-  return `${amount.toLocaleString("fr-FR")} pièce${amount === 1 ? "" : "s"}`;
+export function formatCasinoCoins(amount: number, french = true): string {
+  return french
+    ? `${amount.toLocaleString("fr-FR")} pièce${amount === 1 ? "" : "s"}`
+    : `${amount.toLocaleString("en-US")} coin${amount === 1 ? "" : "s"}`;
 }
 
 function signedCoins(amount: number): string {

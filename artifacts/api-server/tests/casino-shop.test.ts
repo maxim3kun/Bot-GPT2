@@ -22,6 +22,13 @@ import {
   type CasinoShopPurchaseState,
 } from "../src/discord/casino-shop-logic.js";
 import { InsufficientCoinsError } from "../src/discord/casino-store.js";
+import {
+  casinoBalanceReply,
+  casinoDailyAlreadyReply,
+  casinoDailyClaimedReply,
+  casinoTipReply,
+} from "../src/discord/casino-command.js";
+import { formatCasinoCoins } from "../src/discord/casino-visuals.js";
 
 function shopRole(options: {
   id?: string;
@@ -358,4 +365,20 @@ test("shop validation and errors are available in English for anglophone users",
   assert.doesNotMatch(shown, /Missing Permissions|50013|\/guilds\//);
   // French remains the default for existing callers.
   assert.match(validateShopPrice(0) ?? "", /Le prix doit être compris/);
+});
+
+test("casino balance, daily and tip replies are available in English", () => {
+  assert.match(casinoBalanceReply(1_234, false), /Global balance: \*\*1,234 coins\*\*/);
+  assert.match(casinoBalanceReply(1_234, false), /first finished game of the day/);
+  assert.match(casinoDailyClaimedReply(500, false), /free coins! Your balance is now \*\*500 coins\*\*/);
+  assert.match(casinoDailyAlreadyReply(new Date(0), false), /already claimed your daily coins/);
+  const tip = casinoTipReply(1_000, 2_500, 300, false, false);
+  assert.match(tip, /virtual tip of \*\*1,000 coins\*\* \(this tip was already recorded\)/);
+  assert.match(tip, /given \*\*2,500 coins\*\* in total/);
+  assert.match(tip, /doesn't actually change my AI capabilities/);
+  assert.equal(formatCasinoCoins(1, false), "1 coin");
+  // French remains the default for existing callers.
+  assert.match(casinoBalanceReply(1_234), /Solde global/);
+  assert.match(casinoTipReply(10, 10, 5, true), /Merci pour ton tip virtuel/);
+  assert.equal(formatCasinoCoins(1), "1 pièce");
 });
