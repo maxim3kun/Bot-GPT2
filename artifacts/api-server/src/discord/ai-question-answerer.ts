@@ -74,6 +74,16 @@ export interface AiQuestionAnswererDeps {
   getBotUserId: () => string | undefined;
 }
 
+/**
+ * Typing indicators are cosmetic: never await them. A queued or slow typing
+ * REST call must not delay the AI work, and must not sit in Discord's REST
+ * queue ahead of the actual reply.
+ */
+export function sendTypingQuietly(message: Message): void {
+  if (!isSendable(message.channel)) return;
+  void message.channel.sendTyping().catch(() => null);
+}
+
 export function createAiQuestionAnswerer(deps: AiQuestionAnswererDeps) {
   const { openai, researchRetryPlanner, stripMentions, getBotUserId } = deps;
 
@@ -250,7 +260,7 @@ export function createAiQuestionAnswerer(deps: AiQuestionAnswererDeps) {
     prompt: string,
     language: UserLang,
   ): Promise<void> => {
-    if (isSendable(message.channel)) await message.channel.sendTyping();
+    sendTypingQuietly(message);
     let evidence: WebSearchResult[] = [];
     try {
       const research = await measureAiRequestStage("research", () => researchForTurn(
@@ -350,7 +360,7 @@ export function createAiQuestionAnswerer(deps: AiQuestionAnswererDeps) {
     let transportHandledSeparately = false;
     if (!chartContext && !compactWritingRequest && !suppressWebResearch && openai &&
       !isExplicitResearchChartRequest(prompt) && isPotentialMixedRequest(prompt)) {
-      if (isSendable(message.channel)) await message.channel.sendTyping();
+      sendTypingQuietly(message);
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       alreadyModerated = true;
       const resolved = await measureAiRequestStage("routing", () =>
@@ -409,7 +419,7 @@ export function createAiQuestionAnswerer(deps: AiQuestionAnswererDeps) {
     }
 
     try {
-      if (isSendable(message.channel)) await message.channel.sendTyping();
+      sendTypingQuietly(message);
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return;
       if (compactWritingRequest) {
         await replyWithCompactWritingHelp(message, prompt, openai, aiResponseLang);
@@ -491,7 +501,7 @@ export function createAiQuestionAnswerer(deps: AiQuestionAnswererDeps) {
       let retriedWithResearch = false;
       if (!chartContext && !isExplicitResearchChartRequest(prompt) && webResults.length === 0 && needsFallbackWebResearch(rawReply, route.intent)) {
         retriedWithResearch = true;
-        if (isSendable(message.channel)) await message.channel.sendTyping();
+        sendTypingQuietly(message);
         let fallbackResearch: Awaited<ReturnType<typeof researchForTurn>>;
         try {
           fallbackResearch = await measureAiRequestStage("research", () => researchForTurn(

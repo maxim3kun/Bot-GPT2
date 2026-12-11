@@ -373,7 +373,7 @@ export async function handleAiMessageAnalysis(
   }
   analysisCooldowns.set(cooldownKey, now + ANALYSIS_COOLDOWN_MS);
 
-  if (message.channel.isSendable()) await message.channel.sendTyping();
+  if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => null);
   const count = requestedMessageCount(text);
   const scan = await collectServerMessages(message, target.id, count);
   if (scan.accessibleChannels === 0) {

@@ -129,7 +129,14 @@ export function formatAiRequestTraceSummary(
     "routing", "research", "action", "provider", "delivery", "delivery_initial", "delivery_followup",
   ];
   const hasDeliverySamples = measuredStages.has("delivery");
+  const hasDeliveryBreakdown = measuredStages.has("delivery_initial") || measuredStages.has("delivery_followup");
   const lines = stageOrder.flatMap(stage => {
+    // "delivery" is the aggregate of initial + follow-up sends for the same
+    // requests. Showing it next to its own breakdown double-counts the same
+    // wait and made p95 values look contradictory (aggregate over more,
+    // older samples than the breakdown). Keep the aggregate only for traces
+    // recorded before the breakdown existed.
+    if (stage === "delivery" && hasDeliveryBreakdown) return [];
     const samples = measuredStages.get(stage);
     if (!samples?.length) {
       if (hasDeliverySamples && (stage === "delivery_initial" || stage === "delivery_followup")) {
@@ -138,9 +145,12 @@ export function formatAiRequestTraceSummary(
       return [];
     }
     const durations = samples.map(sample => sample.durationMs).sort((a, b) => a - b);
-    const p95 = durations[Math.max(0, Math.ceil(durations.length * 0.95) - 1)] ?? 0;
+    const percentile = (ratio: number) =>
+      durations[Math.max(0, Math.ceil(durations.length * ratio) - 1)] ?? 0;
     const failures = samples.filter(sample => sample.outcome === "error").length;
-    return [`• ${stageLabels[stage]} : p95 ${p95} ms · ${failures} échec(s) / ${samples.length}`];
+    // p50 next to p95: on small samples p95 is close to the worst case, so
+    // p95 alone made a single slow Discord send look like the norm.
+    return [`• ${stageLabels[stage]} : p50 ${percentile(0.5)} ms · p95 ${percentile(0.95)} ms · ${failures} échec(s) / ${samples.length}`];
   });
   const seenFailures = new Set<string>();
   const failures = [...events]

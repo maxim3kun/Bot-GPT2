@@ -66,7 +66,7 @@ export async function handleMentionAiChat(ctx: MessageHandlerContext): Promise<b
     const suppressWebResearch = textRoute.suppressWebResearch;
     const suppressActions = textRoute.suppressActions;
     if (!suppressActions && await handleExplicitMemoryRequest(message, userText, botId, aiResponseLang)) return true;
-    if (isSendable(message.channel)) await message.channel.sendTyping();
+    if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => null);
     let alreadyModerated = false;
     if (openai && await hasPlayfulGrudge(message.guildId, message.author.id)) {
       if (await moderateMentionedMessage(message, openai, aiResponseLang)) return true;
@@ -110,7 +110,7 @@ export async function handleMentionAiChat(ctx: MessageHandlerContext): Promise<b
     let transportHandledSeparately = false;
     if (!chartContext && !compactWritingRequest && !suppressWebResearch && openai &&
       !isExplicitResearchChartRequest(userText) && isPotentialMixedRequest(userText)) {
-      if (isSendable(message.channel)) await message.channel.sendTyping();
+      if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => null);
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return true;
       alreadyModerated = true;
       const resolved = await measureAiRequestStage("routing", () =>
@@ -170,7 +170,7 @@ export async function handleMentionAiChat(ctx: MessageHandlerContext): Promise<b
       // Normally only AI answers need a moderation check. An active playful
       // memory also checks deterministic routes so an apology or stop request
       // can clear that state immediately.
-      if (isSendable(message.channel)) await message.channel.sendTyping();
+      if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => null);
       if (!alreadyModerated && await moderateMentionedMessage(message, openai, aiResponseLang)) return true;
       if (compactWritingRequest) {
         await replyWithCompactWritingHelp(message, userText, openai, aiResponseLang);

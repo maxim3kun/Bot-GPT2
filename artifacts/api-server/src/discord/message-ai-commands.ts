@@ -73,7 +73,7 @@ export async function handleMessageAiCommand(context: MessageAiCommandContext): 
       if (!await requireConsent(message)) return true;
       try {
         const topic = args.join(" ").trim();
-        if (message.channel.isSendable()) await message.channel.sendTyping();
+        if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => null);
         const prompt = topic
           ? `Generate a short, absurd and funny conspiracy theory about: "${topic}". Under 200 words. Be creative, dramatic, ridiculous. Start directly with the theory.`
           : "Generate a short, absurd and funny random conspiracy theory. Under 200 words. Be creative, dramatic, ridiculous. Start directly with the theory.";

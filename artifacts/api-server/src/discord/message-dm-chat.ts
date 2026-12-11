@@ -146,7 +146,7 @@ export async function handleDmAiChat(ctx: MessageHandlerContext): Promise<boolea
     }
     try {
       if (compactWritingRequest) {
-        if (isSendable(message.channel)) await message.channel.sendTyping();
+        if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => null);
         await replyWithCompactWritingHelp(message, userText, openai, aiResponseLang);
         return true;
       }
@@ -166,7 +166,7 @@ export async function handleDmAiChat(ctx: MessageHandlerContext): Promise<boolea
         ? { handled: false, preferenceGuidance: "" }
         : await tryOwnerKnowledgeResponse(message, userText, route, Boolean(multiIntent), aiResponseLang, getBotUserId());
       if (ownerKnowledge.handled) return true;
-      if (isSendable(message.channel)) await message.channel.sendTyping();
+      if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => null);
       addToHistory(conversationKey(message), "user", currentUserTurn(message, userText));
       const history = getAiHistory(conversationKey(message));
       const timeQuery = chartContext ? undefined : multiIntent?.timeQuery ?? (route.intent === "time" ? userText : undefined);
