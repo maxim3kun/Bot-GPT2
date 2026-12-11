@@ -69,10 +69,14 @@ export const CASINO_SLASH_COMMANDS = [
         .setDescription("Bet game coins on a European roulette spin")
         .setDescriptionLocalizations({ fr: "Miser des pièces sur un tour de roulette européenne" })
         .addIntegerOption(opt =>
-          opt.setName("mise").setDescription("Wager from 1 to 5,000 coins").setMinValue(1).setMaxValue(5000).setRequired(true),
+          opt.setName("mise").setDescription("Wager from 1 to 5,000 coins")
+            .setDescriptionLocalizations({ fr: "Mise de 1 à 5 000 pièces" })
+            .setMinValue(1).setMaxValue(5000).setRequired(true),
         )
         .addStringOption(opt =>
-          opt.setName("pari").setDescription("Choose the outcome to bet on").setRequired(true).addChoices(
+          opt.setName("pari").setDescription("Choose the outcome to bet on")
+            .setDescriptionLocalizations({ fr: "Choisir le résultat sur lequel miser" })
+            .setRequired(true).addChoices(
             { name: "Red", name_localizations: { fr: "Rouge" }, value: "red" },
             { name: "Black", name_localizations: { fr: "Noir" }, value: "black" },
             { name: "Odd", name_localizations: { fr: "Impair" }, value: "odd" },
@@ -81,7 +85,9 @@ export const CASINO_SLASH_COMMANDS = [
           ),
         )
         .addIntegerOption(opt =>
-          opt.setName("numero").setDescription("Required only for an exact-number bet").setMinValue(0).setMaxValue(36).setRequired(false),
+          opt.setName("numero").setDescription("Required only for an exact-number bet")
+            .setDescriptionLocalizations({ fr: "Requis uniquement pour un pari sur un numéro exact" })
+            .setMinValue(0).setMaxValue(36).setRequired(false),
         ),
     )
     .addSubcommand(sub =>
@@ -89,7 +95,9 @@ export const CASINO_SLASH_COMMANDS = [
         .setDescription("Play blackjack with hit and stand buttons")
         .setDescriptionLocalizations({ fr: "Jouer au blackjack avec les boutons Tirer et Rester" })
         .addIntegerOption(opt =>
-          opt.setName("mise").setDescription("Wager from 1 to 5,000 coins").setMinValue(1).setMaxValue(5000).setRequired(true),
+          opt.setName("mise").setDescription("Wager from 1 to 5,000 coins")
+            .setDescriptionLocalizations({ fr: "Mise de 1 à 5 000 pièces" })
+            .setMinValue(1).setMaxValue(5000).setRequired(true),
         ),
     )
     .addSubcommandGroup(group =>
@@ -174,21 +182,24 @@ export const CASINO_SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName("shellgame")
     .setDescription("Play the Shell Game — follow the ball and find the right cup!")
+    .setDescriptionLocalizations({ fr: "Jouer au bonneteau : suis la balle et trouve le bon gobelet !" })
     .addStringOption(opt =>
       opt.setName("difficulty")
         .setDescription("Game difficulty")
+        .setDescriptionLocalizations({ fr: "Difficulté de la partie" })
         .addChoices(
-          { name: "🟢 Easy (3 cups)",   value: "easy"   },
-          { name: "🟡 Medium (4 cups)", value: "medium" },
-          { name: "🔴 Hard (5 cups)",   value: "hard"   },
+          { name: "🟢 Easy (3 cups)", name_localizations: { fr: "🟢 Facile (3 gobelets)" }, value: "easy" },
+          { name: "🟡 Medium (4 cups)", name_localizations: { fr: "🟡 Moyen (4 gobelets)" }, value: "medium" },
+          { name: "🔴 Hard (5 cups)", name_localizations: { fr: "🔴 Difficile (5 gobelets)" }, value: "hard" },
         ),
     )
     .addStringOption(opt =>
       opt.setName("action")
         .setDescription("Action to perform")
+        .setDescriptionLocalizations({ fr: "Action à effectuer" })
         .addChoices(
-          { name: "Play",  value: "play"  },
-          { name: "Stats", value: "stats" },
+          { name: "Play", name_localizations: { fr: "Jouer" }, value: "play" },
+          { name: "Stats", name_localizations: { fr: "Statistiques" }, value: "stats" },
         ),
     )
     .addIntegerOption(opt =>

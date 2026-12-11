@@ -132,7 +132,7 @@ export async function handleDataExportCommand(
 
   activeExports += 1;
   try {
-    if (isSendable(message.channel)) await message.channel.sendTyping().catch(() => undefined);
+    if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => undefined);
     const page = await fetchPage(input);
     if (command === "excel") {
       const tables = extractPageTables(page.html);

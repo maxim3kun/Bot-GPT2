@@ -49,7 +49,7 @@ export async function runAiBattle(
       return;
     }
 
-    await channel.sendTyping();
+    void channel.sendTyping().catch(() => undefined);
     const forPrompt = round === 1
       ? `Opening argument FOR: "${topic}". Write 150-200 words.`
       : `Round ${round}: respond to your opponent and reinforce your position. Write 150-200 words.`;
@@ -72,7 +72,7 @@ export async function runAiBattle(
       stoppedBattles.delete(channelId);
       return;
     }
-    await bot2SendableChannel.sendTyping();
+    void bot2SendableChannel.sendTyping().catch(() => undefined);
     await sleep(20000);
 
     const againstPrompt = `Round ${round}: counter ${bot1Name}'s argument: "${forArg}". Write 150-200 words.`;
@@ -95,7 +95,7 @@ export async function runAiBattle(
         stoppedBattles.delete(channelId);
         return;
       }
-      await channel.sendTyping();
+      void channel.sendTyping().catch(() => undefined);
       await sleep(20000);
     }
   }

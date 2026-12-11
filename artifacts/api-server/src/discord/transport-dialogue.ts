@@ -71,7 +71,7 @@ export function createTransportDialogue(
             : "Request one action at a time. No journey or other action was started.", allowedMentions: { parse: [] } });
           return true;
         }
-        if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
+        if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => undefined);
         const result = await service.reply(scope, input, language, options.continuationOnly, options.journey);
         if (!await authorize(message, language)) { service.clear(scope); cards.invalidate(scope); return true; }
         if (result?.content) {

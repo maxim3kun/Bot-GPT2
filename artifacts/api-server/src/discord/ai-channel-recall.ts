@@ -187,7 +187,7 @@ export async function handleChannelRecallRequest(
     return true;
   }
 
-  if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
+  if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => undefined);
   const search = await searchOwnMessagesForChannel(message, topic);
 
   if (!search.accessibleChannels) {

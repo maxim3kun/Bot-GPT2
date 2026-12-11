@@ -108,6 +108,14 @@ test("casino and Shell Game publish the bounded coin economy options", () => {
   const wager = shellgame?.options?.find(option => option.name === "mise");
   assert.equal(wager?.min_value, 0);
   assert.equal(wager?.max_value, 5000);
+  // Every casino/Shell Game description and choice is localized for French clients,
+  // while the default description stays English for everyone else.
+  const walk = (node: { description?: string; description_localizations?: Record<string, string>; options?: readonly unknown[]; choices?: readonly { name_localizations?: Record<string, string> }[] }): void => {
+    assert.ok(node.description_localizations?.fr, `missing fr localization for: ${node.description}`);
+    for (const choice of node.choices ?? []) assert.ok(choice.name_localizations?.fr);
+    for (const option of node.options ?? []) walk(option as typeof node);
+  };
+  walk(casino); walk(shellgame!);
 });
 
 test("bulk overwrite preserves the existing Activity Entry Point", () => {

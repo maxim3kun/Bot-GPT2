@@ -85,7 +85,7 @@ export async function handlePublicTransportRequest(message: Message, text: strin
   if (!query) return false;
 
   try {
-    if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
+    if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => undefined);
     const result = await franceTransport.search(query, language);
     await replyWithTransportResult(message, query, result, language, "public_transport_stop_choice");
   } catch (error) {

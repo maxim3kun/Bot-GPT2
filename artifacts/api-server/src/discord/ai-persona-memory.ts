@@ -441,7 +441,7 @@ export async function learnPersona(
     await saveAiPersona(persona);
   }
 
-  if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
+  if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => undefined);
   const scan = await collectServerMessages(
     message,
     userId,

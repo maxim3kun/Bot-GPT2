@@ -44,7 +44,7 @@ export async function playTrivia(message: Message, openai: OpenAI): Promise<void
   activeTriviaGames.add(channel.id);
 
   try {
-    await channel.sendTyping();
+    void channel.sendTyping().catch(() => undefined);
 
     const gen = await openai.chat.completions.create({
       model: "openai/gpt-oss-20b",

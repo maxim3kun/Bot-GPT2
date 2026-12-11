@@ -25,7 +25,7 @@ export function createWeatherDialogue(service=new WeatherConversation(),authoriz
         if(commandSafety(input)==="multiple"||!safeSearchText(input,300)){
           await message.reply({content:weatherWords(language).invalidParameters,allowedMentions:{parse:[]}});return true;
         }
-        if(message.channel.isSendable())await message.channel.sendTyping().catch(()=>undefined);
+        if(message.channel.isSendable())void message.channel.sendTyping().catch(()=>undefined);
         const result=await service.reply(scope,input,language,request??undefined,
           service.needsDestination(scope,request??undefined)?destination(message,options.personaId):null);
         if(!await authorize(message,language)){service.clear(scope);return true;}

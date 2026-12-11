@@ -22,7 +22,7 @@ export function cleanLegalText(value: string, maxLength = 3_800): string {
 
 export async function sendTyping(message: Message): Promise<void> {
   const channel = message.channel as typeof message.channel & { sendTyping?: () => Promise<void> };
-  await channel.sendTyping?.().catch(() => undefined);
+  void channel.sendTyping?.().catch(() => undefined);
 }
 
 export function dateText(date: string, language: CivicLanguage): string {

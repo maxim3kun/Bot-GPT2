@@ -242,7 +242,7 @@ export async function respondWithPersona(
     }
   } else if (!multiIntent && await handlePublicTransportRequest(message, prompt, responseLanguage)) return;
   // Typing is cosmetic. A Discord REST timeout must not cancel the persona's answer.
-  if (message.channel.isSendable()) await message.channel.sendTyping().catch(() => undefined);
+  if (message.channel.isSendable()) void message.channel.sendTyping().catch(() => undefined);
   const isMaximePersona = persona.name.trim().toLowerCase() === "maxime";
   const knowledgeContext = personaKnowledgeContext(persona, message.author.id, !isMaximePersona);
   const personalContext = await getAiPromptContext(message.guildId, message.author.id, false);

@@ -348,7 +348,7 @@ export async function handleMemeCommand(
     return;
   }
 
-  if (isSendable(message.channel)) await message.channel.sendTyping().catch(() => undefined);
+  if (isSendable(message.channel)) void message.channel.sendTyping().catch(() => undefined);
   try {
     const source = attachment ? await fetchAttachment(attachment) : undefined;
     const buffer = await composeMeme(top, bottom, parsed.theme, source);
