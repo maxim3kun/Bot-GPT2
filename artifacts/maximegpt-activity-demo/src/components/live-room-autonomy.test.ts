@@ -41,7 +41,11 @@ import {
   ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO,
   ROOM_WALK_CYCLE_SECONDS,
   roomWalkTimeForProgress,
+  planRoomWalkPath,
+  pushOutOfRoomObstacles,
+  roomSegmentBlocked,
   routeProgressFromPosition,
+  type RoomObstacle,
 } from './live-room-gait.ts';
 
 test('repeats desk play, a continuous walk, the window, and a continuous return', () => {
@@ -409,4 +413,51 @@ test('softens the source animation when retargeting it onto the VRM rest pose', 
   assert.ok(bone.quaternion.angleTo(base) > 0.25);
   assert.ok(bone.quaternion.angleTo(base) < 0.3);
   assert.equal(excludedArm.quaternion.angleTo(base), 0);
+});
+
+// Furniture footprints (height ratios) mirroring live-vrm-avatar.
+const ROOM_OBSTACLES: RoomObstacle[] = [
+  { kind: 'rect', minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
+  { kind: 'circle', x: 0.9, z: -0.52, radius: 0.3 },
+  { kind: 'rect', minX: -1.01, maxX: 0.49, minZ: -1.01, maxZ: -0.21 },
+];
+const ROOM_POIS = [
+  { x: 1.22, z: -0.12 }, { x: 0.6, z: -0.38 }, { x: 0.88, z: 0.34 },
+  { x: 0.4, z: -0.13 }, { x: 0.85, z: 0.02 },
+];
+
+test('walk bob never lifts the feet off the floor', () => {
+  for (let i = 0; i <= 200; i += 1) {
+    const pose = getRoomWalkPose((i / 200) * ROOM_WALK_CYCLE_SECONDS);
+    assert.ok(pose.bodyBob <= 0, `bodyBob lifted at step ${i}: ${pose.bodyBob}`);
+    assert.ok(pose.bodyBob >= -0.006);
+  }
+});
+
+test('planned strolls between every pair of spots never cross furniture', () => {
+  for (const start of ROOM_POIS) {
+    for (const target of ROOM_POIS) {
+      if (start === target) continue;
+      const path = planRoomWalkPath(start, target, ROOM_OBSTACLES, 0.08);
+      let from = start;
+      for (const waypoint of path) {
+        assert.equal(
+          roomSegmentBlocked(from, waypoint, ROOM_OBSTACLES), false,
+          `segment ${JSON.stringify(from)} -> ${JSON.stringify(waypoint)} crosses furniture`,
+        );
+        from = waypoint;
+      }
+      assert.deepEqual(path[path.length - 1], target);
+    }
+  }
+});
+
+test('push-out keeps the avatar outside desk, chair and bed', () => {
+  for (const inside of [{ x: 1.38, z: -0.52 }, { x: 0.9, z: -0.52 }, { x: -0.26, z: -0.61 }]) {
+    const pushed = pushOutOfRoomObstacles(inside, ROOM_OBSTACLES);
+    for (const o of ROOM_OBSTACLES) {
+      if (o.kind === 'circle') assert.ok(Math.hypot(pushed.x - o.x, pushed.z - o.z) >= o.radius - 1e-9);
+      else assert.ok(pushed.x <= o.minX || pushed.x >= o.maxX || pushed.z <= o.minZ || pushed.z >= o.maxZ);
+    }
+  }
 });

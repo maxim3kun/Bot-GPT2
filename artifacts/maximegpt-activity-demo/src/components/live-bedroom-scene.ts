@@ -575,8 +575,8 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   const shadowContext = shadowCanvas.getContext('2d');
   if (shadowContext) {
     const gradient = shadowContext.createRadialGradient(128, 64, 7, 128, 64, 64);
-    gradient.addColorStop(0, 'rgba(27, 31, 38, 0.34)');
-    gradient.addColorStop(0.52, 'rgba(27, 31, 38, 0.17)');
+    gradient.addColorStop(0, 'rgba(24, 27, 34, 0.46)');
+    gradient.addColorStop(0.55, 'rgba(24, 27, 34, 0.24)');
     gradient.addColorStop(1, 'rgba(27, 31, 38, 0)');
     shadowContext.fillStyle = gradient;
     shadowContext.fillRect(0, 0, 256, 128);
@@ -591,10 +591,10 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     side: DoubleSide,
   });
   materials.add(shadowMaterial);
-  const avatarShadow = new Mesh(new PlaneGeometry(0.78 * h, 0.34 * h), shadowMaterial);
+  const avatarShadow = new Mesh(new PlaneGeometry(0.52 * h, 0.3 * h), shadowMaterial);
   avatarShadow.name = 'avatar-contact-shadow';
   avatarShadow.rotation.x = -Math.PI / 2;
-  avatarShadow.position.set(walkStartX, 0.003 * h, walkStartZ);
+  avatarShadow.position.set(walkStartX, LIVE_BEDROOM_FLOOR_TOP_RATIO * h + 0.004 * h, walkStartZ);
   avatarShadow.renderOrder = 1;
   group.add(avatarShadow);
 

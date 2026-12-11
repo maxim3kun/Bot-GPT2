@@ -68,7 +68,10 @@ import {
   roomWalkStrideLengthForSegment,
   ROOM_WALK_CYCLE_SECONDS,
   roomRoutePointAtProgress,
+  planRoomWalkPath,
+  pushOutOfRoomObstacles,
   routeProgressFromPosition,
+  type RoomObstacle,
   type RoomRoutePoint,
   type RoomWalkClip,
 } from './live-room-gait';
@@ -257,6 +260,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     // Gentle companion wandering: slow strolls between points of interest,
     // distance-driven leg swing (no foot sliding), smooth turns, long idles.
     let wanderTarget: { x: number; z: number; faceWindow?: boolean } | null = null;
+    let wanderPath: RoomRoutePoint[] = [];
     let wanderIdleFor = 5 + Math.random() * 5;
     let wanderSpeed = 0;
     let wanderDistance = 0;
@@ -660,49 +664,83 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         const h = avatarHeight;
         const pois = [
           { x: deskPositionX, z: deskPositionZ },
-          { x: windowPositionX + h * 0.1, z: h * LIVE_BEDROOM_WINDOW_APPROACH_Z_RATIO, faceWindow: true },
+          { x: windowPositionX + h * 0.04, z: h * -0.38, faceWindow: true },
           { x: h * 0.88, z: h * 0.34 },
           { x: h * LIVE_BEDROOM_BED_APPROACH_X_RATIO, z: h * LIVE_BEDROOM_BED_APPROACH_Z_RATIO },
           { x: h * 0.85, z: h * 0.02 },
         ];
+        // Furniture footprints expanded by body radius: desk, chair (with
+        // casters) and bed. Strolls are planned via the open front lane
+        // whenever the direct line would cross one of them.
+        const roomObstacles: RoomObstacle[] = [
+          { kind: 'rect', minX: h * 0.9, maxX: h * 1.86, minZ: h * -0.78, maxZ: h * -0.26 },
+          { kind: 'circle', x: h * 0.9, z: h * -0.52, radius: h * 0.3 },
+          { kind: 'rect', minX: h * -1.01, maxX: h * 0.49, minZ: h * -1.01, maxZ: h * -0.21 },
+        ];
+        const setWanderTarget = (target: { x: number; z: number; faceWindow?: boolean }) => {
+          wanderTarget = target;
+          wanderPath = planRoomWalkPath(
+            { x: modelRoot.position.x, z: modelRoot.position.z },
+            target,
+            roomObstacles,
+            h * 0.08,
+          );
+        };
         const req = moveRequestRef.current;
         if (req && req.at !== lastMoveRequestAt) {
           lastMoveRequestAt = req.at;
-          wanderTarget = {
+          setWanderTarget({
             x: clamp(h * 0.85 + req.xRatio * h * 0.5, h * 0.38, deskPositionX),
-            z: clamp(h * (0.5 - req.yRatio * 0.55), h * -0.2, h * 0.42),
-          };
+            z: clamp(h * (0.5 - req.yRatio * 0.55), h * -0.14, h * 0.42),
+          });
         }
         const wanderPaused = wanderingPausedRef.current || currentMode !== 'ready';
         if (!wanderTarget && !wanderPaused && motionFactor > 0) {
           wanderIdleFor -= delta;
           if (wanderIdleFor <= 0) {
             const far = pois.filter((poi) => Math.hypot(poi.x - modelRoot.position.x, poi.z - modelRoot.position.z) > h * 0.35);
-            wanderTarget = far[Math.floor(Math.random() * far.length)] ?? pois[2]!;
+            setWanderTarget(far[Math.floor(Math.random() * far.length)] ?? pois[2]!);
           }
         }
         let wanderWalking = false;
         if (wanderTarget && motionFactor > 0) {
-          const dx = wanderTarget.x - modelRoot.position.x;
-          const dz = wanderTarget.z - modelRoot.position.z;
+          const finalDist = Math.hypot(
+            wanderTarget.x - modelRoot.position.x,
+            wanderTarget.z - modelRoot.position.z,
+          );
+          // Advance through planned waypoints (front lane detours included).
+          while (wanderPath.length > 1
+            && Math.hypot(wanderPath[0]!.x - modelRoot.position.x, wanderPath[0]!.z - modelRoot.position.z) < h * 0.05) {
+            wanderPath.shift();
+          }
+          const waypoint = wanderPath[0] ?? wanderTarget;
+          const dx = waypoint.x - modelRoot.position.x;
+          const dz = waypoint.z - modelRoot.position.z;
           const dist = Math.hypot(dx, dz);
-          if (dist < h * 0.03) {
+          if (finalDist < h * 0.03 && wanderPath.length <= 1) {
             wanderTarget = null;
+            wanderPath = [];
             wanderIdleFor = 7 + Math.random() * 8;
             wanderSpeed = 0;
-          } else if (!wanderPaused) {
+          } else if (!wanderPaused && dist > 1e-6) {
             wanderHeading = Math.atan2(dx, dz);
             const headingDiff = Math.atan2(Math.sin(wanderHeading - modelRoot.rotation.y), Math.cos(wanderHeading - modelRoot.rotation.y));
             const turnFactor = clamp(Math.cos(headingDiff), 0, 1);
-            // Slow stroll, easing out near the target: never a lurch.
-            const desiredSpeed = Math.min(h * 0.3, Math.max(h * 0.07, dist * 0.55)) * turnFactor;
+            // Slow stroll, easing out near the final target: never a lurch.
+            const desiredSpeed = Math.min(h * 0.22, Math.max(h * 0.055, finalDist * 0.45)) * turnFactor;
             wanderSpeed = MathUtils.damp(wanderSpeed, desiredSpeed, 2.2, delta);
             const step = Math.min(dist, wanderSpeed * delta);
             if (step > 0) {
               modelRoot.position.x += (dx / dist) * step;
               modelRoot.position.z += (dz / dist) * step;
+              const pushed = pushOutOfRoomObstacles(
+                { x: modelRoot.position.x, z: modelRoot.position.z },
+                roomObstacles,
+              );
+              modelRoot.position.x = pushed.x;
+              modelRoot.position.z = pushed.z;
               wanderDistance += step;
-              wanderWalking = wanderSpeed > h * 0.02;
+              wanderWalking = wanderSpeed > h * 0.015;
             }
           } else {
             wanderSpeed = MathUtils.damp(wanderSpeed, 0, 4, delta);
@@ -731,11 +769,6 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           }
         }
         wasMoving = moving;
-        if (moving) {
-          const routePosition = roomRoutePointAtProgress(activeRoutePoints, routeProgress);
-          modelRoot.position.x = routePosition.x;
-          modelRoot.position.z = routePosition.z;
-        }
         if (bedPose) {
           const sleepRootX = avatarHeight * LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO;
           const sleepRootY = avatarHeight * LIVE_BEDROOM_BED_SURFACE_Y_RATIO;
@@ -847,14 +880,14 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         const facingDelta = Math.atan2(Math.sin(facingTarget - modelRoot.rotation.y), Math.cos(facingTarget - modelRoot.rotation.y));
         modelRoot.rotation.y += facingDelta * (1 - Math.exp(-4.5 * delta));
 
-        const setBonePose = (name: BoneName, x: number, y: number, z: number) => {
+        const setBonePose = (name: BoneName, x: number, y: number, z: number, lambda = 3.5) => {
           const bone = bones.get(name);
           const base = baseRotations.get(name);
           if (!bone || !base) return;
           bone.rotation.set(
-            MathUtils.damp(bone.rotation.x, base.x + x, 3.5, delta),
-            MathUtils.damp(bone.rotation.y, base.y + y, 3.5, delta),
-            MathUtils.damp(bone.rotation.z, base.z + z, 3.5, delta),
+            MathUtils.damp(bone.rotation.x, base.x + x, lambda, delta),
+            MathUtils.damp(bone.rotation.y, base.y + y, lambda, delta),
+            MathUtils.damp(bone.rotation.z, base.z + z, lambda, delta),
           );
         };
 
@@ -868,12 +901,16 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         // matched to the stride so feet stay planted instead of sliding;
         // knees bend only while that leg swings forward.
         const legBlend = wanderBlend;
-        setBonePose('leftUpperLeg', walkPose.leftHip * 1.7 * legBlend + (sleeping ? 0.12 : 0), 0, 0);
-        setBonePose('rightUpperLeg', walkPose.rightHip * 1.7 * legBlend + (sleeping ? 0.12 : 0), 0, 0);
-        setBonePose('leftLowerLeg', -walkPose.leftKnee * 0.85 * legBlend + (sleeping ? -0.32 : 0), 0, 0);
-        setBonePose('rightLowerLeg', -walkPose.rightKnee * 0.85 * legBlend + (sleeping ? -0.32 : 0), 0, 0);
-        setBonePose('leftFoot', walkPose.leftFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0);
-        setBonePose('rightFoot', walkPose.rightFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0);
+        // Hip amplitude is matched to the distance-driven stride: a larger
+        // swing makes the stance foot travel backwards faster than the body
+        // travels forwards, which reads as skating/floating. Fast damping
+        // keeps the leg phase locked to distance instead of lagging it.
+        setBonePose('leftUpperLeg', walkPose.leftHip * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
+        setBonePose('rightUpperLeg', walkPose.rightHip * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
+        setBonePose('leftLowerLeg', -walkPose.leftKnee * 0.9 * legBlend + (sleeping ? -0.32 : 0), 0, 0, 16);
+        setBonePose('rightLowerLeg', -walkPose.rightKnee * 0.9 * legBlend + (sleeping ? -0.32 : 0), 0, 0, 16);
+        setBonePose('leftFoot', walkPose.leftFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
+        setBonePose('rightFoot', walkPose.rightFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
         setBonePose(
           'spine',
           breath
@@ -886,7 +923,6 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         // Gentle life only: no spontaneous gestures. Those read as
         // uncanny on this rig; breathing, micro-sway, blinking and a
         // slight head/gaze drift are enough.
-        modelRoot.position.x = deskPositionX;
         setBonePose('leftShoulder', 0, 0, 0);
         setBonePose('rightShoulder', 0, 0, 0);
         setBonePose(

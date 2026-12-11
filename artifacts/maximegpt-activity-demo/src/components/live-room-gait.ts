@@ -164,8 +164,10 @@ export function getRoomWalkPose(seconds: number): RoomWalkPose {
     rightFoot: -rightLift * 0.055,
     leftArmSwing: -stride * 0.14,
     rightArmSwing: stride * 0.14,
-    pelvisSway: Math.sin(phase * 2) * 0.016,
-    bodyBob: (1 - Math.cos(phase * 2)) * 0.007,
+    pelvisSway: Math.sin(phase * 2) * 0.014,
+    // Dip only, never a lift: the rest pose already has straight legs, so
+    // any positive bob raises both feet off the floor and reads as floating.
+    bodyBob: -(1 - Math.cos(phase * 2)) * 0.0025,
     torsoTwist: -stride * 0.024,
   };
 }
@@ -398,4 +400,78 @@ export function roomFootLandingPoint(
 
 export function roomWalkTimeForProgress(progress: number, duration: number): number {
   return clamp(progress, 0, 1) * Math.max(0, duration);
+}
+
+export interface RoomObstacleRect { kind: 'rect'; minX: number; maxX: number; minZ: number; maxZ: number }
+export interface RoomObstacleCircle { kind: 'circle'; x: number; z: number; radius: number }
+export type RoomObstacle = RoomObstacleRect | RoomObstacleCircle;
+
+function segmentIntersectsRect(a: RoomRoutePoint, b: RoomRoutePoint, r: RoomObstacleRect): boolean {
+  // Slab test; endpoints inside also count.
+  const dx = b.x - a.x; const dz = b.z - a.z;
+  let tMin = 0; let tMax = 1;
+  for (const [start, delta, lo, hi] of [[a.x, dx, r.minX, r.maxX], [a.z, dz, r.minZ, r.maxZ]] as const) {
+    if (Math.abs(delta) < 1e-9) { if (start < lo || start > hi) return false; }
+    else {
+      let t1 = (lo - start) / delta; let t2 = (hi - start) / delta;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+      if (tMin > tMax) return false;
+    }
+  }
+  return true;
+}
+
+function segmentIntersectsCircle(a: RoomRoutePoint, b: RoomRoutePoint, c: RoomObstacleCircle): boolean {
+  const dx = b.x - a.x; const dz = b.z - a.z;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 <= 1e-9 ? 0 : clamp(((c.x - a.x) * dx + (c.z - a.z) * dz) / len2, 0, 1);
+  return Math.hypot(a.x + dx * t - c.x, a.z + dz * t - c.z) < c.radius;
+}
+
+export function roomSegmentBlocked(a: RoomRoutePoint, b: RoomRoutePoint, obstacles: readonly RoomObstacle[]): boolean {
+  return obstacles.some((o) => o.kind === 'rect' ? segmentIntersectsRect(a, b, o) : segmentIntersectsCircle(a, b, o));
+}
+
+/**
+ * Plan a stroll that never crosses furniture: direct when clear, otherwise
+ * via the open front lane (laneZ, in front of desk/chair/bed), which is
+ * clear of every obstacle by construction of the room layout.
+ */
+export function planRoomWalkPath(
+  start: RoomRoutePoint,
+  target: RoomRoutePoint,
+  obstacles: readonly RoomObstacle[],
+  laneZ: number,
+): RoomRoutePoint[] {
+  if (!roomSegmentBlocked(start, target, obstacles)) return [target];
+  const laneStart = { x: start.x, z: laneZ };
+  const laneEnd = { x: target.x, z: laneZ };
+  const path: RoomRoutePoint[] = [];
+  if (Math.abs(start.z - laneZ) > 1e-6) path.push(laneStart);
+  if (Math.abs(target.x - start.x) > 1e-6) path.push(laneEnd);
+  path.push(target);
+  return path;
+}
+
+/** Push a point out of every obstacle (safety net under the planned path). */
+export function pushOutOfRoomObstacles(point: RoomRoutePoint, obstacles: readonly RoomObstacle[]): RoomRoutePoint {
+  let { x, z } = point;
+  for (const o of obstacles) {
+    if (o.kind === 'circle') {
+      const dx = x - o.x; const dz = z - o.z;
+      const d = Math.hypot(dx, dz);
+      if (d < o.radius) {
+        if (d < 1e-6) { z = o.z + o.radius; }
+        else { x = o.x + (dx / d) * o.radius; z = o.z + (dz / d) * o.radius; }
+      }
+    } else if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ) {
+      const pushes = [
+        { d: x - o.minX, x: o.minX, z }, { d: o.maxX - x, x: o.maxX, z },
+        { d: z - o.minZ, x, z: o.minZ }, { d: (o.maxZ - z) * 0.999, x, z: o.maxZ },
+      ].sort((p, q) => p.d - q.d);
+      x = pushes[0]!.x; z = pushes[0]!.z;
+    }
+  }
+  return { x, z };
 }
