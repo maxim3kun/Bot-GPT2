@@ -9,6 +9,7 @@ import { buildBotCommandContext } from "../src/discord/ai-command-context.js";
 import { moduleFallbackMessage } from "../src/discord/module-fallback.js";
 import { moduleForMessageCommand } from "../src/discord/module-technician.js";
 import { buildPersonaHelp, PERSONA_HELP_PAGES, sendPersonaHelp } from "../src/discord/persona-help.js";
+import { COMMANDS, findClosestCommand, randomDiscoverableCommand } from "../src/discord/command-suggest.js";
 
 const languages: HelpLanguage[] = ["en", "fr", "es", "de", "pt", "it", "ja", "nl", "ru", "pl", "tr"];
 const topics: HelpTopic[] = ["language", "general", "games", "dj", "music", "radio", "youtube", "karaoke", "playlist", "voice", "ai", "quest", "levels", "birthday", "guesslogo", "tools", "dictionary", "qr", "echo", "pokemon", "welcome", "schedule", "agenda", "food", "civic", "tierlist", "blindtest", "milliongame", "persona", "memory", "diagnostics", "translation", "meme"];
@@ -625,4 +626,15 @@ test("Persona help stays in the requesting channel, supports every tab and never
   assert.equal(edits[0].components[0].components.every((button: any) => button.toJSON().disabled), true);
   const source = readFileSync("src/discord/ai-personas.ts", "utf8");
   assert.match(source, /if \(!action \|\| action === "help" \|\| action === "aide"\) \{\s*await sendPersonaHelp\(message, language\);/);
+});
+
+test("!surprise picks a discoverable command, never admin/meta, and is suggestible", () => {
+  assert.ok(COMMANDS.some((entry) => entry.cmd === "surprise"));
+  assert.equal(findClosestCommand("surpris")?.cmd, "surprise");
+  for (const value of [0, 0.25, 0.5, 0.75, 0.999999]) {
+    const entry = randomDiscoverableCommand(() => value);
+    assert.ok(!["admin", "unblock", "help", "surprise", "prefix"].includes(entry.cmd), entry.cmd);
+  }
+  const help = JSON.stringify(buildHelpEmbed("fr", 1).toJSON());
+  assert.match(help, /surprise/);
 });

@@ -289,8 +289,8 @@ const SUGGESTION_STATUS_LABELS: Record<UserLang, [string, string, string]> = {
 };
 
 const EXTRA_COMMAND_DESCRIPTIONS: Record<UserLang, Record<string, string>> = {
-  en: { agenda: "Private agenda and reminders", timer: "Start or cancel a private timer" },
-  fr: { agenda: "Agenda privé et rappels", timer: "Créer ou annuler un minuteur privé" },
+  en: { agenda: "Private agenda and reminders", timer: "Start or cancel a private timer", surprise: "Discover a random command" },
+  fr: { agenda: "Agenda privé et rappels", timer: "Créer ou annuler un minuteur privé", surprise: "Découvrir une commande au hasard" },
   es: { agenda: "Agenda privado y recordatorios", timer: "Iniciar o cancelar un temporizador privado" },
   de: { agenda: "Privater Kalender und Erinnerungen", timer: "Einen privaten Timer starten oder abbrechen" },
   pt: { agenda: "Agenda privado e lembretes", timer: "Iniciar ou cancelar um temporizador privado" },

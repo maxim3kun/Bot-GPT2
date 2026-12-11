@@ -8,6 +8,8 @@ import { COMPLIMENTS, COMPLIMENTS_FR, COMPLIMENTS_ES, COMPLIMENTS_DE, COMPLIMENT
 import { directGreeting } from "./ai-router.js";
 import { isSendable } from "./message-utils.js";
 import { type PrefixCommandContext } from "./message-handler-context.js";
+import { randomDiscoverableCommand } from "./command-suggest.js";
+import { commandDescription } from "./command-suggest-i18n.js";
 
 // General and fun prefixed commands: say, greetings, compliment, joke,
 // encouragement, hug, 8ball, dice, food and the logo guessing game setup.
@@ -77,6 +79,20 @@ export async function handleFunPrefixCommand(ctx: PrefixCommandContext): Promise
         const answers = lang === "fr" ? EIGHT_BALL_RESPONSES_FR : lang === "es" ? EIGHT_BALL_RESPONSES_ES : lang === "de" ? EIGHT_BALL_RESPONSES_DE : lang === "pt" ? EIGHT_BALL_RESPONSES_PT : lang === "it" ? EIGHT_BALL_RESPONSES_IT : lang === "ja" ? EIGHT_BALL_RESPONSES_JA : lang === "nl" ? EIGHT_BALL_RESPONSES_NL : lang === "ru" ? EIGHT_BALL_RESPONSES_RU : lang === "pl" ? EIGHT_BALL_RESPONSES_PL : lang === "tr" ? EIGHT_BALL_RESPONSES_TR : EIGHT_BALL_RESPONSES;
         await message.reply(`${botText(lang, "eightBallQuestion", question)}\n${botText(lang, "eightBallAnswer", getRandom(answers))}`);
       }
+      return true;
+    }
+
+    case "surprise":
+    case "hasard":
+    case "random": {
+      const entry = randomDiscoverableCommand();
+      const description = commandDescription(responseLang, entry.cmd, entry.desc);
+      const french = responseLang === "fr";
+      await message.reply(
+        french
+          ? `🎁 **Commande surprise :** ${entry.emoji} \`${guildPrefix}${entry.cmd}\` — ${description}\nEssaie-la, ou relance \`${guildPrefix}surprise\` pour en découvrir une autre !`
+          : `🎁 **Surprise command:** ${entry.emoji} \`${guildPrefix}${entry.cmd}\` — ${description}\nGive it a try, or run \`${guildPrefix}surprise\` again to discover another one!`,
+      );
       return true;
     }
 

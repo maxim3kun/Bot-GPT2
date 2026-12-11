@@ -41,7 +41,7 @@ export function buildHelpEmbed(lang: HelpLanguage, page: HelpPage, prefix = "!")
       },
       {
         name: sections.fun,
-        value: `\`${p}joke\` · \`/joke\` · \`${p}compliment\`\n\`${p}hug\` · \`${p}encouragement\`\n\`${p}8ball <${args.question}>\` · \`${p}dice\` · \`/roll\``,
+        value: `\`${p}joke\` · \`/joke\` · \`${p}compliment\`\n\`${p}hug\` · \`${p}encouragement\` · \`${p}surprise\`\n\`${p}8ball <${args.question}>\` · \`${p}dice\` · \`/roll\``,
       },
       {
         name: sections.daily,
