@@ -323,6 +323,12 @@ artifacts/
         civic-command-holidays.ts  — Commande jours fériés par pays
         civic-command-law.ts       — Commande loi Légifrance et connexion PISTE
         civic-command-dispatch.ts  — Dispatch des commandes civiques (!votes, !feries, !loi)
+        civic-data.ts              — Façade données civiques (ré-exporte les modules civic-data-*)
+        civic-data-types.ts        — Types civiques, CivicSourceError et TimedValue
+        civic-data-shared.ts       — fetchJson, normalisation de lieu et asText partagés
+        civic-data-holidays.ts     — Jours fériés Nager.Date et GOV.UK (pays, calendriers)
+        civic-data-assembly.ts     — Votes de l'Assemblée nationale (archive open data, recherche)
+        civic-data-legifrance.ts   — Articles et recherche Légifrance via PISTE (OAuth, API)
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
         quest-store.ts             — Store en mémoire et persistance (MongoDB/JSON)
