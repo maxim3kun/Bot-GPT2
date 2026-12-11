@@ -9,7 +9,7 @@ export function isExplicitlyUncertainAnswer(answer: string): boolean {
 }
 
 export function needsFallbackWebResearch(answer: string, intent: AiIntent): boolean {
-  return (intent === "factual" || intent === "general") && isExplicitlyUncertainAnswer(answer);
+  return intent === "factual" && isExplicitlyUncertainAnswer(answer);
 }
 
 function cleanResearchPhrase(text: string): string {

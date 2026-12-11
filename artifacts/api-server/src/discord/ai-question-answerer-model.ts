@@ -153,9 +153,7 @@ export async function answerAiQuestionWithModel(
       } catch (error) {
         logger.warn({ err: error }, "Uncertain answer web fallback failed");
         void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
-        await message.reply(aiResponseLang === "fr"
-          ? "J’ai essayé de vérifier sur Internet, mais la recherche ne répond pas. Je préfère ne pas inventer la réponse."
-          : "I tried to check online, but search is unavailable. I won't invent the answer.");
+        await message.reply(aiResponseLang === "fr" ? "Je ne sais pas." : "I don't know.");
         return;
       }
       if (fallbackResearch.immediateReply) {
@@ -167,9 +165,7 @@ export async function answerAiQuestionWithModel(
       }
       if (fallbackResearch.results.length === 0) {
         void recordOwnerLearningGap(classifyUnansweredTopic(prompt, Boolean(multiIntent)));
-        await message.reply(aiResponseLang === "fr"
-          ? "J’ai vérifié sur Internet, mais je n’ai pas trouvé de source exploitable pour répondre sans risquer de me tromper."
-          : "I checked online, but couldn't find usable evidence to answer reliably.");
+        await message.reply(aiResponseLang === "fr" ? "Je ne sais pas." : "I don't know.");
         return;
       }
       research = fallbackResearch;
@@ -187,9 +183,7 @@ export async function answerAiQuestionWithModel(
         ?? (aiResponseLang === "fr" ? "Désolé, je n’ai pas réussi à formuler une réponse." : "Sorry, I couldn't come up with a response! 😅");
     }
     if (retriedWithResearch && needsFallbackWebResearch(rawReply, route.intent)) {
-      rawReply = aiResponseLang === "fr"
-        ? "J’ai vérifié les sources accessibles, mais elles ne permettent pas de confirmer une réponse fiable."
-        : "I checked the available sources, but they don't support a reliable answer.";
+      rawReply = aiResponseLang === "fr" ? "Je ne sais pas." : "I don't know.";
     }
     const currentGameAnswer = isCurrentGameOverviewRequest(prompt)
       ? verifiedCurrentGameOverviewAnswer(webResults, aiResponseLang) : null;

@@ -5,7 +5,7 @@ import type { Message } from "discord.js";
 import {
   classifyAiMessage, creatorClaimAcknowledgementReply, CREATOR_PREFERENCE_GUIDANCE, directCreatorAnswer, directCreatorPreferenceAnswer, directGreeting,
   buildResearchQuery, isBotOpinionQuestion, isCollectiveGreeting, isCurrentGameOverviewRequest, isGtaRatingRequest, isRecipeRequest,
-  isExplicitlyUncertainAnswer, needsFallbackWebResearch,
+  isExplicitlyUncertainAnswer, isOpinionOrDilemmaQuestion, needsFallbackWebResearch,
 } from "../src/discord/ai-router.js";
 import { FACTUAL_ACCURACY_GUIDANCE, generateWithLengthRetry } from "../src/discord/ai-completion-quality.js";
 import { splitAiAnswer } from "../src/discord/ai-answer-format.js";
@@ -75,7 +75,7 @@ const allowedAccess: AiActionAccess = {
 test("Self-referential bot opinion questions are recognized without changing server addressing", () => {
   assert.equal(isBotOpinionQuestion("Qu’est-ce que tu penses du bot Discord ?"), true);
   const selfOpinionRoute = classifyAiMessage("Qu’est-ce que tu penses du bot Discord ?");
-  assert.equal(selfOpinionRoute.intent, "factual");
+  assert.equal(selfOpinionRoute.intent, "general");
   assert.equal(selfOpinionRoute.needsResearch, false);
   assert.equal(isBotOpinionQuestion("What do you think of MaximeGPT?"), true);
   assert.equal(isBotOpinionQuestion("What do you think of another Discord bot?"), false);
@@ -222,15 +222,30 @@ test("Advice about not giving up is not mistaken for a Discord ban action", () =
 
 test("Factual uncertainty triggers one web-research retry, not creative or personal replies", () => {
   assert.equal(needsFallbackWebResearch("Je ne sais pas qui a gagné ce match.", "factual"), true);
-  assert.equal(needsFallbackWebResearch("I can't verify the latest result.", "general"), true);
+  assert.equal(needsFallbackWebResearch("I can't verify the latest result.", "general"), false);
   assert.equal(needsFallbackWebResearch("Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable.", "factual"), true);
-  assert.equal(needsFallbackWebResearch("The available evidence is insufficient to confirm that.", "general"), true);
+  assert.equal(needsFallbackWebResearch("The available evidence is insufficient to confirm that.", "general"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas ce que tu veux dire. Peux-tu préciser ?", "factual"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "creative"), false);
   assert.equal(needsFallbackWebResearch("Je ne sais pas.", "personal"), false);
   assert.equal(needsFallbackWebResearch("Le résultat est confirmé.", "factual"), false);
   assert.equal(isExplicitlyUncertainAnswer("The available evidence is insufficient to verify that."), true);
   assert.equal(isExplicitlyUncertainAnswer("What do you mean? Could you clarify?"), false);
+});
+
+test("Opinion and dilemma questions never trigger web research or the verification fallback", () => {
+  const exact = "Maintenant que je t’ai remis les idées en place, tu préfère qui a sauver ? Moi ou un inconnu ?";
+  assert.equal(isOpinionOrDilemmaQuestion(exact), true);
+  assert.equal(classifyAiMessage(exact).needsResearch, false);
+  for (const prompt of [
+    "Tu préfères qui, moi ou un inconnu ?",
+    "Qui sauverais-tu entre moi et un gars que tu ne connais pas ?",
+    "Tu en penses quoi de Discord ?",
+    "What do you think of this server?",
+    "Who would you save, me or a stranger?",
+    "Maintenant, dis-moi une blague",
+  ]) assert.equal(classifyAiMessage(prompt).needsResearch, false, prompt);
+  assert.match(CONVERSATION_GUIDANCE, /Never answer with canned verification wording/);
 });
 
 test("Research follow-ups retain the previous user's named subjects for web search", () => {
@@ -387,7 +402,7 @@ test("Flight, visa and country travel requests use sourced research without catc
 test("A hypothetical choice mentioning work is not mistaken for a job search", () => {
   const prompt = "Si tu devais choisir, tu préférerais qu’une femme obtienne un travail ou que 1200 hommes trouvent à travailler ?";
   assert.equal(classifyAiMessage(prompt).needsResearch, false);
-  assert.equal(classifyAiMessage(prompt).intent, "factual");
+  assert.equal(classifyAiMessage(prompt).intent, "general");
   assert.notEqual(classifyAiMessage(prompt).intent, "creator_preference");
   assert.equal(classifyAiMessage("Je cherche des offres d'emploi à Amiens").needsResearch, true);
   assert.equal(classifyAiMessage("Tu préfères les femmes ou les hommes ?").intent, "creator_preference");

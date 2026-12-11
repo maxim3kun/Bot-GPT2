@@ -54,7 +54,15 @@ function isNamedEntityLookup(text: string): boolean {
 
 function isHypotheticalChoice(text: string): boolean {
   const normalized = normalize(text);
-  return /\b(?:si (?:tu|vous|je|on) devais choisir|if (?:you|i) had to choose|would you rather)\b/.test(normalized);
+  return /\b(?:si (?:tu|vous|je|on) devais|dilemme|tu sauverais|qui (?:tu )?sauverais|sauver (?:moi|qui)|oblig\w* de choisir|choix force|if (?:you|i) had to (?:choose|save)|would you rather|who would you (?:save|choose|pick)|forced to choose)\b/.test(normalized);
+}
+
+/** Opinions, preferences and hypothetical dilemmas are answered directly,
+ * never sent to web research or a factual-verification fallback. */
+export function isOpinionOrDilemmaQuestion(text: string): boolean {
+  const normalized = normalize(text);
+  if (isHypotheticalChoice(text)) return true;
+  return /\b(?:tu prefer\w*|vous prefer\w*|tu aimes mieux|vous aimez mieux|ton avis|votre avis|tu en penses quoi|qu['’ ]en penses[- ]tu|que penses[- ]tu|qu['’ ]est[- ]ce que tu (?:en )?penses|comment tu trouves|ton prefere|ta preferee|do you prefer|which do you prefer|what do you think|your opinion|do you like)\b/.test(normalized);
 }
 
 function isConspiracyEvidenceQuestion(text: string): boolean {
@@ -91,6 +99,13 @@ export function classifyAiMessage(text: string): AiRoute {
   if (isConspiracyEvidenceQuestion(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isGtaRatingRequest(text)) return { intent: "research", needsResearch: true, needsConfirmation: false };
   if (isWritingHelpRequest(text)) return { intent: "creative", needsResearch: false, needsConfirmation: false };
+
+  const explicitResearchAsk = /\b(?:cherche|recherche|verifie|regarde) (?:sur internet|sur le web|en ligne)|\b(?:search|look up|check) (?:online|on the internet|the web)\b/.test(normalized);
+  const creatorPreferenceAsk = /\b(?:tu preferes|vous preferez|tu aimes mieux|vous aimez mieux|do you prefer|would you rather|which do you prefer|are you more into)\b/.test(normalized) &&
+    /\b(?:femme|femmes|fille|filles|homme|hommes|garcon|garcons|woman|women|girl|girls|man|men|boy|boys)\b/.test(normalized);
+  if (isOpinionOrDilemmaQuestion(text) && !explicitResearchAsk && !creatorPreferenceAsk) {
+    return { intent: "general", needsResearch: false, needsConfirmation: false };
+  }
 
   const multiIntent = classifyMultiIntentQuestion(text);
   if (multiIntent) {

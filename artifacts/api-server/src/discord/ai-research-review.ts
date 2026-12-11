@@ -26,7 +26,8 @@ export async function reviewResearchedAnswer(
           `${RELEASE_CHRONOLOGY_GUIDANCE} ` +
           "A number is supported only by source inputs with matching scope, supplied verified arithmetic from such inputs, or an exact trusted deterministic fact; a calculator does not validate assumptions. " +
           "Do not call different routes, CO2 versus CO2e, different years or populations a factual contradiction. Use conflicting only when sources genuinely disagree about the same claim, and only approve draft segments that honestly describe the uncertainty. " +
-          "If evidence cannot establish an answer, return insufficient with an empty supported list. Otherwise omit every unsupported segment, even if plausible. " +
+          "Opinions, preferences, hypothetical choices and loyalty statements are not factual claims: approve those segments without citations. " +
+          "If evidence cannot establish a factual answer, return insufficient with an empty supported list. Otherwise omit every unsupported factual segment, even if plausible. " +
           "For a correction, the user's objection is NOT proof. Mark previousError confirmed only if the supplied evidence actually contradicts the previous answer. Never approve unjustified agreement or apologies. " +
           "Use one-based segment/source IDs from the input. Do not return reasoning outside the JSON.",
         },

@@ -1,7 +1,7 @@
 type Notice = "unavailable" | "confirmed" | "unconfirmed" | "partial" | "conflicting" | "clarify" | "private" | "recalculate";
 const messages: Record<string, Record<Notice, string>> = {
   fr: {
-    unavailable: "Les éléments disponibles ne suffisent pas à vérifier ce point de façon fiable. Je préfère ne pas présenter une affirmation non étayée comme un fait.",
+    unavailable: "Je ne sais pas, je n’ai pas trouvé de quoi confirmer ça.",
     confirmed: "Correction : ma réponse précédente contenait une erreur.",
     unconfirmed: "Après vérification, je ne peux pas confirmer l’erreur signalée.",
     partial: "Je n’ai pu étayer qu’une partie de la réponse.",
@@ -11,7 +11,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Après recalcul",
   },
   en: {
-    unavailable: "The available evidence is insufficient to verify this reliably. I won't present an unsupported claim as fact.",
+    unavailable: "I don't know, I couldn't confirm that.",
     confirmed: "Correction: my previous answer contained an error.",
     unconfirmed: "After checking, I cannot confirm the reported error.",
     partial: "Only part of the answer could be supported.",
@@ -21,7 +21,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "After recalculating",
   },
   es: {
-    unavailable: "La información disponible no permite verificarlo de forma fiable. Prefiero no presentar una afirmación sin respaldo como un hecho.",
+    unavailable: "No lo sé, no pude verificarlo.",
     confirmed: "Corrección: mi respuesta anterior contenía un error.",
     unconfirmed: "Tras comprobarlo, no puedo confirmar el error señalado.",
     partial: "Solo he podido respaldar una parte de la respuesta.",
@@ -31,7 +31,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Tras recalcular",
   },
   de: {
-    unavailable: "Die verfügbaren Belege reichen für eine zuverlässige Überprüfung nicht aus. Ich möchte eine unbelegte Behauptung nicht als Tatsache darstellen.",
+    unavailable: "Ich weiß es nicht, ich konnte es nicht bestätigen.",
     confirmed: "Korrektur: Meine vorherige Antwort enthielt einen Fehler.",
     unconfirmed: "Nach der Überprüfung kann ich den gemeldeten Fehler nicht bestätigen.",
     partial: "Nur ein Teil der Antwort ließ sich belegen.",
@@ -41,7 +41,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Nach erneuter Berechnung",
   },
   pt: {
-    unavailable: "As informações disponíveis não permitem verificar isso com segurança. Prefiro não apresentar uma afirmação sem fundamento como um fato.",
+    unavailable: "Não sei, não consegui confirmar isso.",
     confirmed: "Correção: minha resposta anterior continha um erro.",
     unconfirmed: "Após verificar, não consigo confirmar o erro apontado.",
     partial: "Só consegui fundamentar parte da resposta.",
@@ -51,7 +51,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Após recalcular",
   },
   it: {
-    unavailable: "Gli elementi disponibili non consentono una verifica affidabile. Preferisco non presentare un'affermazione non supportata come un fatto.",
+    unavailable: "Non lo so, non sono riuscito a confermarlo.",
     confirmed: "Correzione: la mia risposta precedente conteneva un errore.",
     unconfirmed: "Dopo la verifica, non posso confermare l'errore segnalato.",
     partial: "Ho potuto supportare solo una parte della risposta.",
@@ -61,7 +61,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Dopo il ricalcolo",
   },
   ja: {
-    unavailable: "入手できた情報だけでは、この点を確実に確認できません。裏付けのない主張を事実として提示することは避けます。",
+    unavailable: "分かりません、確認できませんでした。",
     confirmed: "訂正：前の回答には誤りがありました。",
     unconfirmed: "確認しましたが、指摘された誤りは確認できませんでした。",
     partial: "回答の一部だけを裏付けることができました。",
@@ -71,7 +71,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "再計算した結果",
   },
   nl: {
-    unavailable: "De beschikbare informatie is onvoldoende om dit betrouwbaar te controleren. Ik presenteer een onbewezen bewering liever niet als feit.",
+    unavailable: "Ik weet het niet, ik kon het niet bevestigen.",
     confirmed: "Correctie: mijn vorige antwoord bevatte een fout.",
     unconfirmed: "Na controle kan ik de gemelde fout niet bevestigen.",
     partial: "Slechts een deel van het antwoord kon worden onderbouwd.",
@@ -81,7 +81,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Na herberekening",
   },
   ru: {
-    unavailable: "Доступных данных недостаточно для надёжной проверки. Я не буду выдавать неподтверждённое утверждение за факт.",
+    unavailable: "Не знаю, подтвердить не удалось.",
     confirmed: "Исправление: в моём предыдущем ответе была ошибка.",
     unconfirmed: "После проверки я не могу подтвердить указанную ошибку.",
     partial: "Удалось подтвердить только часть ответа.",
@@ -91,7 +91,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "После повторного расчёта",
   },
   pl: {
-    unavailable: "Dostępne dane nie wystarczają do rzetelnej weryfikacji. Nie przedstawię niepotwierdzonego twierdzenia jako faktu.",
+    unavailable: "Nie wiem, nie udało się tego potwierdzić.",
     confirmed: "Sprostowanie: moja poprzednia odpowiedź zawierała błąd.",
     unconfirmed: "Po sprawdzeniu nie mogę potwierdzić zgłoszonego błędu.",
     partial: "Udało się potwierdzić tylko część odpowiedzi.",
@@ -101,7 +101,7 @@ const messages: Record<string, Record<Notice, string>> = {
     recalculate: "Po ponownym obliczeniu",
   },
   tr: {
-    unavailable: "Mevcut kanıtlar bunu güvenilir biçimde doğrulamak için yeterli değil. Desteklenmeyen bir iddiayı gerçek olarak sunmayacağım.",
+    unavailable: "Bilmiyorum, doğrulayamadım.",
     confirmed: "Düzeltme: önceki yanıtımda bir hata vardı.",
     unconfirmed: "Kontrol ettikten sonra bildirilen hatayı doğrulayamıyorum.",
     partial: "Yanıtın yalnızca bir kısmı desteklenebildi.",

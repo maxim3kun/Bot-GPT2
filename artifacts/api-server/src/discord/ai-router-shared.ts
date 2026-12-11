@@ -19,9 +19,9 @@ export interface AiRoute {
 }
 
 export const RESEARCH_TERMS = [
-  "actualité", "actualites", "actualité", "aujourd'hui", "aujourd’hui", "maintenant",
+  "actualité", "actualites", "actualité", "actualites du jour", "actualités du jour",
   "dernier", "dernière", "dernieres", "récent", "recente", "en ce moment",
-  "current", "today", "latest", "recent", "right now", "news", "breaking",
+  "latest news", "recent news", "current news", "news today", "breaking news",
   "prix actuel", "cours actuel", "score", "résultat", "resultat", "météo", "meteo",
   "quel temps", "temps qu'il fait", "temps qu il fait", "prévision", "prevision",
   "weather", "forecast", "disponible", "disponibilité", "disponibilite",

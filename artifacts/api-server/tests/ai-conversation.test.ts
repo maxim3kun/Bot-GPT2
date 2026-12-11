@@ -939,7 +939,7 @@ test("Failed or malformed audits fail closed rather than exposing an unverified 
     });
     assert.equal(requests.length, 2);
     assert.doesNotMatch(response.choices[0]!.message.content!, /Madrid/);
-    assert.match(response.choices[0]!.message.content!, /ne suffisent pas/);
+    assert.match(response.choices[0]!.message.content!, /Je ne sais pas/);
     assert.deepEqual(response.reviewedSources, []);
   }
 });
@@ -1012,6 +1012,17 @@ test("Private historical questions are not sent to public search, simple calcula
   ], true, "", "fr", async () => { assert.fail("Pure arithmetic needs no public search"); });
   assert.match(result.immediateReply!, /= 4/);
   assert.doesNotMatch(result.immediateReply!, /raison|excuse/);
+});
+
+test("Generic research with no usable evidence answers from knowledge instead of the canned esquive", async () => {
+  const message = fakeMessage(false);
+  const result = await researchForTurn(message, "Quelles sont les dernières actualités ?", [], true, "actualités", "fr", async () => []);
+  assert.equal(result.immediateReply, undefined);
+  assert.match(result.guidance, /Answer from your own knowledge/);
+  assert.doesNotMatch(result.guidance, /éléments disponibles ne suffisent pas/);
+  const failed = await researchForTurn(message, "Quelles sont les dernières actualités ?", [], true, "actualités", "fr", async () => { throw new Error("search down"); });
+  assert.equal(failed.immediateReply, undefined);
+  assert.match(failed.guidance, /one short natural sentence/);
 });
 
 test("Casual chat omits unused calculator, silence and transit tool payloads to save Groq tokens", async () => {

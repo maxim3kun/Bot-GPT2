@@ -147,7 +147,8 @@ test("research does not spend a Groq retry on a search provider error", async ()
 
   assert.equal(searchCalls, 1);
   assert.equal(plannerCalls, 0);
-  assert.ok(result.immediateReply);
+  assert.equal(result.immediateReply, undefined);
+  assert.match(result.guidance, /Answer from your own knowledge/);
 });
 
 test("failed second research search stops without another AI retry decision", async () => {
@@ -176,7 +177,8 @@ test("failed second research search stops without another AI retry decision", as
 
   assert.equal(searchCalls, 2);
   assert.equal(plannerCalls, 1);
-  assert.ok(result.immediateReply);
+  assert.equal(result.immediateReply, undefined);
+  assert.match(result.guidance, /Answer from your own knowledge/);
 });
 
 test("chart requests with no source table do not invite unverified estimates", async () => {

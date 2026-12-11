@@ -13,6 +13,7 @@ export {
   isAmbiguousWritingResearchRequest,
   isBotOpinionQuestion,
   isCollectiveGreeting,
+  isOpinionOrDilemmaQuestion,
   isRecipeRequest,
   isWritingHelpRequest,
 } from "./ai-router-classify.js";

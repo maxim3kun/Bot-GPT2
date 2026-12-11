@@ -216,7 +216,7 @@ export async function researchForTurn(
       ],
       correction,
       guidance: [
-        `Current lookup date in Europe/Paris: ${checkedOn}. Answer every requested topic separately. Copy the deterministic time context verbatim in its own paragraph; it is trusted local data, not a web citation. Use the weather evidence only for weather and each web result only for its matching research topic. If one lookup failed or returned no usable evidence, say that briefly and still answer the other topics. Never fill a missing topic from memory.`,
+        `Current lookup date in Europe/Paris: ${checkedOn}. Answer every requested topic separately. Copy the deterministic time context verbatim in its own paragraph; it is trusted local data, not a web citation. Use the weather evidence only for weather and each web result only for its matching research topic. If one lookup failed or returned no usable evidence, still answer the other topics; for the missing one, answer from general knowledge if you can or say briefly and naturally that you do not know. Never use canned insufficient-evidence wording.`,
         multiIntent.questions?.length
           ? `The request was split into these independent parts: ${multiIntent.questions.map((part, index) => `${index + 1}. [${part.kind}] ${part.query}`).join(" | ")}. Do not omit a part.`
           : undefined,
@@ -315,7 +315,7 @@ export async function researchForTurn(
         ],
         correction,
         guidance: [
-          `Answer all requested topics together, but keep their facts clearly separated. Copy the deterministic time context verbatim in its own paragraph; it is trusted local data, not a web citation. Use only the verified evidence below for its corresponding topic. If one topic has no verified result, say so briefly and still answer the topics that do have evidence. Do not fill gaps from memory. Lookup date in Europe/Paris: ${checkedOn}.`,
+          `Answer all requested topics together, but keep their facts clearly separated. Copy the deterministic time context verbatim in its own paragraph; it is trusted local data, not a web citation. Use only the verified evidence below for its corresponding topic. If one topic has no verified result, say so briefly and still answer the topics that do have evidence. For any gap, answer from general knowledge if you can or say briefly and naturally that you do not know; never use canned insufficient-evidence wording. Lookup date in Europe/Paris: ${checkedOn}.`,
           multiIntent.questions?.length
             ? `The request was split into these independent parts: ${multiIntent.questions.map((part, index) => `${index + 1}. [${part.kind}] ${part.query}`).join(" | ")}. Do not omit a part.`
             : undefined,
@@ -435,7 +435,13 @@ export async function researchForTurn(
         : "Search did not provide a verifiable source table for the chart. Do not invent figures, including estimates, or sources. Briefly say that no reliable table was found.";
       return { results: [], correction, guidance: `${guidance}\n${chartFallbackGuidance}` };
     }
-    throw error;
+    if (correction) return {
+      results: [], correction, guidance: "", immediateReply: researchNotice(language, "unavailable"),
+    };
+    return {
+      results: [], correction,
+      guidance: `${guidance}\nWeb search did not respond. Answer from your own knowledge or give your opinion directly; if you truly do not know, say so in one short natural sentence. Never use canned insufficient-evidence wording and do not claim to have checked online.`,
+    };
   }
   let results = !correction && isLatestNewsRequest(text) ? fetched : prepareEvidence(fetched, Date.now(), query);
   if (isGameRating) {
@@ -501,8 +507,7 @@ export async function researchForTurn(
         : "No usable source table was found for the requested chart. Do not invent figures, including estimates, or sources. Briefly say that no reliable table was found.";
       return { results: [], correction, guidance: `${guidance}\n${chartFallbackGuidance}` };
     }
-    return {
-      results: [], correction, guidance, immediateReply: liveKind === "tv"
+    const strictReply = liveKind === "tv"
       ? noTvListingsReply(language)
       : isGameRating
         ? unavailableGameRatingReply(language)
@@ -524,8 +529,14 @@ export async function researchForTurn(
           : language === "fr"
           ? "Je n’ai pas trouvé de page officielle lisible pour préparer cette destination. Je préfère ne pas inventer les informations."
           : "I couldn't find a readable official page for this destination, so I won't invent travel information."
-        : researchNotice(language, "unavailable"),
+        : correction
+        ? researchNotice(language, "unavailable")
+        : undefined;
+    if (!strictReply) return {
+      results: [], correction,
+      guidance: `${guidance}\nWeb search returned no usable evidence. Answer from your own knowledge or give your opinion directly; if you truly do not know, say so in one short natural sentence. Never use canned insufficient-evidence wording and do not claim the search confirmed anything.`,
     };
+    return { results: [], correction, guidance, immediateReply: strictReply };
   }
   return { results, correction, guidance };
 }
