@@ -84,6 +84,7 @@ interface LiveVrmAvatarProps {
   mode: LiveAvatarModelMode;
   audioLevel: number;
   blinking: boolean;
+  happy?: boolean;
   onLoadedChange?: (loaded: boolean) => void;
 }
 
@@ -171,11 +172,12 @@ const MOTION_BONE_SOURCES: readonly [BoneName, string][] = [
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: LiveVrmAvatarProps) {
+export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, onLoadedChange }: LiveVrmAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef(mode);
   const audioLevelRef = useRef(audioLevel);
   const blinkingRef = useRef(blinking);
+  const happyRef = useRef(Boolean(happy));
   const [loaded, setLoaded] = useState(false);
   const [loadProgress, setLoadProgress] = useState(0);
   const [error, setError] = useState('');
@@ -183,6 +185,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: Li
   modeRef.current = mode;
   audioLevelRef.current = Number.isFinite(audioLevel) ? clamp(audioLevel, 0, 1) : 0;
   blinkingRef.current = blinking;
+  happyRef.current = Boolean(happy);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -1044,7 +1047,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, onLoadedChange }: Li
           setExpression('ih', smoothedMouth * Math.max(0, 0.45 - mouthShape));
           setExpression('ee', smoothedMouth * Math.max(0, mouthShape - 0.58));
           setExpression('ou', smoothedMouth * (1 - Math.abs(Math.sin(elapsed * 4.1))) * 0.38);
-          setExpression('happy', speaking ? 0.08 + energy * 0.12 : 0);
+          setExpression('happy', happyRef.current ? 0.55 : speaking ? 0.08 + energy * 0.12 : 0);
         }
 
         // Procedural idle only: the CC0 idle retarget overwrote the

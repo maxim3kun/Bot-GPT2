@@ -1,21 +1,31 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AudioLines,
+  Apple,
+  CakeSlice,
   CircleHelp,
+  Gamepad2,
+  Hand,
+  Heart,
   LoaderCircle,
   Mic,
   MicOff,
+  Milk,
+  Moon,
   MoreHorizontal,
   Pause,
   RotateCcw,
   ShieldCheck,
+  Soup,
+  Sparkles,
+  Sun,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { AvatarCharacter, type AvatarMode } from './avatar-character';
 import './live-avatar-call.css';
 
 // The 3D bedroom avatar (three.js + VRM) is heavy: load it lazily so the
-// call UI paints instantly with the 2D portrait, then swap in the VRM.
+// companion UI paints instantly with the 2D portrait, then swap in the VRM.
 const LiveVrmAvatar = lazy(() =>
   import('./live-vrm-avatar').then((module) => ({ default: module.LiveVrmAvatar })),
 );
@@ -45,13 +55,56 @@ export interface LiveAvatarCallProps {
   onDismissError: () => void;
 }
 
-const modeLabel: Record<LiveVoiceStatus, string> = {
-  ready: 'Disponible',
-  listening: 'À ton écoute',
-  thinking: 'Il prépare sa réponse',
-  speaking: 'Il te répond',
-  error: 'Micro indisponible',
-};
+/* ------------------------------------------------------------------ */
+/* Companion (Mii / Tamagotchi style) state, saved locally.            */
+/* Gauges are 0-100 "fullness / mood / energy" and drift down slowly;  */
+/* feeding, petting, playing and complimenting bring them back up.     */
+/* ------------------------------------------------------------------ */
+
+interface CompanionState {
+  fullness: number;
+  mood: number;
+  energy: number;
+  sleeping: boolean;
+  updatedAt: number;
+}
+
+const STORAGE_KEY = 'maximegpt-companion-v1';
+const clampGauge = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+
+function loadCompanion(): CompanionState {
+  const fallback: CompanionState = { fullness: 70, mood: 75, energy: 80, sleeping: false, updatedAt: Date.now() };
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<CompanionState>;
+    const state: CompanionState = {
+      fullness: clampGauge(Number(parsed.fullness ?? fallback.fullness)),
+      mood: clampGauge(Number(parsed.mood ?? fallback.mood)),
+      energy: clampGauge(Number(parsed.energy ?? fallback.energy)),
+      sleeping: Boolean(parsed.sleeping),
+      updatedAt: Number(parsed.updatedAt ?? Date.now()),
+    };
+    // Gentle decay for the time away (per hour), sleep restores energy.
+    const hours = Math.max(0, (Date.now() - state.updatedAt) / 3_600_000);
+    state.fullness = clampGauge(state.fullness - hours * 4);
+    state.mood = clampGauge(state.mood - hours * 2);
+    state.energy = clampGauge(state.energy + (state.sleeping ? hours * 18 : -hours * 3));
+    state.updatedAt = Date.now();
+    return state;
+  } catch {
+    return fallback;
+  }
+}
+
+type ReactionKind = 'feed' | 'pet' | 'play' | 'compliment' | 'sleep' | 'wake';
+
+const FOODS = [
+  { id: 'apple', icon: Apple, fr: 'Pomme', en: 'Apple', fullness: 14, mood: 4, emoji: '🍎' },
+  { id: 'soup', icon: Soup, fr: 'Soupe', en: 'Soup', fullness: 24, mood: 6, emoji: '🍜' },
+  { id: 'cake', icon: CakeSlice, fr: 'Gâteau', en: 'Cake', fullness: 12, mood: 12, emoji: '🍰' },
+  { id: 'milk', icon: Milk, fr: 'Lait', en: 'Milk', fullness: 9, mood: 5, emoji: '🥛' },
+] as const;
 
 export function LiveAvatarCall({
   status,
@@ -76,9 +129,44 @@ export function LiveAvatarCall({
   onDismissError,
 }: LiveAvatarCallProps) {
   const [vrmLoaded, setVrmLoaded] = useState(false);
+  const [companion, setCompanion] = useState<CompanionState>(loadCompanion);
+  const [foodOpen, setFoodOpen] = useState(false);
+  const [bubble, setBubble] = useState('');
+  const [reaction, setReaction] = useState<{ kind: ReactionKind; at: number } | null>(null);
+  const [floaters, setFloaters] = useState<{ id: number; emoji: string; left: number }[]>([]);
+  const floaterId = useRef(0);
+  const bubbleTimer = useRef<number | undefined>(undefined);
+
+  const fr = useMemo(
+    () => (typeof navigator !== 'undefined' ? navigator.language.toLowerCase().startsWith('fr') : true),
+    [],
+  );
+  const t = useCallback((frText: string, enText: string) => (fr ? frText : enText), [fr]);
+
   const mode: AvatarMode = status === 'ready' || status === 'error' ? 'idle' : status;
-  const currentLabel = starting ? 'Connexion au micro…' : modeLabel[status];
   const safeLevel = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
+
+  // Persist + slow drift while the page is open.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(companion));
+    } catch {
+      /* private mode: companion just won't persist */
+    }
+  }, [companion]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCompanion((prev) => ({
+        ...prev,
+        fullness: clampGauge(prev.fullness - 0.4),
+        mood: clampGauge(prev.mood - 0.2),
+        energy: clampGauge(prev.energy + (prev.sleeping ? 2.5 : -0.3)),
+        updatedAt: Date.now(),
+      }));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -89,130 +177,308 @@ export function LiveAvatarCall({
     return () => window.removeEventListener('keydown', dismissOnEscape);
   }, [settingsOpen, onCloseSettings]);
 
+  const say = useCallback((frText: string, enText: string) => {
+    setBubble(fr ? frText : enText);
+    window.clearTimeout(bubbleTimer.current);
+    bubbleTimer.current = window.setTimeout(() => setBubble(''), 4200);
+  }, [fr]);
+
+  const spawnFloaters = useCallback((emojis: string[]) => {
+    const batch = emojis.map((emoji) => ({
+      id: ++floaterId.current,
+      emoji,
+      left: 38 + Math.random() * 24,
+    }));
+    setFloaters((prev) => [...prev.slice(-8), ...batch]);
+    window.setTimeout(() => {
+      setFloaters((prev) => prev.filter((f) => !batch.some((b) => b.id === f.id)));
+    }, 2400);
+  }, []);
+
+  const react = useCallback((kind: ReactionKind, emojis: string[]) => {
+    setReaction({ kind, at: Date.now() });
+    spawnFloaters(emojis);
+    window.setTimeout(() => setReaction((prev) => (prev?.kind === kind ? null : prev)), 1600);
+  }, [spawnFloaters]);
+
+  const wakeIfSleeping = useCallback(() => {
+    setCompanion((prev) => (prev.sleeping ? { ...prev, sleeping: false, updatedAt: Date.now() } : prev));
+  }, []);
+
+  const feed = (food: (typeof FOODS)[number]) => {
+    wakeIfSleeping();
+    setFoodOpen(false);
+    setCompanion((prev) => ({
+      ...prev,
+      sleeping: false,
+      fullness: clampGauge(prev.fullness + food.fullness),
+      mood: clampGauge(prev.mood + food.mood),
+      updatedAt: Date.now(),
+    }));
+    react('feed', [food.emoji, '💛', '✨']);
+    say(
+      companion.fullness > 85 ? 'Mmm… je suis déjà bien rempli, mais merci !' : `Miam, ${food.fr.toLowerCase()} ! Merci !`,
+      companion.fullness > 85 ? "Mmm… I'm already quite full, but thank you!" : `Yum, ${food.en.toLowerCase()}! Thank you!`,
+    );
+  };
+
+  const pet = () => {
+    if (companion.sleeping) {
+      say('Zzz… doucement, je dors…', 'Zzz… gently, I am sleeping…');
+      spawnFloaters(['💤']);
+      return;
+    }
+    setCompanion((prev) => ({ ...prev, mood: clampGauge(prev.mood + 6), updatedAt: Date.now() }));
+    react('pet', ['💛', '💛', '✨']);
+    say('Héhé, ça chatouille ! Encore ?', 'Hehe, that tickles! Again?');
+  };
+
+  const play = () => {
+    wakeIfSleeping();
+    setCompanion((prev) => ({
+      ...prev,
+      sleeping: false,
+      mood: clampGauge(prev.mood + 10),
+      energy: clampGauge(prev.energy - 5),
+      fullness: clampGauge(prev.fullness - 3),
+      updatedAt: Date.now(),
+    }));
+    react('play', ['⚽', '⭐', '💛']);
+    say('Oui ! On joue ! Attrape !', "Yes! Let's play! Catch!");
+  };
+
+  const compliment = () => {
+    wakeIfSleeping();
+    setCompanion((prev) => ({ ...prev, sleeping: false, mood: clampGauge(prev.mood + 8), updatedAt: Date.now() }));
+    react('compliment', ['💖', '✨', '💖']);
+    say('Oh… merci, ça me fait trop plaisir !', 'Oh… thank you, that makes me so happy!');
+  };
+
+  const toggleSleep = () => {
+    if (companion.sleeping) {
+      setCompanion((prev) => ({ ...prev, sleeping: false, updatedAt: Date.now() }));
+      react('wake', ['☀️', '✨']);
+      say('Bonjour ! J’ai bien dormi.', 'Hello! I slept well.');
+    } else {
+      setCompanion((prev) => ({ ...prev, sleeping: true, updatedAt: Date.now() }));
+      react('sleep', ['💤', '🌙']);
+      say('Bonne nuit… à tout à l’heure.', 'Good night… see you soon.');
+    }
+  };
+
+  const idleBubble = companion.sleeping
+    ? t('Zzz…', 'Zzz…')
+    : companion.fullness < 30
+      ? t('J’ai un petit creux… tu me donnes à manger ?', "I'm a bit hungry… could you feed me?")
+      : companion.energy < 30
+        ? t('Je suis un peu fatigué… une sieste ?', "I'm a little tired… nap time?")
+        : companion.mood < 35
+          ? t('Tu me fais un câlin ?', 'Could I have a cuddle?')
+          : t('Salut ! Nourris-moi, caresse-moi, ou parle-moi au micro.', 'Hi! Feed me, pet me, or talk to me with the mic.');
+
+  const bubbleText = starting
+    ? statusNote
+    : recording
+      ? t('Je t’écoute…', "I'm listening…")
+      : mode === 'thinking'
+        ? t('Hmm, je réfléchis…', 'Hmm, let me think…')
+        : mode === 'speaking' && answer
+          ? answer
+          : bubble || idleBubble;
+
+  const gauges = [
+    { key: 'fullness', label: t('Faim', 'Food'), value: companion.fullness, icon: '🍽️' },
+    { key: 'mood', label: t('Humeur', 'Mood'), value: companion.mood, icon: '💛' },
+    { key: 'energy', label: t('Énergie', 'Energy'), value: companion.energy, icon: '⚡' },
+  ] as const;
+
   return (
-    <main className="live-call-page" data-status={status} data-testid="live-voice-page">
-      <div className="live-call-shell">
-        <header className="live-call-header">
-          <a className="live-call-brand" href="/" aria-label="MaximeGPT, accueil" data-testid="link-live-home">
-            <span className="live-call-brand-mark" aria-hidden="true"><AudioLines size={19} /></span>
-            <span><strong>MaximeGPT</strong><small>Appel avec Maxime</small></span>
+    <main className="live-call-page live-companion-page" data-status={status} data-testid="live-voice-page">
+      <section
+        className={`live-companion-stage${companion.sleeping ? ' live-companion-stage--sleeping' : ''}`}
+        aria-label={t('Ton compagnon Maxime', 'Your companion Maxime')}
+        data-testid="live-avatar-stage"
+      >
+        <div
+          className={`live-avatar-scene live-avatar-scene--${mode}${reaction ? ` live-companion-reaction--${reaction.kind}` : ''}`}
+          data-mode={mode}
+          onClick={pet}
+          role="button"
+          tabIndex={0}
+          aria-label={t('Caresser Maxime', 'Pet Maxime')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              pet();
+            }
+          }}
+          data-testid="button-pet-companion"
+        >
+          <div className="live-avatar-aura" aria-hidden="true" />
+          <div className="live-avatar-video" data-mode={mode}>
+            <div className={`live-vrm-fallback${vrmLoaded ? ' live-vrm-fallback--hidden' : ''}`} aria-hidden="true">
+              <AvatarCharacter mode={mode} audioLevel={safeLevel} accessibleLabel="Maxime" />
+            </div>
+            <Suspense fallback={null}>
+              <LiveVrmAvatar
+                mode={mode === 'idle' ? 'ready' : mode}
+                audioLevel={safeLevel}
+                blinking={companion.sleeping}
+                happy={reaction !== null && reaction.kind !== 'sleep'}
+                onLoadedChange={setVrmLoaded}
+              />
+            </Suspense>
+          </div>
+          {companion.sleeping && <span className="live-companion-zzz" aria-hidden="true">Z z z</span>}
+          {floaters.map((floater) => (
+            <span
+              key={floater.id}
+              className="live-companion-floater"
+              style={{ left: `${floater.left}%` }}
+              aria-hidden="true"
+            >
+              {floater.emoji}
+            </span>
+          ))}
+        </div>
+
+        <header className="live-companion-top">
+          <a className="live-companion-home" href="/" aria-label={t('MaximeGPT, accueil', 'MaximeGPT, home')} data-testid="link-live-home">
+            ← MaximeGPT
           </a>
-          <div className="live-call-header-actions">
-            <span className="live-call-session-badge"><i /> Sans connexion</span>
+          <div className="live-companion-gauges" aria-label={t('État de ton compagnon', "Your companion's state")}>
+            {gauges.map((gauge) => (
+              <span key={gauge.key} className="live-companion-gauge" title={`${gauge.label} ${gauge.value}%`}>
+                <span aria-hidden="true">{gauge.icon}</span>
+                <span className="live-companion-gauge-track">
+                  <i style={{ width: `${gauge.value}%` }} data-low={gauge.value < 30 || undefined} />
+                </span>
+              </span>
+            ))}
+          </div>
+          <div className="live-companion-top-actions">
+            <span className="live-call-mode-pill" role="status" aria-live="polite" data-testid="status-live-state">
+              {mode === 'thinking' && <LoaderCircle size={13} className="animate-spin" />}
+              {starting
+                ? t('Micro…', 'Mic…')
+                : status === 'listening'
+                  ? t('À ton écoute', 'Listening')
+                  : status === 'thinking'
+                    ? t('Il réfléchit', 'Thinking')
+                    : status === 'speaking'
+                      ? t('Il te répond', 'Replying')
+                      : status === 'error'
+                        ? t('Micro indisponible', 'Mic unavailable')
+                        : companion.sleeping
+                          ? t('Il dort', 'Sleeping')
+                          : t('Disponible', 'Available')}
+            </span>
             <button
               type="button"
               className="live-call-icon-button"
-              aria-label="Réglages du microphone"
+              aria-label={t('Réglages du microphone', 'Microphone settings')}
               aria-expanded={settingsOpen}
               aria-controls="live-microphone-settings"
               onClick={onToggleSettings}
               data-testid="button-microphone-settings"
-            ><MoreHorizontal size={21} /></button>
-            <button type="button" className="live-call-icon-button" aria-label="Effacer la conversation" onClick={onReset} data-testid="button-reset-conversation">
-              <RotateCcw size={17} />
+            ><MoreHorizontal size={20} /></button>
+            <button type="button" className="live-call-icon-button" aria-label={t('Effacer la conversation', 'Clear conversation')} onClick={onReset} data-testid="button-reset-conversation">
+              <RotateCcw size={16} />
             </button>
           </div>
         </header>
 
         {settingsOpen && (
-          <section className="live-call-settings" id="live-microphone-settings" aria-label="Réglages du microphone" data-testid="panel-microphone-settings">
+          <section className="live-call-settings live-companion-settings" id="live-microphone-settings" aria-label={t('Réglages du microphone', 'Microphone settings')} data-testid="panel-microphone-settings">
             <div className="live-call-settings-heading">
-              <div><span>ENTRÉE AUDIO</span><h2>Réglages du micro</h2></div>
-              <button type="button" className="live-call-close" aria-label="Fermer les réglages" onClick={onCloseSettings} data-testid="button-close-settings"><X size={17} /></button>
+              <div><span>{t('ENTRÉE AUDIO', 'AUDIO INPUT')}</span><h2>{t('Réglages du micro', 'Microphone settings')}</h2></div>
+              <button type="button" className="live-call-close" aria-label={t('Fermer les réglages', 'Close settings')} onClick={onCloseSettings} data-testid="button-close-settings"><X size={17} /></button>
             </div>
-            <label htmlFor="live-input-device">Microphone</label>
+            <label htmlFor="live-input-device">{t('Microphone', 'Microphone')}</label>
             <select id="live-input-device" value={selectedDevice} onChange={(event) => onSelectDevice(event.target.value)} data-testid="select-microphone">
-              {inputs.length === 0 && <option value="">Microphone par défaut</option>}
+              {inputs.length === 0 && <option value="">{t('Microphone par défaut', 'Default microphone')}</option>}
               {inputs.map((device, index) => (
                 <option key={device.deviceId || index} value={device.deviceId}>
                   {device.label || `Microphone ${index + 1}`}
                 </option>
               ))}
             </select>
-            <p className="live-call-permission"><i className={`permission-dot${permission === 'Autorisé' ? ' permission-dot--ok' : permission === 'Bloqué' ? ' permission-dot--blocked' : ''}`} /> Autorisation : <strong>{permission}</strong></p>
-            <p className="live-call-settings-note">Le micro s’active après ton clic et reste ouvert jusqu’à ce que tu arrêtes l’écoute.</p>
+            <p className="live-call-permission"><i className={`permission-dot${permission === 'Autorisé' ? ' permission-dot--ok' : permission === 'Bloqué' ? ' permission-dot--blocked' : ''}`} /> {t('Autorisation', 'Permission')} : <strong>{permission}</strong></p>
+            <p className="live-call-settings-note">{t('Le micro s’active après ton clic et reste ouvert jusqu’à ce que tu arrêtes l’écoute.', 'The mic turns on after your click and stays open until you stop listening.')}</p>
+            <details className="live-call-privacy" data-testid="text-live-privacy">
+              <summary><ShieldCheck size={14} /> {t('Confidentialité', 'Privacy')}</summary>
+              <p>{t('Le micro reste ouvert uniquement après ton clic. Les phrases sont envoyées temporairement pour transcription et réponse, sans historique durable. La page n’utilise pas ta caméra.', 'The mic stays open only after your click. Phrases are sent temporarily for transcription and reply, with no lasting history. This page does not use your camera.')}</p>
+            </details>
           </section>
         )}
 
-        <section className="live-call-stage" aria-label="Appel vocal avec le personnage Maxime" data-status={status} data-testid="live-avatar-stage">
-          <div className="live-call-stage-top">
-            <span className="live-call-live-indicator"><i /> SESSION VOCALE</span>
-            <span className={`live-call-mode-pill live-call-mode-pill--${status}`} role="status" aria-live="polite" data-testid="status-live-state">
-              {mode === 'thinking' && <LoaderCircle size={13} className="animate-spin" />}
-              {currentLabel}
-            </span>
+        {error && (
+          <div className="live-call-error live-companion-error" role="alert" data-testid="text-live-error">
+            <CircleHelp size={17} /><span>{error}</span>
+            <button type="button" onClick={onDismissError} aria-label={t('Fermer le message d’erreur', 'Dismiss error')} data-testid="button-dismiss-error"><X size={16} /></button>
           </div>
-          <div className={`live-avatar-scene live-avatar-scene--${mode}`} data-mode={mode}>
-            <div className="live-avatar-aura" aria-hidden="true" />
-            <div className="live-avatar-video" data-mode={mode}>
-              <div className={`live-vrm-fallback${vrmLoaded ? ' live-vrm-fallback--hidden' : ''}`} aria-hidden="true">
-                <AvatarCharacter mode={mode} audioLevel={safeLevel} accessibleLabel="Maxime" />
-              </div>
-              <Suspense fallback={null}>
-                <LiveVrmAvatar
-                  mode={mode === 'idle' ? 'ready' : mode}
-                  audioLevel={safeLevel}
-                  blinking={false}
-                  onLoadedChange={setVrmLoaded}
-                />
-              </Suspense>
-            </div>
-            <span className="live-avatar-aria" aria-live="polite">
-              {mode === 'speaking' && answer ? `Maxime te répond : ${answer}` : currentLabel}
-            </span>
-          </div>
-          <div className="live-call-identity">
-            <span className="live-call-identity-avatar" aria-hidden="true">M</span>
-            <span><strong>Maxime</strong><small>{currentLabel}</small></span>
-            <span className="live-call-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-          </div>
-          {status === 'speaking' && (
-            <button type="button" className="live-call-stop" onClick={onStopSpeech} data-testid="button-stop-speech">
-              <Pause size={15} /> Arrêter sa voix
-            </button>
-          )}
-        </section>
+        )}
 
-        <section className="live-call-console" aria-label="Commandes de l’appel vocal">
-          <div className="live-call-console-copy">
-            <span className="live-call-eyebrow">{starting ? 'DEMANDE DU MICRO' : recording ? 'PHRASE CAPTÉE' : listeningMode ? 'ÉCOUTE ACTIVÉE' : mode === 'thinking' ? 'UN INSTANT' : mode === 'speaking' ? 'RÉPONSE VOCALE' : 'À TOI'}</span>
-            <h1>{starting ? 'Autorise le micro.' : recording ? 'Je t’écoute.' : mode === 'thinking' ? 'Maxime réfléchit.' : mode === 'speaking' ? 'Maxime te répond.' : listeningMode ? 'Parle naturellement.' : 'Parle-lui.'}</h1>
-            <p>{starting ? statusNote : recording ? 'Je réponds dès que tu as fini ta phrase.' : listeningMode && mode === 'listening' ? 'Tu peux enchaîner; je réponds après une petite pause.' : listeningMode ? 'Le micro est actif. Clique sur Arrêter pour couper.' : mode === 'thinking' ? statusNote : mode === 'speaking' ? 'Tu peux interrompre sa voix à tout moment.' : status === 'error' ? 'Vérifie le micro ou réessaie.' : 'Clique une fois pour commencer à parler.'}</p>
-          </div>
-          <div className="live-call-console-controls">
+        <div className="live-companion-bottom">
+          {foodOpen && (
+            <div className="live-companion-foods" role="menu" aria-label={t('Choisir un aliment', 'Choose a food')}>
+              {FOODS.map((food) => (
+                <button
+                  key={food.id}
+                  type="button"
+                  className="live-companion-food"
+                  onClick={() => feed(food)}
+                  data-testid={`button-feed-${food.id}`}
+                >
+                  <food.icon size={22} />
+                  <span>{fr ? food.fr : food.en}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <nav className="live-companion-actions" aria-label={t('Actions compagnon', 'Companion actions')}>
+            <button type="button" onClick={() => setFoodOpen((open) => !open)} aria-expanded={foodOpen} data-testid="button-feed">
+              <UtensilsCrossed size={20} /><span>{t('Nourrir', 'Feed')}</span>
+            </button>
+            <button type="button" onClick={pet} data-testid="button-pet">
+              <Hand size={20} /><span>{t('Caresser', 'Pet')}</span>
+            </button>
+            <button type="button" onClick={play} data-testid="button-play">
+              <Gamepad2 size={20} /><span>{t('Jouer', 'Play')}</span>
+            </button>
+            <button type="button" onClick={compliment} data-testid="button-compliment">
+              <Heart size={20} /><span>{t('Compliment', 'Praise')}</span>
+            </button>
+            <button type="button" onClick={toggleSleep} data-testid="button-sleep">
+              {companion.sleeping ? <Sun size={20} /> : <Moon size={20} />}
+              <span>{companion.sleeping ? t('Réveiller', 'Wake') : t('Dodo', 'Sleep')}</span>
+            </button>
             <button
               type="button"
-              className={`live-call-talk${listeningMode ? ' live-call-talk--active' : ''}`}
-              aria-label={starting ? 'Annuler l’activation du microphone' : listeningMode ? 'Arrêter la conversation et couper le micro' : 'Activer la conversation vocale'}
+              className={`live-companion-mic${listeningMode ? ' live-companion-mic--active' : ''}`}
+              aria-label={starting ? t('Annuler l’activation du microphone', 'Cancel mic activation') : listeningMode ? t('Arrêter la conversation et couper le micro', 'Stop conversation and mute mic') : t('Parler à Maxime', 'Talk to Maxime')}
               aria-pressed={listeningMode}
               onClick={onToggleListening}
               data-testid="button-toggle-listening"
             >
-              <span className="live-call-talk-icon">{listeningMode ? <MicOff size={21} /> : <Mic size={21} />}</span>
-              <span>{starting ? 'Annuler' : listeningMode ? 'Arrêter la conversation' : status === 'error' ? 'Réessayer' : 'Commencer à parler'}</span>
-              <kbd>CLIC</kbd>
+              {listeningMode ? <MicOff size={20} /> : <Mic size={20} />}
+              <span>{starting ? t('Annuler', 'Cancel') : listeningMode ? t('Arrêter', 'Stop') : t('Parler', 'Talk')}</span>
             </button>
-          </div>
-          {error && (
-            <div className="live-call-error" role="alert" data-testid="text-live-error">
-              <CircleHelp size={17} /><span>{error}</span>
-              <button type="button" onClick={onDismissError} aria-label="Fermer le message d’erreur" data-testid="button-dismiss-error"><X size={16} /></button>
-            </div>
-          )}
-          {(transcript || answer) && (
-            <div className="live-call-messages" aria-live="polite" data-testid="live-turn-content">
-              {transcript && <p><span>TOI</span>{transcript}</p>}
-              {answer && <p><span>MAXIME</span>{answer}</p>}
-            </div>
-          )}
-        </section>
+          </nav>
 
-        <details className="live-call-privacy" data-testid="text-live-privacy">
-          <summary><ShieldCheck size={16} /> Micro activé par toi · phrases envoyées temporairement · aucun historique durable</summary>
-          <p>Le micro reste ouvert uniquement après ton clic et jusqu’à ce que tu arrêtes la conversation. La détection des pauses se fait sur ton appareil; seules les phrases parlées sont envoyées temporairement à Groq pour transcription et réponse. La voix utilise le service disponible (Piper ou Google TTS). La conversation n’est pas enregistrée dans MongoDB ou le navigateur. Les règles de conservation des fournisseurs s’appliquent.</p>
-        </details>
-        <footer className="live-call-footer"><CircleHelp size={14} /> La page n’utilise pas ta caméra et reste séparée de Discord.</footer>
-      </div>
+          <div className="live-companion-bubble" aria-live="polite" data-testid="live-turn-content">
+            {transcript && mode !== 'speaking' && <small>{t('Toi', 'You')} : {transcript}</small>}
+            <p>{bubbleText}</p>
+            {status === 'speaking' && (
+              <button type="button" className="live-companion-stop" onClick={onStopSpeech} data-testid="button-stop-speech">
+                <Pause size={13} /> {t('Arrêter sa voix', 'Stop his voice')}
+              </button>
+            )}
+            <span className="live-companion-bubble-sparkle" aria-hidden="true"><Sparkles size={13} /></span>
+          </div>
+        </div>
+      </section>
     </main>
   );
 }
