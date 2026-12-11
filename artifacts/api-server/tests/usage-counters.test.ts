@@ -528,7 +528,7 @@ test("every Gemini API call site is paired with a usage counter", async () => {
 
 // ── Parallel current-month + history reads (/api/stats, !status) ────────────
 
-test("currentAndHistory starts both Mongo reads before either resolves", async () => {
+test("currentAndHistory reads each month once, all started before any resolves", async () => {
   const started: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -546,8 +546,9 @@ test("currentAndHistory starts both Mongo reads before either resolves", async (
   });
   const pending = store.currentAndHistory(3);
   await new Promise((resolve) => setImmediate(resolve));
-  // Sequential awaits would have started only the current-month read here.
-  assert.deepEqual([...started].sort(), ["2026-10", "2026-11", "2026-12", "2026-12"]);
+  // Sequential awaits would have started only the current-month read here;
+  // the old current()+history() pair read 2026-12 twice.
+  assert.deepEqual([...started].sort(), ["2026-10", "2026-11", "2026-12"]);
   release();
   const [current, history] = await pending;
   assert.equal(current?.groqCalls, 3);

@@ -61,9 +61,15 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
       const memMb  = Math.round(mem.rss / 1024 / 1024);
       const memMax = Math.round(os.totalmem() / 1024 / 1024);
 
-      // MongoDB storage stats
+      // MongoDB storage stats + persisted usage totals are independent
+      // Mongo reads: run them concurrently instead of serially.
+      // `!status <months>` overrides USAGE_HISTORY_MONTHS (default 6, 1-24).
       const MONGO_LIMIT_MB = 512;
-      const dbSt = await getDbStats();
+      const historyMonths = resolveUsageHistoryMonths(args[0]);
+      const [dbSt, [monthly, monthlyHistory]] = await Promise.all([
+        getDbStats(),
+        getMonthlyUsageAndHistory(historyMonths),
+      ]);
       let mongoValue: string;
       if (!mongoOk) {
         mongoValue = "⚠️ Fallback JSON";
@@ -102,13 +108,10 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
             ? `✅ ${imageProviders.join(" → ")}\n**${usage.imageGenerations}** génération${usage.imageGenerations !== 1 ? "s" : ""} cette session`
             : `✅ ${imageProviders.join(" → ")}`)
         : "❌ Désactivée";
-      // Persisted current-month totals (survive restarts; null without Mongo).
-      // Compact display: alerts only when reached, zero months hidden, one
-      // short line when nothing was counted (see buildUsageStatusFieldsFr).
-      // `!status <months>` overrides USAGE_HISTORY_MONTHS (default 6, 1-24).
-      const historyMonths = resolveUsageHistoryMonths(args[0]);
-      // Independent Mongo reads run concurrently (same helper as /api/stats).
-      const [monthly, monthlyHistory] = await getMonthlyUsageAndHistory(historyMonths);
+      // Persisted current-month totals (survive restarts; null without Mongo),
+      // read concurrently with getDbStats above. Compact display: alerts only
+      // when reached, zero months hidden, one short line when nothing was
+      // counted (see buildUsageStatusFieldsFr).
       const geminiValue = geminiStatusValueFr(!!process.env["GEMINI_API_KEY"], usage.geminiCalls);
       const usageFields = buildUsageStatusFieldsFr({
         monthly,

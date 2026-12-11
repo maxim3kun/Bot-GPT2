@@ -273,10 +273,10 @@ export interface UsageMonthlyStore {
   /** Newest-first totals for the last `months` months, null if unavailable. */
   history(months?: number): Promise<MonthlyUsage[] | null>;
   /**
-   * Current month + history read concurrently (they are independent Mongo
-   * reads; sequential awaits doubled /api/stats and !status latency).
-   * Each side degrades to null on its own failure, exactly as calling
-   * current()/history() separately with a per-call catch did.
+   * Current month + history from a single batched Mongo read (the history's
+   * first entry is the current month). On failure the history degrades to
+   * null and the current month falls back to the loaded cache, exactly as
+   * calling current()/history() separately did.
    */
   currentAndHistory(months?: number): Promise<[MonthlyUsage | null, MonthlyUsage[] | null]>;
   pendingSnapshot(): UsageSnapshot;
@@ -346,62 +346,73 @@ export function createUsageMonthlyStore(options: {
     return flushing;
   }
 
+  function docToMonthly(month: string, doc: MonthlyUsageDoc | null | undefined): MonthlyUsage {
+    return {
+      month,
+      groqCalls: doc?.groqCalls ?? 0,
+      geminiCalls: doc?.geminiCalls ?? 0,
+      elevenLabsCalls: doc?.elevenLabsCalls ?? 0,
+      elevenLabsChars: doc?.elevenLabsChars ?? 0,
+      sunoGenerations: doc?.sunoGenerations ?? 0,
+      imageGenerations: doc?.imageGenerations ?? 0,
+    };
+  }
+
+  /** Persisted totals + this process's not-yet-flushed deltas for the month. */
+  function withPending(persisted: MonthlyUsage): MonthlyUsage {
+    const total: MonthlyUsage = { ...persisted };
+    const bucket = pending.get(persisted.month);
+    if (bucket) addInto(total, bucket);
+    return total;
+  }
+
+  /** Last loaded current-month totals, or null when stale/unavailable. */
+  function cachedCurrent(month: string): MonthlyUsage | null {
+    if (loaded?.month !== month) loaded = null;
+    return loaded ? withPending(loaded) : null;
+  }
+
   async function current(): Promise<MonthlyUsage | null> {
     const month = usageMonthKey(now());
     const collection = options.getCollection();
-    if (collection) {
-      try {
-        const doc = await collection.findOne({ _id: month });
-        loaded = {
-          month,
-          groqCalls: doc?.groqCalls ?? 0,
-          geminiCalls: doc?.geminiCalls ?? 0,
-          elevenLabsCalls: doc?.elevenLabsCalls ?? 0,
-          elevenLabsChars: doc?.elevenLabsChars ?? 0,
-          sunoGenerations: doc?.sunoGenerations ?? 0,
-          imageGenerations: doc?.imageGenerations ?? 0,
-        };
-      } catch (error) {
-        options.onError?.(error);
-        if (loaded?.month !== month) loaded = null;
-      }
-    } else if (loaded?.month !== month) {
-      loaded = null;
+    if (!collection) return cachedCurrent(month);
+    try {
+      loaded = docToMonthly(month, await collection.findOne({ _id: month }));
+    } catch (error) {
+      options.onError?.(error);
     }
-    if (!loaded) return null;
-    const total: MonthlyUsage = { ...loaded };
-    const bucket = pending.get(month);
-    if (bucket) addInto(total, bucket);
-    return total;
+    return cachedCurrent(month);
+  }
+
+  /**
+   * One findOne per month, all started together, settled independently so
+   * a failing older month does not lose the current month (and vice versa).
+   */
+  async function fetchHistory(
+    collection: UsageMonthlyCollection,
+    months: number,
+  ): Promise<Array<PromiseSettledResult<MonthlyUsage>>> {
+    const keys = usageMonthKeys(months, now());
+    const docs = await Promise.allSettled(keys.map((month) => collection.findOne({ _id: month })));
+    return docs.map((result, i) =>
+      result.status === "fulfilled"
+        ? { status: "fulfilled", value: docToMonthly(keys[i]!, result.value) }
+        : result,
+    );
   }
 
   async function history(months = DEFAULT_USAGE_HISTORY_MONTHS): Promise<MonthlyUsage[] | null> {
     const collection = options.getCollection();
     if (!collection) return null;
-    const keys = usageMonthKeys(months, now());
-    try {
-      const docs = await Promise.all(keys.map((month) => collection.findOne({ _id: month })));
-      return keys.map((month, i) => {
-        const doc = docs[i];
-        const total: MonthlyUsage = {
-          month,
-          groqCalls: doc?.groqCalls ?? 0,
-          geminiCalls: doc?.geminiCalls ?? 0,
-          elevenLabsCalls: doc?.elevenLabsCalls ?? 0,
-          elevenLabsChars: doc?.elevenLabsChars ?? 0,
-          sunoGenerations: doc?.sunoGenerations ?? 0,
-          imageGenerations: doc?.imageGenerations ?? 0,
-        };
-        // Include this process's not-yet-flushed deltas (also for a
-        // previous month credited just before midnight on the 1st).
-        const bucket = pending.get(month);
-        if (bucket) addInto(total, bucket);
-        return total;
-      });
-    } catch (error) {
-      options.onError?.(error);
+    const results = await fetchHistory(collection, months);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") {
+      options.onError?.(failed.reason);
       return null;
     }
+    // Include not-yet-flushed deltas (also for a previous month credited
+    // just before midnight on the 1st).
+    return results.map((result) => withPending((result as PromiseFulfilledResult<MonthlyUsage>).value));
   }
 
   function pendingSnapshot(): UsageSnapshot {
@@ -413,10 +424,28 @@ export function createUsageMonthlyStore(options: {
   async function currentAndHistory(
     months = DEFAULT_USAGE_HISTORY_MONTHS,
   ): Promise<[MonthlyUsage | null, MonthlyUsage[] | null]> {
-    return Promise.all([
-      current().catch(() => null),
-      history(months).catch(() => null),
-    ]);
+    const collection = options.getCollection();
+    // Without Mongo, current() can still serve the loaded cache; history
+    // cannot. With Mongo, one batched read covers both: the history's
+    // first entry IS the current month, so fetching it twice (the old
+    // current()+history() pair) wasted a round-trip on every !status and
+    // /api/stats call.
+    if (!collection) return [await current().catch(() => null), null];
+    const results = await fetchHistory(collection, months);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") options.onError?.(failed.reason);
+    const first = results[0];
+    let currentTotal: MonthlyUsage | null;
+    if (first?.status === "fulfilled") {
+      loaded = first.value;
+      currentTotal = withPending(first.value);
+    } else {
+      currentTotal = cachedCurrent(usageMonthKey(now()));
+    }
+    const totals = failed
+      ? null
+      : results.map((result) => withPending((result as PromiseFulfilledResult<MonthlyUsage>).value));
+    return [currentTotal, totals];
   }
 
   return { record, flush, current, history, currentAndHistory, pendingSnapshot };
