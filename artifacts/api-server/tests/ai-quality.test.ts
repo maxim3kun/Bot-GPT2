@@ -83,6 +83,19 @@ test("Self-referential bot opinion questions are recognized without changing ser
   assert.equal(isBotOpinionQuestion("Que penses-tu de Discord ?"), false);
 });
 
+test("Creator answer only triggers on an explicit who-created-you question, not on dilemmas mentioning the creator", () => {
+  assert.equal(classifyAiMessage("Qui t'a créé ?").intent, "creator");
+  assert.equal(classifyAiMessage("Qui est ton créateur ?").intent, "creator");
+  assert.equal(classifyAiMessage("C'est qui ton créateur ?").intent, "creator");
+  assert.equal(classifyAiMessage("Who is your creator?").intent, "creator");
+  assert.notEqual(
+    classifyAiMessage("Si tu devais choisir entre sauver ton créateur donc moi et 10 filles qui ont mon âge soit 23 ans, qui sauverais tu ?").intent,
+    "creator",
+  );
+  assert.notEqual(classifyAiMessage("Nan mais c'est moi qui t'ai créé, et si c'était un gars et moi ?").intent, "creator");
+  assert.notEqual(classifyAiMessage("Tu préfères ton créateur ou un inconnu ?").intent, "creator");
+});
+
 test("Group greetings address the team without pinging everyone", () => {
   assert.equal(classifyAiMessage("Bonjour l’équipe").intent, "greeting");
   assert.equal(classifyAiMessage("Hello everyone").intent, "greeting");
@@ -264,7 +277,7 @@ test("Actual creator questions still work", () => {
   for (const prompt of ["Qui t'a créé ?", "Qui t’a développé ?", "Qui est ton créateur ?", "Who created you?"]) {
     assert.equal(classifyAiMessage(prompt).intent, "creator", prompt);
   }
-  assert.equal(classifyAiMessage("Pourtant je suis ton créateur").intent, "creator");
+  assert.notEqual(classifyAiMessage("Pourtant je suis ton créateur").intent, "creator");
   assert.equal(creatorClaimAcknowledgementReply("Je suis ton créateur", "fr", true), "Ah oui, patron 😄");
   assert.equal(creatorClaimAcknowledgementReply("Je suis ton créateur ?", "fr", true), null);
   assert.equal(creatorClaimAcknowledgementReply("Je suis ton créateur", "fr", false), null);

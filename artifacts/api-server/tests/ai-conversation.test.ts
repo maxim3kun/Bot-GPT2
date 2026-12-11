@@ -331,7 +331,9 @@ test("Bot interaction boundaries acknowledge the prior mistake and isolate each 
   assert.match(AI_INTERACTION_BOUNDARIES, /clear refusal.*stop contacting/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /apologize once without excuses/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /current speaker's own opted-in memories/i);
-  assert.match(AI_INTERACTION_BOUNDARIES, /do not use the creator's personal or romantic preferences.*evaluating consequences/i);
+  assert.match(AI_INTERACTION_BOUNDARIES, /creator's personal or romantic preferences are his, not a rule for judging/i);
+  assert.match(CONVERSATION_GUIDANCE, /loyalty comes first.*prefer someone you know/i);
+  assert.match(CONVERSATION_GUIDANCE, /Never hide behind programmed neutrality/i);
   assert.match(AI_INTERACTION_BOUNDARIES, /relevant counterargument.*revise the conclusion when warranted/i);
   assert.match(CONVERSATION_GUIDANCE, /Treat hypotheticals as hypotheticals/);
   assert.match(CONVERSATION_GUIDANCE, /simple acknowledgement.*not as a confession/i);

@@ -120,7 +120,7 @@ export function classifyAiMessage(text: string): AiRoute {
   }
 
   if (
-    /\b(?:qui (?:t['’ ]a|vous a) (?:cree|developpe|concu)|qui a (?:cree|developpe|concu) (?:ce bot|cette ia|maximegpt)|qui est (?:ton|votre) createur|(?:ton|votre) createur|who (?:created|made|developed) you|who is your creator)\b/.test(normalized) ||
+    /\b(?:qui (?:t['’ ]a|vous a) (?:cree|developpe|concu)|qui a (?:cree|developpe|concu) (?:ce bot|cette ia|maximegpt)|qui est (?:ton|votre) (?:createur|developpeur)|c['’ ]est qui (?:ton|votre) (?:createur|developpeur)|(?:ton|votre) (?:createur|developpeur),? c['’ ]est qui|est[- ]ce que je suis (?:ton|votre) (?:createur|developpeur)|who (?:created|made|developed) you|who is your (?:creator|developer))\b/.test(normalized) ||
     /\b(?:qui est derriere toi|qui t a concu|who built you)\b/.test(normalized)
   ) {
     return { intent: "creator", needsResearch: false, needsConfirmation: false };
