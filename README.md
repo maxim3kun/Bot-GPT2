@@ -193,7 +193,12 @@ artifacts/
         ai-reply-helpers.ts        — Livraison des réponses IA, graphiques, actualités
         ai-personas.ts             — Façade personas : dispatch des commandes ??persona
         ai-persona-core.ts         — Sessions, historique, résolution et contexte personas
-        ai-persona-management.ts   — Création, édition, liste, profil et visibilité des personas
+        ai-persona-management.ts   — Façade gestion des personas (ré-exporte les modules ai-persona-management-*)
+        ai-persona-management-maxime.ts   — Autorisation et activation du persona Maxime par serveur
+        ai-persona-management-creation.ts — Création et édition des personas (parsing, génération du profil)
+        ai-persona-management-visual.ts   — Référence visuelle stable des personas existants
+        ai-persona-management-listing.ts  — Liste interactive et fiche d'un persona
+        ai-persona-management-profile.ts  — Fiche publique du créateur, visibilité, avatar et suppression
         ai-persona-avatar.ts       — Avatars des personas (génération, compression, cache)
         ai-persona-respond.ts      — Réponses incarnées par un persona et activation
         ai-persona-memory.ts       — Apprentissage et rappel de la mémoire des personas
