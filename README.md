@@ -365,6 +365,16 @@ artifacts/
         owner-knowledge-panel.ts — Panneau réponses classées du propriétaire
         owner-ai-settings-panel.ts — Panneau réglages IA du propriétaire
         owner-learning-panel.ts — Panneau questions d'amélioration du propriétaire
+        crypto-paper-autopilot.ts — Façade paper trading auto (ré-exporte les modules crypto-paper-autopilot-*)
+        crypto-paper-autopilot-types.ts — Constantes, types compte/trades/marché et dépendances
+        crypto-paper-autopilot-assets.ts — Actifs éligibles, symboles EUR, swaps directs et libellés
+        crypto-paper-autopilot-validation.ts — Validation des comptes/trades déchiffrés
+        crypto-paper-autopilot-market.ts — Validation du marché, index de bougies et signaux tendance/momentum
+        crypto-paper-autopilot-trading.ts — Ordres fictifs (achat/vente/swap), valorisation et limites de risque
+        crypto-paper-autopilot-engine.ts — Avancement horaire du compte (advanceCryptoPaperAutopilot)
+        crypto-paper-autopilot-service.ts — Service persistant chiffré (get/start/refresh/stop, planifié)
+        crypto-paper-autopilot-scheduler.ts — Planificateur périodique du paper trading automatique
+        crypto-paper-autopilot-embed.ts — Embed Discord de l'état du compte fictif
         ai-*.ts                    — Mémoire, consentement, routage, recherche…
       lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
         web-search.ts          — Façade recherche web (ré-exporte les modules web-search-*)
