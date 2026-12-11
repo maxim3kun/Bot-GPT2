@@ -308,6 +308,16 @@ artifacts/
         ai-conversation-reminders-agenda.ts — Gestion des événements d'agenda et clarifications d'ajout
         ai-conversation-reminders-management.ts — Annulation, déplacement et snooze des rappels existants
         ai-conversation-reminders-handlers.ts — Demandes explicites, clarifications et propositions de rappel
+        owner-panel.ts — Façade panneau propriétaire DM (ré-exporte owner-panel-session)
+        owner-panel-session.ts — Session du panneau propriétaire : accueil, collector et routage
+        owner-panel-ui.ts — Helpers UI du panneau propriétaire (menus, boutons, confirmation, état)
+        owner-panel-memory.ts — Panneau mémoire personnelle du propriétaire
+        owner-panel-commands.ts — Panneau commandes personnalisées du propriétaire
+        owner-panel-servers.ts — Panneau réglages serveur du propriétaire
+        owner-panel-modals.ts — Modales du panneau propriétaire
+        owner-knowledge-panel.ts — Panneau réponses classées du propriétaire
+        owner-ai-settings-panel.ts — Panneau réglages IA du propriétaire
+        owner-learning-panel.ts — Panneau questions d'amélioration du propriétaire
         ai-*.ts                    — Mémoire, consentement, routage, recherche…
       lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
       routes/                — Routes Express
