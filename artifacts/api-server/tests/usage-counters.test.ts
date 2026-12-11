@@ -372,6 +372,7 @@ test("24 months of history chunk into embed fields within Discord's limit", () =
 
 import {
   buildUsageStatusFieldsFr,
+  formatSessionOtherUsageFr,
   formatUsageProvidersFr,
   isZeroUsage,
   type MonthlyUsage,
@@ -455,6 +456,32 @@ test("without Mongo, month+history collapse to one unavailable line", () => {
   });
   assert.equal(fields.length, 1);
   assert.match(fields[0]!.value, /Indisponible \(MongoDB absent\)/);
+});
+
+test("session counters without a dedicated field show compactly, only if non-zero", () => {
+  const zero = ZERO_MONTH("2026-12");
+  assert.equal(formatSessionOtherUsageFr(zero), null);
+  // Groq/Gemini/ElevenLabs/Suno/Images have their own !status fields: not repeated.
+  assert.equal(formatSessionOtherUsageFr({ ...zero, groqCalls: 9, sunoGenerations: 2 }), null);
+  const session = { ...zero, googleTtsCalls: 1, googleTtsChars: 40, youtubeResolutions: 7, weatherCalls: 3 };
+  assert.equal(
+    formatSessionOtherUsageFr(session),
+    "Google TTS **1** appel / **40** car. • YouTube **7** • Météo **3**",
+  );
+  // Visible even without MongoDB (monthly totals unavailable), hidden at zero.
+  const noMongo = buildUsageStatusFieldsFr({
+    monthly: null, history: null, historyMonths: 6,
+    sessionAlerts: [], monthlyAlerts: [], session,
+  });
+  assert.equal(noMongo[0]!.name, "📊 Autres usages (session)");
+  assert.match(noMongo[1]!.value, /Indisponible \(MongoDB absent\)/);
+  const quiet = buildUsageStatusFieldsFr({
+    monthly: zero, history: [zero], historyMonths: 6,
+    sessionAlerts: [], monthlyAlerts: [], session: zero,
+  });
+  assert.deepEqual(quiet, [
+    { name: "📅 Usage", value: "Aucun usage compté ce mois-ci.", inline: false },
+  ]);
 });
 
 test("Groq Whisper transcription counts as a Groq call only on success", async () => {

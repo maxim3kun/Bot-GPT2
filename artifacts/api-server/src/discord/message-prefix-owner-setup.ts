@@ -119,6 +119,7 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
         historyMonths,
         sessionAlerts: usageAlerts,
         monthlyAlerts: exceededMonthlyUsageThresholds(monthly),
+        session: usage,
       });
 
       // RAM bar

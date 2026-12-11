@@ -198,6 +198,25 @@ export function geminiStatusValueFr(configured: boolean, sessionCalls: number): 
 export interface UsageStatusField { name: string; value: string; inline: boolean }
 
 /**
+ * Compact session line for counters with no dedicated !status field
+ * (Google TTS, web search, YouTube, weather): Groq/Gemini/ElevenLabs/
+ * Suno/Images already show their session counts in their own fields, so
+ * repeating them here would bloat the embed. Null when all four are zero;
+ * this is also the only session visibility when MongoDB (monthly totals)
+ * is absent.
+ */
+export function formatSessionOtherUsageFr(usage: UsageSnapshot): string | null {
+  const parts: string[] = [];
+  if (usage.googleTtsCalls > 0 || usage.googleTtsChars > 0) {
+    parts.push(`Google TTS **${usage.googleTtsCalls}** appel${usage.googleTtsCalls !== 1 ? "s" : ""} / **${usage.googleTtsChars}** car.`);
+  }
+  if (usage.webSearches > 0) parts.push(`Recherche web **${usage.webSearches}**`);
+  if (usage.youtubeResolutions > 0) parts.push(`YouTube **${usage.youtubeResolutions}**`);
+  if (usage.weatherCalls > 0) parts.push(`Météo **${usage.weatherCalls}**`);
+  return parts.length ? parts.join(" • ") : null;
+}
+
+/**
  * Compact usage sections for the !status embed. The old layout always
  * showed three sections (alerts "aucun seuil atteint" twice, current month
  * all zeros, six zero history lines). Now: alerts only when a threshold is
@@ -211,6 +230,8 @@ export function buildUsageStatusFieldsFr(options: {
   historyMonths: number;
   sessionAlerts: string[];
   monthlyAlerts: string[];
+  /** Session snapshot; counters without a dedicated field show if non-zero. */
+  session?: UsageSnapshot;
 }): UsageStatusField[] {
   const fields: UsageStatusField[] = [];
   const alertLines: string[] = [];
@@ -222,6 +243,10 @@ export function buildUsageStatusFieldsFr(options: {
       value: `${alertLines.join("\n")}\n(compteurs seulement, rien n'est bloqué)`,
       inline: false,
     });
+  }
+  const sessionLine = options.session ? formatSessionOtherUsageFr(options.session) : null;
+  if (sessionLine) {
+    fields.push({ name: "📊 Autres usages (session)", value: sessionLine, inline: false });
   }
   if (!options.monthly) {
     // One line covers month + history: both need MongoDB.
