@@ -81,6 +81,7 @@ import motionPackUrl from '../assets/animations/cc0-humanoid-motions.glb?url';
 import walkClipData from '../assets/quaternius-walk-loop.json';
 
 export interface LiveMoveRequest { xRatio: number; yRatio: number; at: number }
+export interface LiveCameraOrbit { azimuth: number; elevation: number; zoom: number }
 
 interface LiveVrmAvatarProps {
   mode: LiveAvatarModelMode;
@@ -90,6 +91,7 @@ interface LiveVrmAvatarProps {
   /** Pause wandering (sleeping, being fed/petted, talking). */
   wanderingPaused?: boolean;
   moveRequest?: LiveMoveRequest | null;
+  cameraOrbitRef?: { current: LiveCameraOrbit };
   onLoadedChange?: (loaded: boolean) => void;
 }
 
@@ -177,7 +179,7 @@ const MOTION_BONE_SOURCES: readonly [BoneName, string][] = [
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaused, moveRequest, onLoadedChange }: LiveVrmAvatarProps) {
+export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaused, moveRequest, cameraOrbitRef, onLoadedChange }: LiveVrmAvatarProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef(mode);
   const audioLevelRef = useRef(audioLevel);
@@ -243,6 +245,11 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     let smoothedVelocityZ = 0;
     let cameraLookX = 0;
     let cameraLookZ = 0;
+    let baseCameraX = 0;
+    let baseCameraZ = 0;
+    let orbitAzimuth = 0;
+    let orbitElevation = 0;
+    let orbitZoom = 1;
     let walkStartProgress = 0;
     let walkSegmentDistance = 0;
     let wasMoving = false;
@@ -799,14 +806,30 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         const cameraTargetX = deskPositionX + (cameraRoutePosition.x - deskPositionX) * follow
           + clamp(smoothedVelocityX * 0.045, -avatarHeight * 0.045, avatarHeight * 0.045);
         const cameraTargetZ = cameraDistance() + (cameraRoutePosition.z - deskPositionZ) * follow;
-        camera.position.x = MathUtils.damp(camera.position.x, cameraTargetX, 1.9, delta);
-        camera.position.z = MathUtils.damp(camera.position.z, cameraTargetZ, 1.9, delta);
+        baseCameraX = MathUtils.damp(baseCameraX || cameraTargetX, cameraTargetX, 1.9, delta);
+        baseCameraZ = MathUtils.damp(baseCameraZ || cameraTargetZ, cameraTargetZ, 1.9, delta);
         const lookTargetX = deskPositionX + (cameraRoutePosition.x - deskPositionX) * follow
           + clamp(smoothedVelocityX * 0.025, -avatarHeight * 0.025, avatarHeight * 0.025);
         const lookTargetZ = deskPositionZ + (cameraRoutePosition.z - deskPositionZ) * follow;
         cameraLookX = MathUtils.damp(cameraLookX, lookTargetX, 3.1, delta);
         cameraLookZ = MathUtils.damp(cameraLookZ, lookTargetZ, 3.1, delta);
-        camera.lookAt(cameraLookX, avatarHeight * (bedPose ? 0.38 : 0.5), cameraLookZ);
+        // User orbit (drag) + pinch zoom, softly damped and clamped so the
+        // companion is never lost and the camera stays inside the room.
+        const orbit = cameraOrbitRef?.current;
+        orbitAzimuth = MathUtils.damp(orbitAzimuth, clamp(orbit?.azimuth ?? 0, -0.95, 0.95), 8, delta);
+        orbitElevation = MathUtils.damp(orbitElevation, clamp(orbit?.elevation ?? 0, -0.18, 0.5), 8, delta);
+        orbitZoom = MathUtils.damp(orbitZoom, clamp(orbit?.zoom ?? 1, 0.6, 1.7), 8, delta);
+        const cameraLookY = avatarHeight * (bedPose ? 0.38 : 0.5);
+        const offsetX = baseCameraX - cameraLookX;
+        const offsetZ = baseCameraZ - cameraLookZ;
+        const cosA = Math.cos(orbitAzimuth);
+        const sinA = Math.sin(orbitAzimuth);
+        camera.position.set(
+          cameraLookX + (offsetX * cosA + offsetZ * sinA) * orbitZoom,
+          cameraLookY + avatarHeight * 0.32 + Math.sin(orbitElevation) * Math.hypot(offsetX, offsetZ) * orbitZoom,
+          cameraLookZ + (-offsetX * sinA + offsetZ * cosA) * orbitZoom,
+        );
+        camera.lookAt(cameraLookX, cameraLookY, cameraLookZ);
 
         const deskHeading = Math.atan2(
           monitorPositionX - modelRoot.position.x,

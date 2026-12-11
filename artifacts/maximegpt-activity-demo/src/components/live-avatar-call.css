@@ -1423,3 +1423,13 @@
   .live-companion-reaction--compliment .live-avatar-video,
   .live-companion-reaction--wake .live-avatar-video { animation: none; }
 }
+
+.live-companion-stage .live-avatar-scene { touch-action: none; }
+.live-companion-recenter {
+  position: absolute; top: 64px; right: 14px; z-index: 6;
+  width: 38px; height: 38px; border-radius: 999px;
+  display: grid; place-items: center;
+  color: #ffe9a8; background: rgba(30, 16, 64, 0.55);
+  border: 1px solid rgba(255, 217, 122, 0.45);
+  backdrop-filter: blur(6px); cursor: pointer;
+}

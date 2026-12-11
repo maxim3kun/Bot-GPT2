@@ -16,9 +16,12 @@ import {
 
 const router: IRouter = Router();
 const sessions = new AnonymousLiveSessionStore();
-const rateLimiter = new AnonymousLiveRateLimiter();
+// Separate buckets: sharing one 5/min limiter between /turn and /speech
+// meant the voice was rate-limited from the third exchange in a minute.
+const turnRateLimiter = new AnonymousLiveRateLimiter(20, 240);
+const speechRateLimiter = new AnonymousLiveRateLimiter(20, 240);
 const MAX_AUDIO_BYTES = 1_500_000;
-const MAX_SPEECH_TEXT_LENGTH = 1_800;
+const MAX_SPEECH_TEXT_LENGTH = 4_000;
 const AUDIO_TYPES = [
   "audio/webm",
   "audio/ogg",
@@ -41,8 +44,8 @@ function getSessionId(req: Request): string | null {
   return isPublicLiveSessionId(value) ? value : null;
 }
 
-function allowRequest(sessionId: string, res: Response): boolean {
-  if (rateLimiter.allow(sessionId)) return true;
+function allowRequest(sessionId: string, res: Response, limiter: AnonymousLiveRateLimiter): boolean {
+  if (limiter.allow(sessionId)) return true;
   res.status(429).json({ error: "live_rate_limited" });
   return false;
 }
@@ -56,7 +59,7 @@ router.post(
       res.status(400).json({ error: "invalid_live_session" });
       return;
     }
-    if (!allowRequest(sessionId, res)) return;
+    if (!allowRequest(sessionId, res, turnRateLimiter)) return;
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
       res.status(415).json({ error: "unsupported_audio_type" });
       return;
@@ -115,7 +118,7 @@ router.post("/live/speech", async (req: Request, res: Response) => {
     res.status(400).json({ error: "invalid_live_session" });
     return;
   }
-  if (!allowRequest(sessionId, res)) return;
+  if (!allowRequest(sessionId, res, speechRateLimiter)) return;
   if (
     typeof text !== "string"
     || !text.trim()
@@ -127,7 +130,8 @@ router.post("/live/speech", async (req: Request, res: Response) => {
     return;
   }
   const latestAnswer = sessions.getLatestAssistantMessage(sessionId);
-  if (!latestAnswer || latestAnswer !== text.trim()) {
+  const spokenText = text.trim().replace(/…$/, "").trim();
+  if (!latestAnswer || !(latestAnswer === spokenText || latestAnswer.startsWith(spokenText))) {
     res.status(403).json({ error: "live_speech_not_available" });
     return;
   }

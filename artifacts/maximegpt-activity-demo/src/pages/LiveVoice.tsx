@@ -89,7 +89,7 @@ export default function LiveVoice() {
   const capturePendingRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const audioSourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
-  const pendingSpeechRef = useRef<Blob | null>(null);
+  const pendingSpeechRef = useRef<{ blob: Blob; text: string; language: string } | null>(null);
   const playPendingRef = useRef<(() => void) | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -147,7 +147,11 @@ export default function LiveVoice() {
       const existing = audioContextRef.current;
       const context = existing && existing.state !== 'closed' ? existing : new AudioContext();
       audioContextRef.current = context;
-      if (context.state === 'suspended') void context.resume().catch(() => undefined);
+      if (context.state !== 'running') {
+        void context.resume().then(() => {
+          if (pendingSpeechRef.current) playPendingRef.current?.();
+        }).catch(() => undefined);
+      }
       const silent = context.createBuffer(1, 1, context.sampleRate);
       const node = context.createBufferSource();
       node.buffer = silent;
@@ -407,24 +411,55 @@ export default function LiveVoice() {
   }
 
   async function playSpeech(sessionId: string, text: string, language: string, signal: AbortSignal) {
-    const audioBlob = await fetchSpeech(sessionId, text, language, signal);
-    if (signal.aborted || !mountedRef.current) return;
-    await playSpeechBlob(audioBlob);
+    // Voice must never kill the conversation: retry once, then fall back
+    // to the device voice, and always resume listening afterwards.
+    const spoken = text.length > 1800 ? `${text.slice(0, 1800).replace(/\s+\S*$/, '')}…` : text;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const audioBlob = await fetchSpeech(sessionId, spoken, language, signal);
+        if (signal.aborted || !mountedRef.current) return;
+        await playSpeechBlob(audioBlob, spoken, language);
+        return;
+      } catch {
+        if (signal.aborted || !mountedRef.current) return;
+        if (attempt === 0) await new Promise((resolve) => { window.setTimeout(resolve, 1200); });
+      }
+    }
+    speakWithDeviceVoice(spoken, language);
+  }
+
+  function speakWithDeviceVoice(text: string, language: string) {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) throw new Error('no_speech_synthesis');
+      synth.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = language.startsWith('fr') ? 'fr-FR' : 'en-US';
+      utterance.onend = () => resumeListening();
+      utterance.onerror = () => resumeListening();
+      setLiveStatus('speaking');
+      setStatusNote('Maxime te répond');
+      synth.speak(utterance);
+    } catch {
+      setStatusNote('Sa réponse est écrite dans la bulle.');
+      if (listeningModeRef.current) resumeListening();
+      else setLiveStatus('ready');
+    }
   }
 
   // Play through the gesture-unlocked AudioContext (decoded buffer) instead
   // of an <audio> element created after async work, which mobile Safari
   // blocks. If the context is still suspended, keep the speech pending and
   // replay it on the next tap, with only a discreet note meanwhile.
-  async function playSpeechBlob(audioBlob: Blob) {
+  async function playSpeechBlob(audioBlob: Blob, text = '', language = 'fr') {
     releaseAudio();
     try {
       const existing = audioContextRef.current;
       const context = existing && existing.state !== 'closed' ? existing : new AudioContext();
       audioContextRef.current = context;
-      if (context.state === 'suspended') await context.resume().catch(() => undefined);
+      if (context.state !== 'running') await context.resume().catch(() => undefined);
       if (context.state !== 'running') {
-        pendingSpeechRef.current = audioBlob;
+        pendingSpeechRef.current = { blob: audioBlob, text, language };
         setStatusNote('Touche l’écran pour entendre sa voix.');
         if (listeningModeRef.current) resumeListening();
         return;
@@ -472,10 +507,11 @@ export default function LiveVoice() {
       setStatusNote('Maxime te répond');
       source.start(0);
     } catch {
-      // No big error banner: the written answer is already in the bubble.
+      // No big error banner, ever: fall back to the device voice so the
+      // answer is still spoken, written text stays in the bubble.
       releaseAudio();
-      setStatusNote('Sa voix n’a pas pu démarrer; sa réponse est écrite ci-dessous.');
-      if (listeningModeRef.current) resumeListening();
+      if (text) speakWithDeviceVoice(text, language);
+      else if (listeningModeRef.current) resumeListening();
       else setLiveStatus('ready');
     }
   }
@@ -484,7 +520,7 @@ export default function LiveVoice() {
     const pending = pendingSpeechRef.current;
     if (!pending) return;
     pendingSpeechRef.current = null;
-    void playSpeechBlob(pending);
+    void playSpeechBlob(pending.blob, pending.text, pending.language);
   };
 
   async function submitRecording(blob: Blob, mimeType: string) {

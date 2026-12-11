@@ -13,6 +13,7 @@ import {
   Moon,
   MoreHorizontal,
   Pause,
+  LocateFixed,
   RotateCcw,
   ShieldCheck,
   Soup,
@@ -136,6 +137,10 @@ export function LiveAvatarCall({
   const [floaters, setFloaters] = useState<{ id: number; emoji: string; left: number }[]>([]);
   const [moveRequest, setMoveRequest] = useState<{ xRatio: number; yRatio: number; at: number } | null>(null);
   const floaterId = useRef(0);
+  const cameraOrbitRef = useRef({ azimuth: 0, elevation: 0, zoom: 1 });
+  const [cameraMoved, setCameraMoved] = useState(false);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const gestureRef = useRef<{ startX: number; startY: number; at: number; dragged: boolean; pinch: number } | null>(null);
   const bubbleTimer = useRef<number | undefined>(undefined);
 
   const fr = useMemo(
@@ -303,18 +308,67 @@ export function LiveAvatarCall({
         <div
           className={`live-avatar-scene live-avatar-scene--${mode}${reaction ? ` live-companion-reaction--${reaction.kind}` : ''}`}
           data-mode={mode}
-          onClick={(event) => {
+          onPointerDown={(event) => {
+            pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (pointersRef.current.size === 1) {
+              gestureRef.current = { startX: event.clientX, startY: event.clientY, at: Date.now(), dragged: false, pinch: 0 };
+            } else if (pointersRef.current.size === 2) {
+              const [a, b] = [...pointersRef.current.values()];
+              if (gestureRef.current && a && b) {
+                gestureRef.current.dragged = true;
+                gestureRef.current.pinch = Math.hypot(a.x - b.x, a.y - b.y);
+              }
+            }
+          }}
+          onPointerMove={(event) => {
+            const prev = pointersRef.current.get(event.pointerId);
+            if (!prev || !gestureRef.current) return;
+            const dx = event.clientX - prev.x;
+            const dy = event.clientY - prev.y;
+            pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (pointersRef.current.size === 2) {
+              const [a, b] = [...pointersRef.current.values()];
+              if (a && b) {
+                const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                if (gestureRef.current.pinch > 0) {
+                  const orbit = cameraOrbitRef.current;
+                  orbit.zoom = Math.max(0.6, Math.min(1.7, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist))));
+                  setCameraMoved(true);
+                }
+                gestureRef.current.pinch = dist;
+              }
+              return;
+            }
+            if (Math.hypot(event.clientX - gestureRef.current.startX, event.clientY - gestureRef.current.startY) > 9) {
+              gestureRef.current.dragged = true;
+            }
+            if (gestureRef.current.dragged) {
+              const orbit = cameraOrbitRef.current;
+              orbit.azimuth = Math.max(-0.95, Math.min(0.95, orbit.azimuth - dx * 0.005));
+              orbit.elevation = Math.max(-0.18, Math.min(0.5, orbit.elevation + dy * 0.003));
+              setCameraMoved(true);
+            }
+          }}
+          onPointerUp={(event) => {
+            const gesture = gestureRef.current;
+            pointersRef.current.delete(event.pointerId);
+            if (pointersRef.current.size > 0) return;
+            gestureRef.current = null;
+            // Short tap (not a camera drag): floor = stroll there, him = pet.
+            if (!gesture || gesture.dragged || Date.now() - gesture.at > 500) return;
             const rect = event.currentTarget.getBoundingClientRect();
             const xRatio = ((event.clientX - rect.left) / rect.width) * 2 - 1;
             const yRatio = (event.clientY - rect.top) / rect.height;
-            // Tap on the floor (lower part): he strolls over there.
-            // Tap on him (upper part): pet.
             if (yRatio > 0.6 && !companion.sleeping) {
               setMoveRequest({ xRatio, yRatio, at: Date.now() });
               say('J’arrive !', "I'm coming!");
             } else {
               pet();
             }
+          }}
+          onPointerCancel={(event) => {
+            pointersRef.current.delete(event.pointerId);
+            if (pointersRef.current.size === 0) gestureRef.current = null;
           }}
           role="button"
           tabIndex={0}
@@ -340,11 +394,28 @@ export function LiveAvatarCall({
                 happy={reaction !== null && reaction.kind !== 'sleep'}
                 wanderingPaused={companion.sleeping || reaction !== null}
                 moveRequest={moveRequest}
+                cameraOrbitRef={cameraOrbitRef}
                 onLoadedChange={setVrmLoaded}
               />
             </Suspense>
           </div>
           {companion.sleeping && <span className="live-companion-zzz" aria-hidden="true">Z z z</span>}
+          {cameraMoved && (
+            <button
+              type="button"
+              className="live-companion-recenter"
+              aria-label={t('Recentrer la caméra', 'Recenter camera')}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                cameraOrbitRef.current = { azimuth: 0, elevation: 0, zoom: 1 };
+                setCameraMoved(false);
+              }}
+              data-testid="button-recenter-camera"
+            >
+              <LocateFixed size={17} />
+            </button>
+          )}
           {floaters.map((floater) => (
             <span
               key={floater.id}
