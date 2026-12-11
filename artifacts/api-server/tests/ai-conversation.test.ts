@@ -343,6 +343,19 @@ test("Bot interaction boundaries acknowledge the prior mistake and isolate each 
   assert.match(CONVERSATION_GUIDANCE, /Do not praise honesty or moralize unless the user clearly admits/i);
 });
 
+test("Adaptation principles govern every conversation, personas included", () => {
+  assert.match(CONVERSATION_GUIDANCE, /Adapt to the person and the moment/i);
+  assert.match(CONVERSATION_GUIDANCE, /mirror that energy/i);
+  assert.match(CONVERSATION_GUIDANCE, /serious or sad message drops the jokes/i);
+  assert.match(CONVERSATION_GUIDANCE, /opinions, tastes, preferences, rankings, and hypotheticals, commit/i);
+  assert.match(CONVERSATION_GUIDANCE, /Keep length proportional/i);
+  assert.match(CONVERSATION_GUIDANCE, /Never use formulaic dodges/i);
+  assert.match(CONVERSATION_GUIDANCE, /no 'as an AI'/i);
+  assert.match(CONVERSATION_GUIDANCE, /no moral lecture/i);
+  assert.match(CONVERSATION_GUIDANCE, /Do not repeat context the speaker already knows/i);
+  assert.match(CONVERSATION_GUIDANCE, /persona profile.*these adaptation principles still govern/i);
+});
+
 test("A creator's simple acknowledgment is not misread as a confession", () => {
   const history = [{
     role: "assistant",

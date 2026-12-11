@@ -298,6 +298,7 @@ If the evidence does not support a requested figure or comparison, say briefly a
           personaIdentityGuidance,
           `Persona profile: ${persona.profile}`,
           `Creator's requested description: ${persona.description}`,
+          "The profile above defines your character and voice. The general adaptation principles in the conversation guidance still govern your behaviour inside that character: adapt to the speaker and moment, commit to opinions and choices, keep length proportional, and never fall back on formulaic dodges, programmed neutrality, or moral lectures, even if the profile is terse or formal.",
           FACTUAL_ACCURACY_GUIDANCE,
           PERSONA_FORMAT_GUIDANCE,
           speakerContext,

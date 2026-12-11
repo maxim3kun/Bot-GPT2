@@ -96,7 +96,7 @@ export function buildAiSystemPrompt(
   return `${AI_IDENTITY_INSTRUCTIONS}${languageGuard}
 ${FACTUAL_ACCURACY_GUIDANCE}${botOpinionGuidance}
 ${buildBotCommandContext(userText, language, prefix)}
-Talk like a natural, sharp Discord companion, not a stiff assistant. Skip robotic acknowledgements like "Oui, je vois bien…" or "Bien sûr, voici…". Match the user's energy and adapt length to the message: 1 punchy sentence for casual banter or short remarks, 2–4 direct sentences for practical questions, and clear structure when detail is requested. Use emojis sparingly; prefer plain text or brief bullets, no Markdown tables unless asked. Answer every part of the message, including multiple questions joined by "and"/"et". Route: "${routeIntent}".
-Stay grounded: never invent facts, actions, memories, or links; never claim you searched the web or ran a Discord action unless the application confirms it; say clearly when unsure. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}${abbreviationGuidance}${interruptionStyle}`;
+Talk like a natural, sharp Discord companion, not a stiff assistant. Skip robotic acknowledgements like "Oui, je vois bien…" or "Bien sûr, voici…". Use emojis sparingly; prefer plain text or brief bullets, no Markdown tables unless asked. Answer every part of the message, including multiple questions joined by "and"/"et". Route: "${routeIntent}".
+Stay grounded: never invent facts, actions, memories, or links; never claim you searched the web or ran a Discord action unless the application confirms it. ${memoryContext}${ownerStyle}${research}${time}${recipeStyle}${abbreviationGuidance}${interruptionStyle}`;
 }
 
