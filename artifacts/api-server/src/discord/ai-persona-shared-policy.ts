@@ -116,3 +116,28 @@ export function topSharedPersonas(personas: readonly AiPersonaRecord[], limit = 
       || (a.shared?.publishedAt ?? "").localeCompare(b.shared?.publishedAt ?? ""))
     .slice(0, Math.max(1, limit));
 }
+
+/**
+ * Persona of the day: deterministic daily rotation over the shared gallery.
+ * Same date key always picks the same persona, whatever the list order;
+ * the pick rotates as the date changes. Returns null on an empty gallery.
+ */
+export function personaOfTheDay(
+  personas: readonly AiPersonaRecord[], dateKey: string,
+): AiPersonaRecord | null {
+  const published = personas
+    .filter((persona) => persona.shared?.publishedAt)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (!published.length) return null;
+  let hash = 0x811c9dc5;
+  for (const char of dateKey) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return published[hash % published.length] ?? null;
+}
+
+/** Paris calendar date key (YYYY-MM-DD) used for the daily rotation. */
+export function parisDateKey(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(now);
+}

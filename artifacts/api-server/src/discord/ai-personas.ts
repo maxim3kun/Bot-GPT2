@@ -57,7 +57,7 @@ import {
   activatePersona,
 } from "./ai-persona-natural.js";
 import {
-  adoptPersona, publishPersona, reportSharedPersona, showPersonaGallery, showPersonaTop,
+  adoptPersona, publishPersona, reportSharedPersona, showPersonaGallery, showPersonaOfTheDay, showPersonaTop,
   takedownSharedPersona, unpublishPersona,
 } from "./ai-persona-shared.js";
 
@@ -117,6 +117,11 @@ export async function handleAiPersonaCommand(
       case "top":
       case "classement":
         await showPersonaTop(message, language);
+        return true;
+      case "today":
+      case "jour":
+      case "du-jour":
+        await showPersonaOfTheDay(message, language);
         return true;
       case "adopt":
       case "adopter":

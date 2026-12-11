@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { AiPersonaRecord } from "../src/lib/db.js";
 import {
   buildAdoptedPersona, galleryPage, normalizePersonaTone, publishPersonaRecord, recordAdoption,
-  reportPersonaRecord, topSharedPersonas, unpublishPersonaRecord,
+  parisDateKey, personaOfTheDay, reportPersonaRecord, topSharedPersonas, unpublishPersonaRecord,
 } from "../src/discord/ai-persona-shared-policy.js";
 
 const source: AiPersonaRecord = {
@@ -88,4 +88,18 @@ test("adoptions are counted retrocompatibly and top ranking sorts by adoptions",
   const other = { ...publishPersonaRecord({ ...source, id: "other", name: "B" }, "2026-12-10T00:00:00.000Z") };
   const top = topSharedPersonas([other, twice, source], 10);
   assert.deepEqual(top.map((persona) => persona.id), ["source-id", "other"]);
+});
+
+test("persona of the day is deterministic, order-independent and rotates", () => {
+  const gallery = ["a", "b", "c", "d", "e"].map((id) =>
+    publishPersonaRecord({ ...source, id, name: id.toUpperCase() }, "2026-12-11T00:00:00.000Z"));
+  const pick = personaOfTheDay(gallery, "2026-12-11");
+  assert.ok(pick);
+  assert.equal(personaOfTheDay([...gallery].reverse(), "2026-12-11")?.id, pick.id);
+  const picks = new Set(Array.from({ length: 14 }, (_, day) =>
+    personaOfTheDay(gallery, `2026-12-${String(day + 1).padStart(2, "0")}`)?.id));
+  assert.ok(picks.size > 1, "rotation should feature different personas over two weeks");
+  assert.equal(personaOfTheDay([source], "2026-12-11"), null);
+  assert.equal(personaOfTheDay([], "2026-12-11"), null);
+  assert.match(parisDateKey(new Date("2026-12-11T23:30:00.000Z")), /^2026-12-12$/);
 });

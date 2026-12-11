@@ -16,7 +16,7 @@ import {
 } from "./ai-persona-core.js";
 import {
   buildAdoptedPersona, galleryPage, publishPersonaRecord, recordAdoption, reportPersonaRecord,
-  topSharedPersonas, unpublishPersonaRecord,
+  parisDateKey, personaOfTheDay, topSharedPersonas, unpublishPersonaRecord,
 } from "./ai-persona-shared-policy.js";
 
 const GALLERY_PER_PAGE = 5;
@@ -314,4 +314,53 @@ export async function showPersonaTop(message: Message, language: UserLang): Prom
         `❤️ ${persona.shared?.adoptions ?? 0} adoption(s)${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}`),
     })));
   await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
+}
+
+export async function showPersonaOfTheDay(message: Message, language: UserLang): Promise<void> {
+  const persona = personaOfTheDay(await listSharedAiPersonas(200), parisDateKey());
+  if (!persona) {
+    await safeReply(message, localized(language,
+      "🌟 Aucun persona partagé pour le moment, donc pas de persona du jour. Publie le tien avec `!persona publish <nom>` !",
+      "🌟 No shared persona yet, so no persona of the day. Publish yours with `!persona publish <name>`!"));
+    return;
+  }
+  const embed = new EmbedBuilder()
+    .setColor(0xf59e0b)
+    .setTitle(localized(language, "🌟 Persona du jour", "🌟 Persona of the day"))
+    .setDescription(`🎭 **${escapeMarkdown(persona.name)}** · \`${shortId(persona.id)}\``
+      + `${persona.shared?.tone ? ` · ${persona.shared.tone}` : ""}`
+      + `${persona.shared?.adoptions ? ` · ❤️ ${persona.shared.adoptions}` : ""}\n\n`
+      + `${persona.description.replace(/\s+/g, " ").trim().slice(0, 600)
+        || localized(language, "Aucune description fournie.", "No description provided.")}`)
+    .setFooter({ text: localized(language,
+      "Un nouveau persona est mis en avant chaque jour · !persona gallery pour tout voir",
+      "A different persona is featured every day · !persona gallery to browse them all") });
+  const reply = await message.reply({
+    embeds: [embed],
+    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`persona_today:adopt:${message.id}:${persona.id}`)
+        .setLabel(localized(language, "Adopter ce persona", "Adopt this persona"))
+        .setStyle(ButtonStyle.Success),
+    )],
+    allowedMentions: { parse: [] },
+  });
+  const collector = reply.createMessageComponentCollector({
+    time: 10 * 60_000,
+    filter: (interaction) => interaction.customId === `persona_today:adopt:${message.id}:${persona.id}`,
+  });
+  collector.on("collect", async (interaction) => {
+    try {
+      const text = await adoptSharedPersonaText(interaction.user.id, interaction.guildId, persona.id, language);
+      await interaction.reply({ content: text, ephemeral: true, allowedMentions: { parse: [] } });
+    } catch (error) {
+      logger.warn({ error }, "Could not adopt persona of the day");
+      await interaction.reply({
+        content: localized(language, "Adoption impossible pour le moment, réessaie avec `!persona adopt <id>`.",
+          "Adoption failed for now; please retry with `!persona adopt <id>`."),
+        ephemeral: true,
+      }).catch(() => null);
+    }
+  });
+  collector.on("end", () => { void reply.edit({ components: [] }).catch(() => null); });
 }
