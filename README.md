@@ -200,6 +200,14 @@ artifacts/
         ai-persona-private-questions.ts — Questions privées au créateur (Maxime)
         ai-persona-natural.ts      — Routage naturel et création guidée des personas
         player-profile-card-data.ts — Données de la fiche profil
+        player-profile-cosmetics.ts — Façade cosmétiques de profil (ré-exporte les modules player-profile-cosmetics-*)
+        player-profile-cosmetics-style.ts — Style équipé, aperçu et bannière GIF du profil
+        player-profile-cosmetics-shared.ts — Prix, textes FR/EN, catégories et erreurs de la boutique profil
+        player-profile-cosmetics-shop.ts — Embed, menus/boutons et panier de la boutique profil
+        player-profile-cosmetics-shop-collector.ts — Collector d'interactions de la boutique profil
+        player-profile-cosmetics-inventory.ts — Embed d'inventaire des cosmétiques de profil
+        player-profile-cosmetics-purchase.ts — Achat, équipement et messages des cosmétiques de profil
+        player-profile-cosmetics-handlers.ts — Handlers préfixe et slash des cosmétiques de profil
         website-message.ts         — Message du site officiel
         voice.ts                   — Façade vocale (ré-exporte les modules voice-*)
         voice-synthesis.ts         — Synthèse vocale (Google TTS, ElevenLabs, Piper)
