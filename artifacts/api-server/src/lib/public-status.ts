@@ -14,6 +14,24 @@ export interface PublicStatus {
   botTag: string;
   inviteUrl: string | null;
   websiteUrl: string;
+  // Public Discord application id of the Activity, so the website can
+  // embed /activity/<clientId> (the bare /activity route has no app id
+  // and the page cannot start outside Discord). Id only, never a secret.
+  activityClientId: string | null;
+}
+
+export function resolveActivityClientId(
+  environment: Partial<Pick<
+    NodeJS.ProcessEnv,
+    "DISCORD_ACTIVITY_CLIENT_ID" | "DISCORD_CLIENT_ID" | "VITE_DISCORD_CLIENT_ID"
+  >> = process.env,
+  fallbackBotId = "",
+): string | null {
+  const candidate = environment.DISCORD_ACTIVITY_CLIENT_ID?.trim()
+    || environment.DISCORD_CLIENT_ID?.trim()
+    || environment.VITE_DISCORD_CLIENT_ID?.trim()
+    || fallbackBotId.trim();
+  return /^\d{17,20}$/.test(candidate) ? candidate : null;
 }
 
 export const WEBSITE_URL = "https://www.maximegpt.com/";
@@ -38,5 +56,6 @@ export function buildPublicStatus(
     botTag: stats.botTag,
     inviteUrl: buildInviteUrl(stats.botId),
     websiteUrl: WEBSITE_URL,
+    activityClientId: resolveActivityClientId(process.env, stats.botId),
   };
 }

@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { buildInviteUrl, buildPublicStatus } from "../src/lib/public-status.js";
+import {
+  buildInviteUrl,
+  buildPublicStatus,
+  resolveActivityClientId,
+} from "../src/lib/public-status.js";
 
 // Offline / not yet logged in: no invite URL, still a clean payload.
 const offline = buildPublicStatus(
@@ -28,8 +32,17 @@ assert.ok(online.inviteUrl?.startsWith("https://discord.com/oauth2/authorize?"))
 assert.ok(online.inviteUrl?.includes("client_id=123456789012345678"));
 // Nothing private leaks into the public payload.
 assert.deepEqual(Object.keys(online).sort(), [
-  "botTag", "guildCount", "inviteUrl", "online", "uptimeSeconds", "websiteUrl",
+  "activityClientId", "botTag", "guildCount", "inviteUrl", "online",
+  "uptimeSeconds", "websiteUrl",
 ]);
+
+// Activity app id: env wins, bot id is the fallback, junk never leaks.
+assert.equal(
+  resolveActivityClientId({ DISCORD_ACTIVITY_CLIENT_ID: "111111111111111111" }, "123456789012345678"),
+  "111111111111111111",
+);
+assert.equal(resolveActivityClientId({}, "123456789012345678"), "123456789012345678");
+assert.equal(resolveActivityClientId({ DISCORD_CLIENT_ID: "nope" }, ""), null);
 
 // Malformed ids never produce an invite URL.
 assert.equal(buildInviteUrl(""), null);
