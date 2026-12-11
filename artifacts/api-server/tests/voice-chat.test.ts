@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { disableVoiceChat, enableVoiceChat, isInVoice, isVoiceChatEnabledForUser, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, shouldShowVoiceReplyText, speakText, toggleSubtitles, voiceSubtitlesEnabled } from "../src/discord/voice.js";
+import { disableVoiceChat, enableVoiceChat, isInVoice, isVoiceChatEnabledForUser, joinVoice, playVoiceActivationChime, sendVoiceChatResponse, setVoiceChatTurnHandler, shouldShowVoiceReplyText, speakText, toggleSubtitles, voiceSubtitlesEnabled, isSubtitlesListeningForUser } from "../src/discord/voice.js";
 import { buildRadioSpeechMixArgs, createVoiceActivationChime, isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput, RADIO_DUCK_VOLUME, sanitizeSpeechText, spokenRadioStationCommand, VOICE_END_OF_SPEECH_MS, VOICE_FOLLOW_UP_WINDOW_MS } from "../src/discord/voice-audio-policy.js";
 import { parseWhisperVerboseTranscript, voiceWhisperPrompt } from "../src/discord/voice-transcription-policy.js";
 import { frenchMultiplicationSpeech, multiplicationTableReply, simpleArithmeticReply } from "../src/discord/ai-calculator.js";
@@ -701,4 +701,77 @@ test("A failed written reply still gets spoken", async () => {
   );
   assert.equal(result, null);
   assert.deepEqual(events, ["text", "voice"]);
+});
+
+test("!subtitles alone listens and transcribes when the bot is already in voice, without voice chat", async () => {
+  const previousFetch = globalThis.fetch;
+  const x = makeMessage("subtitles-only-in-voice");
+  const turns: any[] = [];
+  globalThis.fetch = (async () => ({
+    ok: true,
+    json: async () => ({
+      text: "Bonjour tout le monde, ça va ?",
+      segments: [{ text: "Bonjour tout le monde, ça va ?", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 }],
+    }),
+  }) as Response) as typeof fetch;
+  try {
+    setVoiceChatTurnHandler(async context => { turns.push(context); return true; });
+    await joinVoice(x.message);
+    assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 0, "nobody listened to yet");
+
+    await toggleSubtitles(x.message);
+    assert.equal(isSubtitlesListeningForUser(x.message.guildId, x.message.author.id), true);
+    assert.equal(isVoiceChatEnabledForUser(x.message.guildId, x.message.author.id), false, "no voice chat needed");
+    assert.equal(voiceSubtitlesEnabled(x.message.guildId), true);
+    assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1, "receiver started by !subtitles alone");
+    assert.match(String(x.replies.at(-1)), /Sous-titres ON/);
+    assert.match(String(x.replies.at(-1)), /Pas besoin de `!voice chat on`/);
+
+    fixture.connection.receiver.speaking.emit("start", "member");
+    await nextTick();
+    fixture.decoder.emit("data", Buffer.alloc(288_000));
+    fixture.decoder.emit("end");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(x.sent.some(payload => String(payload?.content ?? payload).includes("Bonjour tout le monde")),
+      "transcript shown as subtitle");
+    assert.equal(turns.length, 0, "subtitles-only never triggers an AI reply");
+
+    // Second !subtitles stops this member's listening cleanly.
+    await toggleSubtitles(x.message);
+    assert.equal(isSubtitlesListeningForUser(x.message.guildId, x.message.author.id), false);
+    assert.match(String(x.replies.at(-1)), /Sous-titres OFF/);
+    fixture.connection.receiver.speaking.emit("start", "member");
+    await nextTick();
+    assert.equal(fixture.subscriptions, 1, "no new capture after switching off");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("!subtitles alone joins the member's voice channel when the bot is not connected", async () => {
+  const x = makeMessage("subtitles-only-join");
+  assert.equal(fixture.connection, null);
+  await toggleSubtitles(x.message);
+  assert.equal(fixture.joinCalls, 1, "bot joined the member's channel");
+  assert.equal(isSubtitlesListeningForUser(x.message.guildId, x.message.author.id), true);
+  assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 1);
+  await toggleSubtitles(x.message);
+  assert.equal(isSubtitlesListeningForUser(x.message.guildId, x.message.author.id), false);
+});
+
+test("!subtitles without consent or without a voice channel explains clearly and does not listen", async () => {
+  const x = makeMessage("subtitles-no-consent");
+  fixture.consent = "unknown";
+  fixture.requireConsentResult = false;
+  await toggleSubtitles(x.message);
+  assert.equal(isSubtitlesListeningForUser(x.message.guildId, x.message.author.id), false);
+  assert.equal(fixture.joinCalls, 0, "no join before consent");
+
+  fixture.consent = "accepted";
+  fixture.requireConsentResult = true;
+  const y = makeMessage("subtitles-not-in-voice");
+  y.message.member.voice = { channelId: null, channel: null };
+  await toggleSubtitles(y.message);
+  assert.equal(isSubtitlesListeningForUser(y.message.guildId, y.message.author.id), false);
+  assert.match(String(y.replies.at(-1)), /Rejoins d’abord un salon vocal/);
 });

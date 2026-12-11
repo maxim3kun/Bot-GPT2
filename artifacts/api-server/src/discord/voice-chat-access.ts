@@ -9,14 +9,14 @@ import { publishActivityAvatarMode } from "./discord-activity-events.js";
 import { guildStates, activationChimeTimers, type GuildVoiceState } from "./voice-state.js";
 
 export function userStillInVoiceChat(state: GuildVoiceState, guildId: string, userId: string): boolean {
-  const message = state.chatMessages.get(userId);
+  const message = state.chatMessages.get(userId) ?? state.subtitleMessages.get(userId);
   const connection = getVoiceConnection(guildId);
   const channel = message?.member?.voice.channel;
   const botMember = message?.guild?.members.me;
   const userPermissions = channel && message?.member ? channel.permissionsFor(message.member) : null;
   const botPermissions = channel && botMember ? channel.permissionsFor(botMember) : null;
   return Boolean(
-    state.chatUsers.has(userId)
+    (state.chatUsers.has(userId) || state.subtitleUsers.has(userId))
     && message?.member?.voice.channelId
     && connection?.joinConfig.channelId === message.member.voice.channelId
     && userPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])
@@ -57,4 +57,31 @@ export async function disableVoiceChatForUser(guildId: string, userId: string): 
     guildId,
     state.chatUsers.size === 0 ? "idle" : state.active ? "listening" : "paused",
   );
+}
+
+/** Stop subtitles-only listening for one member (voice chat untouched). */
+export function disableSubtitlesForUser(guildId: string, userId: string): void {
+  const state = guildStates.get(guildId);
+  if (!state) return;
+  state.subtitleUsers.delete(userId);
+  state.subtitleMessages.delete(userId);
+  if (!state.chatUsers.has(userId)) {
+    const capture = state.activeCaptures.get(userId);
+    if (capture) {
+      capture.abortController?.abort();
+      capture.stream.destroy();
+      state.activeCaptures.delete(userId);
+    }
+    state.listeningUsers.delete(userId);
+  }
+  if (state.subtitleUsers.size === 0 && state.chatUsers.size === 0) {
+    state.subtitles = false;
+    publishActivityAvatarMode(guildId, "idle");
+  }
+}
+
+/** Stop every kind of listening for one member (access revoked). */
+export async function disableListeningForUser(guildId: string, userId: string): Promise<void> {
+  disableSubtitlesForUser(guildId, userId);
+  await disableVoiceChatForUser(guildId, userId);
 }

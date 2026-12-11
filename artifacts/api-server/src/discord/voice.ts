@@ -8,6 +8,7 @@ export {
   isInVoice,
   voiceSubtitlesEnabled,
   isVoiceChatEnabledForUser,
+  isSubtitlesListeningForUser,
   shouldShowVoiceReplyText,
   voiceTextChannel,
   resubscribeVoicePlayer,

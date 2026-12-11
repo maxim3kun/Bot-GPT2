@@ -8,7 +8,7 @@ import { publishActivityAvatarMode } from "./discord-activity-events.js";
 import { measureVoiceLatency, recordVoiceLatency } from "../lib/voice-latency.js";
 import { pcmToWav, transcribeGroq, isHallucination } from "./voice-transcription.js";
 import { guildStates, activationChimeTimers, INTERRUPTION_PCM_THRESHOLD_BYTES, voiceChatTurnHandler } from "./voice-state.js";
-import { userStillInVoiceChat, voiceChatAccessAllowed, disableVoiceChatForUser } from "./voice-chat-access.js";
+import { userStillInVoiceChat, voiceChatAccessAllowed, disableVoiceChatForUser, disableListeningForUser } from "./voice-chat-access.js";
 import { interruptVoiceReply } from "./voice-playback.js";
 import { sendSubtitle, sendNotUnderstoodSubtitle } from "./voice-subtitles.js";
 
@@ -20,7 +20,7 @@ export function setupReceiverForGuild(
   groqKey: string,
 ): void {
   // Register once per connection. Audio is captured only for people who
-  // explicitly enabled their own voice chat.
+  // explicitly opted in, via !voice chat on or !subtitles.
   const state0 = guildStates.get(guildId);
   if (!state0 || state0.receiverSetUp) return;
   state0.receiverSetUp = true;
@@ -33,9 +33,9 @@ export function setupReceiverForGuild(
     if (!state || userId === state.textChannel.client.user?.id
       || !userStillInVoiceChat(state, guildId, userId)
       || state.listeningUsers.has(userId)) return;
-    const chatMessage = state.chatMessages.get(userId);
+    const chatMessage = state.chatMessages.get(userId) ?? state.subtitleMessages.get(userId);
     if (!chatMessage || !await voiceChatAccessAllowed(chatMessage)) {
-      if (state.chatUsers.has(userId)) await disableVoiceChatForUser(guildId, userId);
+      await disableListeningForUser(guildId, userId);
       return;
     }
     state.listeningUsers.add(userId);
@@ -52,7 +52,10 @@ export function setupReceiverForGuild(
     const capture = {
       stream: opusStream,
       abortController: null as AbortController | null,
-      interruptOnly: state.botSpeaking || Date.now() < state.botSpeakingUntil,
+      // Only voice-chat members can barge in; subtitles-only speech is
+      // simply transcribed, even while the bot is talking.
+      interruptOnly: state.chatUsers.has(userId)
+        && (state.botSpeaking || Date.now() < state.botSpeakingUntil),
       interruptedPlayback: false,
       interruptionPcmBytes: 0,
     };
@@ -64,7 +67,7 @@ export function setupReceiverForGuild(
     opusStream.pipe(decoder);
     decoder.on("data", (chunk: Buffer) => {
       const current = guildStates.get(guildId);
-      if (current?.botSpeaking) capture.interruptOnly = true;
+      if (current?.botSpeaking && current.chatUsers.has(userId)) capture.interruptOnly = true;
       if (capture.interruptOnly && !capture.interruptedPlayback && current?.botSpeaking) {
         capture.interruptionPcmBytes += chunk.length;
       }
@@ -93,11 +96,12 @@ export function setupReceiverForGuild(
           await sendNotUnderstoodSubtitle(s);
           return;
         }
-        if (!capture.interruptOnly && (s.botSpeaking || Date.now() < s.botSpeakingUntil)) return;
-        const optedInMessage = s.chatMessages.get(userId);
+        if (s.chatUsers.has(userId) && !capture.interruptOnly
+          && (s.botSpeaking || Date.now() < s.botSpeakingUntil)) return;
+        const optedInMessage = s.chatMessages.get(userId) ?? s.subtitleMessages.get(userId);
         if (!optedInMessage || !userStillInVoiceChat(s, guildId, userId)
           || !await voiceChatAccessAllowed(optedInMessage)) {
-          await disableVoiceChatForUser(guildId, userId);
+          await disableListeningForUser(guildId, userId);
           return;
         }
 
@@ -114,9 +118,10 @@ export function setupReceiverForGuild(
           await sendNotUnderstoodSubtitle(s);
           return;
         }
-        if (!userStillInVoiceChat(s, guildId, userId)
-          || !await voiceChatAccessAllowed(s.chatMessages.get(userId)!)) {
-          await disableVoiceChatForUser(guildId, userId);
+        const accessMessage = s.chatMessages.get(userId) ?? s.subtitleMessages.get(userId);
+        if (!accessMessage || !userStillInVoiceChat(s, guildId, userId)
+          || !await voiceChatAccessAllowed(accessMessage)) {
+          await disableListeningForUser(guildId, userId);
           return;
         }
 
@@ -143,6 +148,9 @@ export function setupReceiverForGuild(
         // Never let a subtitle failure (permission, long transcript)
         // abort the AI turn that follows.
         await sendSubtitle(s, `👤 <@${userId}>: *${transcript}*`);
+        // Subtitles-only (!subtitles without !voice chat on): the
+        // transcript above is the whole feature — no AI reply.
+        if (!s.chatUsers.has(userId)) return;
         const turnMessage = s.chatMessages.get(userId);
         if (turnMessage && voiceChatTurnHandler) {
           publishActivityAvatarMode(guildId, "thinking");
@@ -163,7 +171,7 @@ export function setupReceiverForGuild(
         if (!(err instanceof Error && err.name === "AbortError")) {
           logger.warn({ err }, "Voice chat transcription failed");
           const current = guildStates.get(guildId);
-          if (current?.chatUsers.has(userId)) {
+          if (current?.chatUsers.has(userId) || current?.subtitleUsers.has(userId)) {
             await current.textChannel.send("⚠️ Je n’ai pas pu traiter ta voix. La transcription a échoué; tu peux réessayer ou utiliser le chat écrit.").catch(() => null);
           }
         }

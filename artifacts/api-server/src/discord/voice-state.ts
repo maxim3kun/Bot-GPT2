@@ -31,6 +31,10 @@ export interface GuildVoiceState {
   listeningUsers: Set<string>;
   chatUsers: Set<string>;
   chatMessages: Map<string, Message>;
+  /** Members who enabled subtitles-only listening with !subtitles:
+   *  transcribed and shown, without AI voice-chat replies. */
+  subtitleUsers: Set<string>;
+  subtitleMessages: Map<string, Message>;
   activeCaptures: Map<string, {
     stream: { destroy(): unknown };
     abortController: AbortController | null;
@@ -91,6 +95,8 @@ export function createGuildVoiceState(
     listeningUsers: new Set(),
     chatUsers: previous?.chatUsers ?? new Set(),
     chatMessages: previous?.chatMessages ?? new Map(),
+    subtitleUsers: previous?.subtitleUsers ?? new Set(),
+    subtitleMessages: previous?.subtitleMessages ?? new Map(),
     activeCaptures: new Map(),
     botName: message.guild?.members.me?.displayName ?? "Bot",
     botSpeaking: false,
@@ -140,10 +146,10 @@ setVoiceCleanupHook((guildId: string) => {
   if (s) {
     s.active = false;
     s.player.stop();
-    if (s.chatUsers.size > 0) {
+    if (s.chatUsers.size > 0 || s.subtitleUsers.size > 0) {
       s.active = true;
       s.botSpeaking = false;
-      logger.info({ guildId, optedInUsers: s.chatUsers.size }, "Voice chat receiver preserved while radio takes playback");
+      logger.info({ guildId, optedInUsers: s.chatUsers.size + s.subtitleUsers.size }, "Voice receiver preserved while radio takes playback");
       return;
     }
     guildStates.delete(guildId);
@@ -163,6 +169,10 @@ export function voiceSubtitlesEnabled(guildId: string): boolean {
 
 export function isVoiceChatEnabledForUser(guildId: string, userId: string): boolean {
   return guildStates.get(guildId)?.chatUsers.has(userId) ?? false;
+}
+
+export function isSubtitlesListeningForUser(guildId: string, userId: string): boolean {
+  return guildStates.get(guildId)?.subtitleUsers.has(userId) ?? false;
 }
 
 export function shouldShowVoiceReplyText(subtitlesEnabled: boolean, hasInteractiveComponents: boolean): boolean {

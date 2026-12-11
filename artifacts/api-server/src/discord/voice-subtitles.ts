@@ -41,6 +41,28 @@ export function subtitlePermissionWarning(language: string): string {
     : "⚠️ I can't show subtitles in this channel: I'm missing permission to view it or send messages there. Grant it to my role, or run the command from a channel where I can post.";
 }
 
+export type SubtitleToggleAction =
+  | "enable-listening"
+  | "disable-listening"
+  | "hide"
+  | "show";
+
+/**
+ * What !subtitles means for this member. Subtitles-only listeners toggle
+ * their own listening off; voice-chat members (already listened to) toggle
+ * the display; everyone else starts subtitles-only listening — no
+ * !voice chat on required.
+ */
+export function decideSubtitleToggle(input: {
+  subtitles: boolean;
+  isChatUser: boolean;
+  isSubtitleUser: boolean;
+}): SubtitleToggleAction {
+  if (input.isSubtitleUser) return "disable-listening";
+  if (input.isChatUser) return input.subtitles ? "hide" : "show";
+  return "enable-listening";
+}
+
 /** Post one subtitle line. Never throws; returns whether it was shown. */
 export async function sendSubtitle(state: GuildVoiceState, content: string): Promise<boolean> {
   if (!state.subtitles) return false;

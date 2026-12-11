@@ -89,6 +89,10 @@ export async function enableVoiceChat(message: Message): Promise<boolean> {
     });
   }
 
+  // Voice chat supersedes subtitles-only listening for this member, so
+  // !subtitles goes back to showing/hiding the display for them.
+  state.subtitleUsers.delete(message.author.id);
+  state.subtitleMessages.delete(message.author.id);
   state.chatUsers.add(message.author.id);
   state.chatMessages.set(message.author.id, message);
   // Subtitles land in the channel where voice chat was just enabled, not
