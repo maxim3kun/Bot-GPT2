@@ -50,7 +50,7 @@ test("Joining a voice channel does not start listening until a member opts in", 
   assert.equal(fixture.connection.receiver.speaking.listenerCount("start"), 0);
   assert.equal(fixture.subscriptions, 0);
   assert.equal(fixture.playerPlayCount, 0);
-  assert.equal(voiceSubtitlesEnabled("no-auto-listen"), false);
+  assert.equal(voiceSubtitlesEnabled("no-auto-listen"), true, "subtitles are on by default");
   assert.match(x.replies[0], /désactivée/);
 });
 
@@ -65,6 +65,7 @@ test("Voice chat joins the member's channel directly when the bot is not connect
   assert.equal(isVoiceChatEnabledForUser(x.message.guildId, x.message.author.id), true);
   assert.match(x.replies[0], /Chat vocal activé dans Test Voice/);
   assert.match(x.replies[0], /MaximeGPT/);
+  assert.match(x.replies[0], /Sous-titres \*\*activés\*\*/);
   await disableVoiceChat(x.message);
   assert.equal(isVoiceChatEnabledForUser(x.message.guildId, x.message.author.id), false);
 });
@@ -416,7 +417,7 @@ test("Disabled AI features, missing transcription configuration and unavailable 
   assert.equal(fixture.subscriptions, 0);
 });
 
-test("Voice replies stay hidden by default and subtitles show text before speech", async () => {
+test("Voice replies follow the subtitle setting and show text before speech", async () => {
   const events: string[] = [];
   const hidden = await sendVoiceChatResponse(
     async () => { events.push("hidden-text"); return "sent-message"; },
@@ -504,7 +505,6 @@ test("Uncertain Whisper speech asks for a repeat instead of reaching the AI", as
     setVoiceChatTurnHandler(async () => { turns += 1; return true; });
     await joinVoice(x.message);
     assert.equal(await enableVoiceChat(x.message), true);
-    await toggleSubtitles(x.message);
     fixture.connection.receiver.speaking.emit("start", "member");
     await nextTick();
     fixture.decoder.emit("data", Buffer.alloc(288_000));
@@ -512,7 +512,7 @@ test("Uncertain Whisper speech asks for a repeat instead of reaching the AI", as
     await new Promise(resolve => setTimeout(resolve, 20));
 
     assert.equal(turns, 0);
-    assert.ok(x.sent.some(payload => String(payload).includes("Je n’ai pas compris cet extrait")));
+    assert.ok(x.sent.some(payload => String(payload?.content ?? payload).includes("Je n’ai pas compris cet extrait")));
   } finally {
     await disableVoiceChat(x.message);
     globalThis.fetch = previousFetch;
@@ -617,4 +617,88 @@ test("An interruption during radio-mix preparation cancels the pending voice han
   assert.equal(fixture.radioMixAbortSignals, 1);
   assert.equal(fixture.radioStopCalls, radioStopsBefore);
   await disableVoiceChat(x.message);
+});
+
+test("Subtitles follow the latest command channel and a send failure never aborts the turn", async () => {
+  const previousFetch = globalThis.fetch;
+  const x = makeMessage("subtitle-channel-follow");
+  const turns: any[] = [];
+  globalThis.fetch = (async () => ({
+    ok: true,
+    json: async () => ({
+      text: "MaximeGPT, quelle heure est-il ?",
+      segments: [{ text: "MaximeGPT, quelle heure est-il ?", avg_logprob: -0.2, no_speech_prob: 0.01, compression_ratio: 1.1 }],
+    }),
+  }) as Response) as typeof fetch;
+  try {
+    setVoiceChatTurnHandler(async context => { turns.push(context); return true; });
+    await joinVoice(x.message);
+    assert.equal(await enableVoiceChat(x.message), true);
+    assert.equal(voiceSubtitlesEnabled(x.message.guildId), true);
+
+    // Toggle off then on from another text channel: subtitles move there.
+    const otherSent: any[] = [];
+    const otherMessage: any = {
+      ...x.message,
+      channel: {
+        client: { user: { id: "bot" } },
+        guildId: x.message.guildId,
+        send: async (payload: any) => { otherSent.push(payload); return payload; },
+        sendTyping: async () => {},
+      },
+      reply: async (payload: any) => payload,
+    };
+    await toggleSubtitles(otherMessage);
+    assert.equal(voiceSubtitlesEnabled(x.message.guildId), false);
+    await toggleSubtitles(otherMessage);
+    assert.equal(voiceSubtitlesEnabled(x.message.guildId), true);
+
+    fixture.connection.receiver.speaking.emit("start", "member");
+    await nextTick();
+    fixture.decoder.emit("data", Buffer.alloc(288_000));
+    fixture.decoder.emit("end");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(turns.length, 1);
+    assert.ok(otherSent.some(payload => String(payload?.content ?? payload).includes("quelle heure est-il")),
+      "transcript subtitle lands in the latest command channel");
+    assert.ok(!x.sent.some(payload => String(payload?.content ?? payload).includes("quelle heure est-il")),
+      "no subtitle in the stale channel");
+
+    // Now the subtitle channel refuses sends (missing permission): the
+    // AI turn must still run instead of dying on the subtitle.
+    otherMessage.channel.send = async () => { throw new Error("Missing Permissions"); };
+    fixture.connection.receiver.speaking.emit("start", "member");
+    await nextTick();
+    fixture.decoder.emit("data", Buffer.alloc(288_000));
+    fixture.decoder.emit("end");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(turns.length, 2, "subtitle failure does not abort the voice turn");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("Toggling subtitles on without send permission warns clearly", async () => {
+  const x = makeMessage("subtitle-no-permission");
+  await joinVoice(x.message);
+  assert.equal(await enableVoiceChat(x.message), true);
+  await toggleSubtitles(x.message); // off
+  x.message.channel.permissionsFor = () => ({ has: () => false });
+  const replies: any[] = [];
+  x.message.reply = async (payload: any) => { replies.push(payload); return payload; };
+  await toggleSubtitles(x.message); // on, but bot cannot post here
+  assert.equal(voiceSubtitlesEnabled(x.message.guildId), true);
+  assert.match(String(replies[0]), /Sous-titres ON/);
+  assert.match(String(replies[0]), /permission/);
+});
+
+test("A failed written reply still gets spoken", async () => {
+  const events: string[] = [];
+  const result = await sendVoiceChatResponse(
+    async () => { events.push("text"); throw new Error("Missing Permissions"); },
+    async () => { events.push("voice"); },
+    true,
+  );
+  assert.equal(result, null);
+  assert.deepEqual(events, ["text", "voice"]);
 });

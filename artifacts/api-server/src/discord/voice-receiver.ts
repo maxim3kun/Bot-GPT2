@@ -10,6 +10,7 @@ import { pcmToWav, transcribeGroq, isHallucination } from "./voice-transcription
 import { guildStates, activationChimeTimers, INTERRUPTION_PCM_THRESHOLD_BYTES, voiceChatTurnHandler } from "./voice-state.js";
 import { userStillInVoiceChat, voiceChatAccessAllowed, disableVoiceChatForUser } from "./voice-chat-access.js";
 import { interruptVoiceReply } from "./voice-playback.js";
+import { sendSubtitle, sendNotUnderstoodSubtitle } from "./voice-subtitles.js";
 
 // ── Subtitle receiver setup ───────────────────────────────────────────────────
 
@@ -89,7 +90,7 @@ export function setupReceiverForGuild(
         if (!s || s.activeCaptures.get(userId) !== capture
           || !userStillInVoiceChat(s, guildId, userId) || pcm.length === 0) return;
         if (tooShort) {
-          if (s.subtitles) await s.textChannel.send("🎙️ Je n’ai pas compris cet extrait. Réessaie en parlant un peu plus longtemps.").catch(() => null);
+          await sendNotUnderstoodSubtitle(s);
           return;
         }
         if (!capture.interruptOnly && (s.botSpeaking || Date.now() < s.botSpeakingUntil)) return;
@@ -110,7 +111,7 @@ export function setupReceiverForGuild(
           controller.signal,
         ));
         if (!transcript) {
-          if (s.subtitles) await s.textChannel.send("🎙️ Je n’ai pas compris cet extrait. Réessaie en parlant un peu plus longtemps.").catch(() => null);
+          await sendNotUnderstoodSubtitle(s);
           return;
         }
         if (!userStillInVoiceChat(s, guildId, userId)
@@ -139,9 +140,9 @@ export function setupReceiverForGuild(
           return;
         }
 
-        if (s.subtitles) {
-          await s.textChannel.send({ content: `👤 <@${userId}>: *${transcript}*`, allowedMentions: { parse: [] } });
-        }
+        // Never let a subtitle failure (permission, long transcript)
+        // abort the AI turn that follows.
+        await sendSubtitle(s, `👤 <@${userId}>: *${transcript}*`);
         const turnMessage = s.chatMessages.get(userId);
         if (turnMessage && voiceChatTurnHandler) {
           publishActivityAvatarMode(guildId, "thinking");

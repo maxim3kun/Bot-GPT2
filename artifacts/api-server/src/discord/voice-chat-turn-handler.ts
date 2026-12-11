@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import {
   speakText, setVoiceChatTurnHandler, sendVoiceChatResponse, voiceSubtitlesEnabled, shouldShowVoiceReplyText,
-  isVoiceChatEnabledForUser, interruptVoiceReply,
+  isVoiceChatEnabledForUser, interruptVoiceReply, voiceTextChannel,
 } from "./voice";
 import {
   isSpokenStopCommand, isVoiceConversationFollowUp, isVoiceOperationalError, isVoiceQuestion, prepareVoiceInput,
@@ -101,7 +101,10 @@ export function registerVoiceChatTurnHandler(deps: VoiceChatTurnHandlerDeps): vo
       return true;
     }
     const base = contextMessage;
-    const textChannel = base.channel as import("discord.js").TextChannel;
+    // Written replies follow the current subtitle channel (latest
+    // !voice chat on / !subtitles), not the possibly stale opt-in channel.
+    const textChannel = voiceTextChannel(guildId)
+      ?? base.channel as import("discord.js").TextChannel;
     const voiceRepliesEnabled = isFeatureEnabled("voice")
       && guildFeatures.find(feature => feature.name === "voice_tts")?.enabled === true;
     const voiceChannel = new Proxy(base.channel, {

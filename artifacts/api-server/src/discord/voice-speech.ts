@@ -11,6 +11,7 @@ import { measureVoiceLatency } from "../lib/voice-latency.js";
 import { speechAudio } from "./voice-synthesis.js";
 import { decodeSpeechMouthLevels, playAudioBufferInVoice } from "./voice-playback.js";
 import { speakingGuilds, activeVoiceReplies, guildStates } from "./voice-state.js";
+import { sendSubtitle } from "./voice-subtitles.js";
 
 /**
  * Speak text in the guild's voice channel.
@@ -39,9 +40,9 @@ export async function speakText(
 
   try {
     // Post subtitle first so it appears as the audio starts
-    if (state.subtitles && includeSubtitle) {
+    if (includeSubtitle) {
       const label = senderName ?? state.botName;
-      await state.textChannel.send(`🤖 **${label}**: *${text}*`).catch(() => null);
+      await sendSubtitle(state, `🤖 **${label}**: *${text}*`);
     }
 
     const [selected, provider] = await Promise.all([

@@ -9,6 +9,7 @@ export {
   voiceSubtitlesEnabled,
   isVoiceChatEnabledForUser,
   shouldShowVoiceReplyText,
+  voiceTextChannel,
   resubscribeVoicePlayer,
 } from "./voice-state.js";
 export { enableVoiceChat, disableVoiceChat } from "./voice-chat.js";

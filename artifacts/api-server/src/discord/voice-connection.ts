@@ -4,7 +4,7 @@ import {
   VoiceConnectionStatus,
   getVoiceConnection,
 } from "@discordjs/voice";
-import { type Message, PermissionFlagsBits } from "discord.js";
+import { type Message, type TextChannel, PermissionFlagsBits } from "discord.js";
 import { replyNotInVoice, stopForGuild } from "./radio.js";
 import { logger } from "../lib/logger";
 import { getEffectiveLanguage } from "./effective-language.js";
@@ -12,6 +12,7 @@ import { getPrefix } from "./prefix-store.js";
 import { publishActivityAvatarMode } from "./discord-activity-events.js";
 import { guildStates, createGuildVoiceState } from "./voice-state.js";
 import { setupReceiverForGuild } from "./voice-receiver.js";
+import { subtitleChannelCanSend, subtitlePermissionWarning } from "./voice-subtitles.js";
 
 export async function joinVoice(message: Message): Promise<void> {
   const voiceChannel = message.member?.voice.channel;
@@ -63,14 +64,14 @@ export async function joinVoice(message: Message): Promise<void> {
       `• \`${prefix}voice say <texte>\` → je parle dans le salon\n` +
       `• Active \`${prefix}voice chat on\`, puis dis « MaximeGPT » et ta demande\n` +
       `• L’écoute est **désactivée** jusqu’à ce qu’un membre autorise sa voix avec \`${prefix}voice chat on\`\n` +
-      `• \`${prefix}subtitles\` → afficher ou masquer les transcriptions\n` +
+      `• Sous-titres **activés** dans ce salon · \`${prefix}subtitles\` pour les masquer\n` +
       `• \`${prefix}voice stop\` / \`${prefix}voice resume\` → couper / reprendre les réponses vocales\n` +
       `• \`${prefix}leave\` → quitter`
     : `✅ Connected to **${voiceChannel.name}**! 🎙️\n` +
       `• \`${prefix}voice say <text>\` → I speak in the channel\n` +
       `• Enable \`${prefix}voice chat on\`, then say “MaximeGPT” and your request\n` +
       `• Voice listening is **OFF** until a member opts in with \`${prefix}voice chat on\`\n` +
-      `• \`${prefix}subtitles\` → show or hide transcripts\n` +
+      `• Subtitles **ON** in this channel · \`${prefix}subtitles\` to hide them\n` +
       `• \`${prefix}voice stop\` / \`${prefix}voice resume\` → mute / unmute voice replies\n` +
       `• \`${prefix}leave\` → disconnect`);
 }
@@ -137,10 +138,20 @@ export async function toggleSubtitles(message: Message): Promise<void> {
     return;
   }
   state.subtitles = !state.subtitles;
+  // Subtitles follow the channel the command was just typed in — a stale
+  // channel from an earlier !join made them appear "broken".
+  state.textChannel = message.channel as TextChannel;
+  const language = getEffectiveLanguage(guildId, message.author.id);
 
   if (state.subtitles) {
-    await message.reply(`✅ **Sous-titres ON**. Seuls les membres ayant activé \`${prefix}voice chat on\` peuvent être transcrits.`);
+    const canSend = subtitleChannelCanSend(state.textChannel, message.guild?.members.me);
+    await message.reply((language === "fr"
+      ? `✅ **Sous-titres ON** dans ce salon. Seuls les membres ayant activé \`${prefix}voice chat on\` peuvent être transcrits.`
+      : `✅ **Subtitles ON** in this channel. Only members who enabled \`${prefix}voice chat on\` can be transcribed.`)
+      + (canSend ? "" : `\n${subtitlePermissionWarning(language)}`));
   } else {
-    await message.reply(`🔕 **Sous-titres OFF**. Le chat vocal reste actif pour les membres autorisés; utilise \`${prefix}voice chat off\` pour arrêter ton écoute.`);
+    await message.reply(language === "fr"
+      ? `🔕 **Sous-titres OFF**. Le chat vocal reste actif pour les membres autorisés; utilise \`${prefix}voice chat off\` pour arrêter ton écoute.`
+      : `🔕 **Subtitles OFF**. Voice chat stays active for opted-in members; use \`${prefix}voice chat off\` to stop your own listening.`);
   }
 }

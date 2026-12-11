@@ -5,7 +5,7 @@ import {
   getVoiceConnection,
   entersState,
 } from "@discordjs/voice";
-import { type Message, PermissionFlagsBits } from "discord.js";
+import { type Message, type TextChannel, PermissionFlagsBits } from "discord.js";
 import { radioStates, replyNotInVoice } from "./radio.js";
 import { logger } from "../lib/logger";
 import { getConsent, requireConsent } from "./ai-consent.js";
@@ -17,6 +17,7 @@ import { guildStates, activationChimeTimers, createGuildVoiceState, voiceChatTur
 import { voiceChatAccessAllowed, disableVoiceChatForUser } from "./voice-chat-access.js";
 import { setupReceiverForGuild } from "./voice-receiver.js";
 import { playVoiceActivationChime } from "./voice-playback.js";
+import { subtitleChannelCanSend, subtitlePermissionWarning } from "./voice-subtitles.js";
 
 export async function enableVoiceChat(message: Message): Promise<boolean> {
   const guildId = message.guildId;
@@ -90,14 +91,28 @@ export async function enableVoiceChat(message: Message): Promise<boolean> {
 
   state.chatUsers.add(message.author.id);
   state.chatMessages.set(message.author.id, message);
+  // Subtitles land in the channel where voice chat was just enabled, not
+  // wherever an earlier !join happened to be typed.
+  state.textChannel = message.channel as TextChannel;
   publishActivityAvatarMode(guildId, "listening");
   setupReceiverForGuild(guildId, connection, groqKey);
   const prefix = getPrefix(guildId);
-  await message.reply(
-    `✅ **Chat vocal activé dans ${channel.name}.** Seule ta voix est écoutée; l’audio n’est pas conservé. ` +
-    `Dis « MaximeGPT » avant ta demande, ou adresse-lui clairement ta phrase. ` +
-    `Sous-titres désactivés · \`${prefix}subtitles\` pour les afficher · \`${prefix}voice chat off\` pour arrêter.`,
-  );
+  const canSendSubtitles = !state.subtitles
+    || subtitleChannelCanSend(state.textChannel, message.guild?.members.me);
+  await message.reply((language === "fr"
+    ? `✅ **Chat vocal activé dans ${channel.name}.** Seule ta voix est écoutée; l’audio n’est pas conservé. ` +
+      `Dis « MaximeGPT » avant ta demande, ou adresse-lui clairement ta phrase. ` +
+      (state.subtitles
+        ? `Sous-titres **activés** dans ce salon · \`${prefix}subtitles\` pour les masquer`
+        : `Sous-titres désactivés · \`${prefix}subtitles\` pour les afficher`) +
+      ` · \`${prefix}voice chat off\` pour arrêter.`
+    : `✅ **Voice chat enabled in ${channel.name}.** Only your voice is listened to; audio is not stored. ` +
+      `Say “MaximeGPT” before your request, or address it clearly. ` +
+      (state.subtitles
+        ? `Subtitles **ON** in this channel · \`${prefix}subtitles\` to hide them`
+        : `Subtitles off · \`${prefix}subtitles\` to show them`) +
+      ` · \`${prefix}voice chat off\` to stop.`)
+    + (canSendSubtitles ? "" : `\n${subtitlePermissionWarning(language)}`));
   const previousChime = activationChimeTimers.get(guildId);
   if (previousChime) clearTimeout(previousChime);
   const chimeTimer = setTimeout(() => {

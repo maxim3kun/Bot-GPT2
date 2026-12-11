@@ -50,6 +50,10 @@ export interface GuildVoiceState {
    * multiple times — the single listener checks state.subtitles at runtime.
    */
   receiverSetUp: boolean;
+  /** Consecutive subtitle send failures (permission/channel issues). */
+  subtitleSendFailures: number;
+  /** Last "not understood" subtitle timestamp, for anti-spam cooldown. */
+  lastNotUnderstoodAt: number;
 }
 
 export const guildStates = new Map<string, GuildVoiceState>();
@@ -73,20 +77,28 @@ export function createGuildVoiceState(
   subscribePlayer: boolean,
 ): GuildVoiceState {
   const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+  // Re-joining must not silently drop members' opt-ins or their subtitle
+  // choice: carry the previous session's preferences over.
+  const previous = guildStates.get(guildId);
   const state: GuildVoiceState = {
     textChannel: message.channel as TextChannel,
     player,
     active: true,
-    subtitles: false,
+    // Subtitles are ON by default: only opted-in members are transcribed,
+    // and !subtitles hides them. Defaulting to off made the feature look
+    // broken — nobody saw transcripts or written replies.
+    subtitles: previous?.subtitles ?? true,
     listeningUsers: new Set(),
-    chatUsers: new Set(),
-    chatMessages: new Map(),
+    chatUsers: previous?.chatUsers ?? new Set(),
+    chatMessages: previous?.chatMessages ?? new Map(),
     activeCaptures: new Map(),
     botName: message.guild?.members.me?.displayName ?? "Bot",
     botSpeaking: false,
     botSpeakingUntil: 0,
     speechSequence: 0,
     receiverSetUp: false,
+    subtitleSendFailures: 0,
+    lastNotUnderstoodAt: 0,
   };
   guildStates.set(guildId, state);
   if (subscribePlayer) connection.subscribe(player);
@@ -102,10 +114,24 @@ export async function sendVoiceChatResponse<T>(
   speak: (() => Promise<unknown>) | null,
   showText: boolean,
 ): Promise<T | null> {
-  // Text is opt-in through !subtitles; audio playback remains independent.
-  const message = showText ? await sendText() : null;
+  // Written replies follow the subtitle setting (!subtitles toggles them);
+  // audio playback is independent and must still happen if posting the
+  // text fails (e.g. missing Send Messages permission in that channel).
+  let message: T | null = null;
+  if (showText) {
+    try {
+      message = await sendText();
+    } catch (err) {
+      logger.warn({ err }, "Voice reply text could not be posted; speaking it anyway");
+    }
+  }
   if (speak) await speak().catch(() => false);
   return message;
+}
+
+/** Current subtitle text channel for a guild (latest command channel). */
+export function voiceTextChannel(guildId: string): TextChannel | null {
+  return guildStates.get(guildId)?.textChannel ?? null;
 }
 
 // Radio takes over playback without discarding members' explicit voice-chat opt-in.
