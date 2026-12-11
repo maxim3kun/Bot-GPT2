@@ -316,6 +316,13 @@ artifacts/
         shellgame-rewards.ts       — Récompenses Shell Game (table de gains, limite quotidienne)
         shellgame-embeds.ts        — Embeds et boutons de choix de gobelet du Shell Game
         shellgame-game.ts          — Déroulement du Shell Game (démarrage, résolution, boutons)
+        civic-command.ts           — Façade commandes civiques (ré-exporte les modules civic-command-*)
+        civic-command-text.ts      — Textes multilingues des commandes civiques (votes, fériés, loi, PISTE)
+        civic-command-format.ts    — Nettoyage de texte, dates et pied de source des commandes civiques
+        civic-command-votes.ts     — Commande votes de l'Assemblée nationale
+        civic-command-holidays.ts  — Commande jours fériés par pays
+        civic-command-law.ts       — Commande loi Légifrance et connexion PISTE
+        civic-command-dispatch.ts  — Dispatch des commandes civiques (!votes, !feries, !loi)
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
         quest-store.ts             — Store en mémoire et persistance (MongoDB/JSON)
