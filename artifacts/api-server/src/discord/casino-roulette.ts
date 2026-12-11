@@ -151,6 +151,7 @@ export async function playRoulette(interaction: ChatInputCommandInteraction): Pr
         netCoins: settledGame.netCoins ?? 0,
         won: settledGame.won ?? false,
         dailyPlayRewardCoins: settledGame.dailyPlayRewardCoins,
+        french,
       })],
     });
   } catch (error) {

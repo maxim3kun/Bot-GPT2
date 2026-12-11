@@ -169,13 +169,13 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
           won: result.netCoins > 0,
         });
         await interaction.editReply({
-          embeds: [buildBlackjackEmbed(settled, state, true, result.outcome)],
+          embeds: [buildBlackjackEmbed(settled, state, true, result.outcome, french)],
           components: blackjackButtons(gameId, true),
         });
         return;
       }
       const message = await interaction.editReply({
-        embeds: [buildBlackjackEmbed(stored, state, false)],
+        embeds: [buildBlackjackEmbed(stored, state, false, undefined, french)],
         components: blackjackButtons(gameId, false, french),
       });
       await updateCasinoGame(gameId, { messageId: message.id });
@@ -193,7 +193,7 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
           won: stored.won ?? false,
         });
       await interaction.editReply({
-        embeds: [buildBlackjackEmbed(settled, state, true, settled.result)],
+        embeds: [buildBlackjackEmbed(settled, state, true, settled.result, french)],
         components: blackjackButtons(gameId, true),
       });
       return;
@@ -226,14 +226,14 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction): 
         won: result.netCoins > 0,
       });
       await interaction.editReply({
-        embeds: [buildBlackjackEmbed(settled, state, true, result.outcome)],
+        embeds: [buildBlackjackEmbed(settled, state, true, result.outcome, french)],
         components: blackjackButtons(gameId, true),
       });
       return;
     }
 
     const message = await interaction.editReply({
-      embeds: [buildBlackjackEmbed(current, state, false)],
+      embeds: [buildBlackjackEmbed(current, state, false, undefined, french)],
       components: blackjackButtons(gameId, false, french),
     });
     await updateCasinoGame(gameId, { messageId: message.id });
@@ -278,7 +278,7 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
     const state = asBlackjackState(settled.state);
     if (!state) throw new Error("Invalid saved blackjack state.");
     await interaction.editReply({
-      embeds: [buildBlackjackEmbed(settled, state, true, settled.result)],
+      embeds: [buildBlackjackEmbed(settled, state, true, settled.result, french)],
       components: blackjackButtons(gameId, true),
     });
     return;
@@ -338,13 +338,13 @@ export async function handleCasinoButton(interaction: ButtonInteraction): Promis
       won: settlement.netCoins > 0,
     });
     await interaction.editReply({
-      embeds: [buildBlackjackEmbed(settled, state, true, settlement.outcome)],
+      embeds: [buildBlackjackEmbed(settled, state, true, settlement.outcome, french)],
       components: blackjackButtons(gameId, true),
     });
   } else {
     const latest = await findCasinoGame(gameId, interaction.user.id);
     await interaction.editReply({
-      embeds: [buildBlackjackEmbed(latest ?? game, state, false)],
+      embeds: [buildBlackjackEmbed(latest ?? game, state, false, undefined, french)],
       components: blackjackButtons(gameId, false, french),
     });
   }

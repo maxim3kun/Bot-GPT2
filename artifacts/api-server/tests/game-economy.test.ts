@@ -264,6 +264,28 @@ test("casino results use clear, consistent Discord embeds without changing game 
   assert.match(roulette.description ?? "", /pari est gagnant/);
   assert.equal(roulette.fields?.find(field => field.name === "🎯 Ton pari")?.value, "**Noir**");
   assert.equal(roulette.fields?.find(field => field.name === "📊 Gain net")?.value, "**+150 pièces**");
+
+  const blackjackEn = buildBlackjackEmbed(
+    { wager: 100, netCoins: -100, dailyPlayRewardCoins: 50 },
+    {
+      playerCards: [{ rank: "10", suit: "♦" }, { rank: "2", suit: "♣" }],
+      dealerCards: [{ rank: "J", suit: "♦" }, { rank: "4", suit: "♠" }],
+    },
+    true,
+    "lose",
+    false,
+  ).toJSON();
+  assert.match(blackjackEn.description ?? "", /Defeat/);
+  assert.equal(blackjackEn.fields?.find(field => field.name === "📊 Net gain")?.value, "**−100 coins**");
+  assert.equal(blackjackEn.fields?.find(field => field.name === "🎁 Daily bonus")?.value, "**+50 coins**");
+  assert.doesNotMatch(JSON.stringify(blackjackEn), /pièces|Gain net|Croupier/);
+
+  const rouletteEn = buildRouletteResultEmbed({
+    number: 22, bet: "odd", wager: 150, netCoins: 150, won: true, french: false,
+  }).toJSON();
+  assert.match(rouletteEn.title ?? "", /22.*Black/);
+  assert.equal(rouletteEn.fields?.find(field => field.name === "🎯 Your bet")?.value, "**Odd**");
+  assert.equal(rouletteEn.fields?.find(field => field.name === "📊 Net gain")?.value, "**+150 coins**");
 });
 
 test("wallet debits are atomic and idempotent; daily coins and game locks are enforced", async () => {
