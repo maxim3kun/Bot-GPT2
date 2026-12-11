@@ -300,6 +300,15 @@ artifacts/
         research-charts-selection.ts — Sélections de mesure en attente (complétion, annulation)
         research-charts-build.ts   — Construction depuis tableaux vérifiés, lien ou données saisies
         casino*.ts                 — Casino virtuel et profils
+        casino-store.ts            — Façade store casino (ré-exporte les modules casino-store-*)
+        casino-store-shared.ts     — Erreurs, types du portefeuille et contexte d'accès Mongo
+        casino-store-cosmetics.ts  — Cosmétiques de profil et boosts de défi (achat, équipement)
+        casino-store-wallet.ts     — Solde, mouvements, pourboires, bonus quotidien et verrou de partie
+        casino-store-challenges.ts — Récompense de jeu quotidienne et défis de jeux
+        casino-store-service.ts    — Assemblage du service portefeuille (casinoWallet)
+        casino-store-games.ts      — Parties casino persistées (création, lecture, mise à jour, expirées)
+        casino-store-settlement.ts — Règlement, remboursement, récupération et récompense quotidienne
+        casino-store-stats.ts      — Classement et statistiques casino par utilisateur
         quests.ts                  — Façade quêtes (ré-exporte les modules quest-*)
         quest-core.ts              — Types, langue, niveaux/XP et normalisation des quêtes
         quest-store.ts             — Store en mémoire et persistance (MongoDB/JSON)
