@@ -31,6 +31,14 @@ type ShopRole = NonNullable<GuildDoc["casinoShopRoles"]>[number];
 
 const MAX_SHOP_ROLES = 20;
 
+function shopIsFrench(interaction: ChatInputCommandInteraction): boolean {
+  return getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
+}
+
+function shopNumber(value: number, french: boolean): string {
+  return value.toLocaleString(french ? "fr-FR" : "en-US");
+}
+
 function requireMongo(): void {
   if (!isMongoConnected() || !casinoRolePurchasesCol) throw new CasinoStorageUnavailableError();
 }
@@ -50,12 +58,25 @@ export function validateCasinoShopRole(
   role: Pick<Role, "id" | "managed" | "permissions" | "position">,
   guildId: string,
   botHighestRolePosition: number,
+  french = true,
 ): string | null {
-  if (role.id === guildId) return "Le rôle @everyone ne peut pas être vendu.";
-  if (role.managed) return "Ce rôle est géré par Discord ou une intégration et ne peut pas être vendu.";
-  if (role.permissions.bitfield !== 0n) return "Seuls les rôles sans permission Discord peuvent être vendus.";
+  if (role.id === guildId) {
+    return french ? "Le rôle @everyone ne peut pas être vendu." : "The @everyone role cannot be sold.";
+  }
+  if (role.managed) {
+    return french
+      ? "Ce rôle est géré par Discord ou une intégration et ne peut pas être vendu."
+      : "This role is managed by Discord or an integration and cannot be sold.";
+  }
+  if (role.permissions.bitfield !== 0n) {
+    return french
+      ? "Seuls les rôles sans permission Discord peuvent être vendus."
+      : "Only roles without Discord permissions can be sold.";
+  }
   if (role.position >= botHighestRolePosition) {
-    return "Le rôle doit se trouver sous le rôle le plus élevé du bot.";
+    return french
+      ? "Le rôle doit se trouver sous le rôle le plus élevé du bot."
+      : "The role must sit below the bot's highest role.";
   }
   return null;
 }
@@ -238,11 +259,16 @@ export async function buyCasinoShopRole(options: Parameters<typeof buyCasinoShop
   );
 }
 
-async function getBotMember(interaction: ChatInputCommandInteraction): Promise<GuildMember> {
+async function getBotMember(
+  interaction: ChatInputCommandInteraction,
+  french: boolean,
+): Promise<GuildMember> {
   if (!interaction.guild) throw new CasinoStorageUnavailableError();
   const botMember = interaction.guild.members.me ?? await interaction.guild.members.fetchMe();
   if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    throw new Error("Le bot doit avoir la permission Gérer les rôles pour utiliser la boutique.");
+    throw new CasinoShopRoleError(french
+      ? "Le bot doit avoir la permission Gérer les rôles pour utiliser la boutique."
+      : "The bot needs the Manage Roles permission to run the shop.");
   }
   return botMember;
 }
@@ -255,29 +281,38 @@ async function getBotMember(interaction: ChatInputCommandInteraction): Promise<G
  */
 export class CasinoShopRoleError extends Error {}
 
-export function casinoShopRoleErrorMessage(error: unknown): string {
-  return error instanceof CasinoShopRoleError
-    ? error.message
-    : "Impossible de vérifier ce rôle pour le moment. Réessaie dans quelques instants ; si ça persiste, préviens un administrateur.";
+export function casinoShopRoleErrorMessage(error: unknown, french = true): string {
+  if (error instanceof CasinoShopRoleError) return error.message;
+  return french
+    ? "Impossible de vérifier ce rôle pour le moment. Réessaie dans quelques instants ; si ça persiste, préviens un administrateur."
+    : "I couldn't verify this role right now. Try again in a moment; if it keeps happening, let an admin know.";
 }
 
 async function resolveSafeRole(
   interaction: ChatInputCommandInteraction,
   roleId: string,
+  french: boolean,
 ): Promise<Role> {
   if (!interaction.guild) throw new CasinoStorageUnavailableError();
   const role = await interaction.guild.roles.fetch(roleId);
-  if (!role) throw new CasinoShopRoleError("Ce rôle n’existe plus sur le serveur.");
-  const botMember = await getBotMember(interaction);
-  const reason = validateCasinoShopRole(role, interaction.guild.id, botMember.roles.highest.position);
+  if (!role) {
+    throw new CasinoShopRoleError(french
+      ? "Ce rôle n’existe plus sur le serveur."
+      : "This role no longer exists on the server.");
+  }
+  const botMember = await getBotMember(interaction, french);
+  const reason = validateCasinoShopRole(role, interaction.guild.id, botMember.roles.highest.position, french);
   if (reason) throw new CasinoShopRoleError(reason);
   return role;
 }
 
 async function configureShopRole(interaction: ChatInputCommandInteraction, remove: boolean): Promise<void> {
   if (!interaction.guild || !interaction.guildId) throw new CasinoStorageUnavailableError();
+  const french = shopIsFrench(interaction);
   if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-    await interaction.editReply("Cette configuration est réservée aux membres ayant Gérer le serveur.");
+    await interaction.editReply(french
+      ? "Cette configuration est réservée aux membres ayant Gérer le serveur."
+      : "This setting is reserved for members with Manage Server.");
     return;
   }
 
@@ -285,19 +320,25 @@ async function configureShopRole(interaction: ChatInputCommandInteraction, remov
     const roleOption = interaction.options.getRole("role");
     const roleId = interaction.options.getString("role_id");
     if (Boolean(roleOption) === Boolean(roleId) || (roleId && !/^\d{17,20}$/.test(roleId))) {
-      await interaction.editReply("Choisis un rôle existant ou fournis son ID, mais pas les deux.");
+      await interaction.editReply(french
+        ? "Choisis un rôle existant ou fournis son ID, mais pas les deux."
+        : "Pick an existing role or provide its ID, but not both.");
       return;
     }
     const targetRoleId = roleOption?.id ?? roleId!;
     const current = await getCasinoShopRoles(interaction.guildId);
     const next = current.filter(item => item.roleId !== targetRoleId);
     if (next.length === current.length) {
-      await interaction.editReply("Ce rôle n’est pas dans la boutique.");
+      await interaction.editReply(french
+        ? "Ce rôle n’est pas dans la boutique."
+        : "This role is not in the shop.");
       return;
     }
     await saveShopRoles(interaction.guildId, next);
     const roleName = roleOption?.name ?? `ID ${targetRoleId}`;
-    await interaction.editReply(`Le rôle **${roleName}** a été retiré de la boutique. Les membres qui l’ont déjà acheté le gardent.`);
+    await interaction.editReply(french
+      ? `Le rôle **${roleName}** a été retiré de la boutique. Les membres qui l’ont déjà acheté le gardent.`
+      : `The **${roleName}** role was removed from the shop. Members who already bought it keep it.`);
     return;
   }
 
@@ -305,23 +346,25 @@ async function configureShopRole(interaction: ChatInputCommandInteraction, remov
   const current = await getCasinoShopRoles(interaction.guildId);
   let role: Role;
   try {
-    role = await resolveSafeRole(interaction, roleOption.id);
+    role = await resolveSafeRole(interaction, roleOption.id, french);
   } catch (error) {
     if (!(error instanceof CasinoShopRoleError)) {
       logger.warn({ err: error, guildId: interaction.guildId }, "casino shop role resolution failed");
     }
-    await interaction.editReply(casinoShopRoleErrorMessage(error));
+    await interaction.editReply(casinoShopRoleErrorMessage(error, french));
     return;
   }
   const price = interaction.options.getInteger("prix", true);
-  const priceError = validateShopPrice(price);
+  const priceError = validateShopPrice(price, french);
   if (priceError) {
     await interaction.editReply(priceError);
     return;
   }
   const existing = current.find(item => item.roleId === role.id);
   if (!existing && current.length >= MAX_SHOP_ROLES) {
-    await interaction.editReply(`La boutique peut contenir au maximum ${MAX_SHOP_ROLES} rôles.`);
+    await interaction.editReply(french
+      ? `La boutique peut contenir au maximum ${MAX_SHOP_ROLES} rôles.`
+      : `The shop can hold at most ${MAX_SHOP_ROLES} roles.`);
     return;
   }
   const next: ShopRole[] = [
@@ -329,12 +372,14 @@ async function configureShopRole(interaction: ChatInputCommandInteraction, remov
     { roleId: role.id, price, updatedBy: interaction.user.id, updatedAt: new Date() },
   ];
   await saveShopRoles(interaction.guildId, next);
-  await interaction.editReply(`Le rôle **${role.name}** est ${existing ? "mis à jour" : "ajouté"} à **${price.toLocaleString("fr-FR")} pièces**.`);
+  await interaction.editReply(french
+    ? `Le rôle **${role.name}** est ${existing ? "mis à jour" : "ajouté"} à **${shopNumber(price, french)} pièces**.`
+    : `The **${role.name}** role is ${existing ? "updated" : "added"} at **${shopNumber(price, french)} coins**.`);
 }
 
 async function showShop(interaction: ChatInputCommandInteraction): Promise<void> {
   if (!interaction.guildId || !interaction.guild) throw new CasinoStorageUnavailableError();
-  const french = getEffectiveLanguage(interaction.guildId, interaction.user.id) === "fr";
+  const french = shopIsFrench(interaction);
   const roles = await getCasinoShopRoles(interaction.guildId);
   const entries = await Promise.all(roles.map(async item => {
     const role = await interaction.guild!.roles.fetch(item.roleId).catch(() => null);
@@ -370,6 +415,7 @@ export function buildCasinoRoleShopEmbed(
 
 async function buyShopRole(interaction: ChatInputCommandInteraction): Promise<void> {
   if (!interaction.guildId || !interaction.guild) throw new CasinoStorageUnavailableError();
+  const french = shopIsFrench(interaction);
   const roleOption = interaction.options.getRole("role", true);
   const configured = await getCasinoShopRoles(interaction.guildId);
   const item = configured.find(entry => entry.roleId === roleOption.id);
@@ -377,17 +423,19 @@ async function buyShopRole(interaction: ChatInputCommandInteraction): Promise<vo
   if (!item && previousPurchase?.status !== "pending"
     && previousPurchase?.status !== "refund_pending"
     && previousPurchase?.status !== "owned") {
-    await interaction.editReply("Ce rôle n’est pas disponible dans la boutique.");
+    await interaction.editReply(french
+      ? "Ce rôle n’est pas disponible dans la boutique."
+      : "This role is not available in the shop.");
     return;
   }
   let role: Role;
   try {
-    role = await resolveSafeRole(interaction, roleOption.id);
+    role = await resolveSafeRole(interaction, roleOption.id, french);
   } catch (error) {
     if (!(error instanceof CasinoShopRoleError)) {
       logger.warn({ err: error, guildId: interaction.guildId }, "casino shop role resolution failed");
     }
-    await interaction.editReply(casinoShopRoleErrorMessage(error));
+    await interaction.editReply(casinoShopRoleErrorMessage(error, french));
     return;
   }
   const member = await interaction.guild.members.fetch(interaction.user.id);
@@ -395,7 +443,9 @@ async function buyShopRole(interaction: ChatInputCommandInteraction): Promise<vo
     ? previousPurchase.price
     : item?.price ?? previousPurchase?.price ?? 0;
   if (!price) {
-    await interaction.editReply("Le prix de ce rôle n’est plus disponible. Contacte un administrateur.");
+    await interaction.editReply(french
+      ? "Le prix de ce rôle n’est plus disponible. Contacte un administrateur."
+      : "This role's price is no longer available. Please contact an admin.");
     return;
   }
 
@@ -411,32 +461,48 @@ async function buyShopRole(interaction: ChatInputCommandInteraction): Promise<vo
 
   switch (result.status) {
     case "purchased":
-      await interaction.editReply(`✅ Le rôle **${role.name}** est à toi. ${result.price.toLocaleString("fr-FR")} pièces ont été débitées.`);
+      await interaction.editReply(french
+        ? `✅ Le rôle **${role.name}** est à toi. ${shopNumber(result.price, french)} pièces ont été débitées.`
+        : `✅ The **${role.name}** role is yours. ${shopNumber(result.price, french)} coins were debited.`);
       return;
     case "owned":
-      await interaction.editReply(`Tu avais déjà acheté **${role.name}**; le rôle t’a été attribué à nouveau sans nouveau débit.`);
+      await interaction.editReply(french
+        ? `Tu avais déjà acheté **${role.name}**; le rôle t’a été attribué à nouveau sans nouveau débit.`
+        : `You had already bought **${role.name}**; the role was granted again with no new debit.`);
       return;
     case "already_has_role":
-      await interaction.editReply(`Tu as déjà le rôle **${role.name}**; aucune pièce n’a été débitée.`);
+      await interaction.editReply(french
+        ? `Tu as déjà le rôle **${role.name}**; aucune pièce n’a été débitée.`
+        : `You already have the **${role.name}** role; no coins were debited.`);
       return;
     case "insufficient":
-      await interaction.editReply(`Solde insuffisant : il te faut ${price.toLocaleString("fr-FR")} pièces et tu en as ${result.balance.toLocaleString("fr-FR")}.`);
+      await interaction.editReply(french
+        ? `Solde insuffisant : il te faut ${shopNumber(price, french)} pièces et tu en as ${shopNumber(result.balance, french)}.`
+        : `Insufficient balance: you need ${shopNumber(price, french)} coins and you have ${shopNumber(result.balance, french)}.`);
       return;
     case "role_failed_refunded":
-      await interaction.editReply("Discord a refusé l’attribution du rôle; tes pièces ont été rendues.");
+      await interaction.editReply(french
+        ? "Discord a refusé l’attribution du rôle; tes pièces ont été rendues."
+        : "Discord refused to grant the role; your coins were refunded.");
       return;
     case "refund_pending":
-      await interaction.editReply("L’achat reste en vérification. Les pièces ne seront pas débitées deux fois; vérifie les permissions du rôle puis relance une fois.");
+      await interaction.editReply(french
+        ? "L’achat reste en vérification. Les pièces ne seront pas débitées deux fois; vérifie les permissions du rôle puis relance une fois."
+        : "The purchase is still being verified. Coins won't be debited twice; check the role permissions, then try once more.");
       return;
     case "owned_restore_failed":
-      await interaction.editReply("Tu as déjà acheté ce rôle, mais Discord a refusé de le réattribuer. Aucune nouvelle pièce n’a été débitée; vérifie les permissions du bot.");
+      await interaction.editReply(french
+        ? "Tu as déjà acheté ce rôle, mais Discord a refusé de le réattribuer. Aucune nouvelle pièce n’a été débitée; vérifie les permissions du bot."
+        : "You already bought this role, but Discord refused to grant it again. No new coins were debited; check the bot's permissions.");
       return;
   }
 }
 
 export async function handleCasinoShopCommand(interaction: ChatInputCommandInteraction): Promise<void> {
   if (!interaction.guildId) {
-    await interaction.editReply("La boutique de rôles fonctionne uniquement dans un serveur.");
+    await interaction.editReply(shopIsFrench(interaction)
+      ? "La boutique de rôles fonctionne uniquement dans un serveur."
+      : "The role shop only works inside a server.");
     return;
   }
   const action = interaction.options.getSubcommand();
@@ -449,20 +515,26 @@ export async function handleCasinoShopCommand(interaction: ChatInputCommandInter
   } else if (action === "acheter") {
     await buyShopRole(interaction);
   } else {
-    await interaction.editReply("Action de boutique inconnue.");
+    await interaction.editReply(shopIsFrench(interaction)
+      ? "Action de boutique inconnue."
+      : "Unknown shop action.");
   }
 }
 
-export function validateShopPrice(price: number): string | null {
+export function validateShopPrice(price: number, french = true): string | null {
   if (!Number.isSafeInteger(price) || price < 1 || price > MAX_CASINO_SHOP_PRICE) {
-    return `Le prix doit être compris entre 1 et ${MAX_CASINO_SHOP_PRICE.toLocaleString("fr-FR")} pièces.`;
+    return french
+      ? `Le prix doit être compris entre 1 et ${shopNumber(MAX_CASINO_SHOP_PRICE, french)} pièces.`
+      : `The price must be between 1 and ${shopNumber(MAX_CASINO_SHOP_PRICE, french)} coins.`;
   }
   return null;
 }
 
-export function validateCasinoTipAmount(amount: number): string | null {
+export function validateCasinoTipAmount(amount: number, french = true): string | null {
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_GAME_WAGER) {
-    return `Le tip doit être compris entre 1 et ${MAX_GAME_WAGER.toLocaleString("fr-FR")} pièces.`;
+    return french
+      ? `Le tip doit être compris entre 1 et ${shopNumber(MAX_GAME_WAGER, french)} pièces.`
+      : `The tip must be between 1 and ${shopNumber(MAX_GAME_WAGER, french)} coins.`;
   }
   return null;
 }

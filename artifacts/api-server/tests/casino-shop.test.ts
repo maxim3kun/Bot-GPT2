@@ -344,3 +344,18 @@ test("shop role errors: user-facing French kept, raw provider errors genericised
   assert.doesNotMatch(shown, /Missing Permissions|50013|\/guilds\//);
   assert.match(casinoShopRoleErrorMessage("weird"), /^Impossible de vérifier ce rôle/);
 });
+
+test("shop validation and errors are available in English for anglophone users", () => {
+  assert.match(validateCasinoShopRole(shopRole({ id: "guild" }), "guild", 5, false) ?? "", /@everyone role cannot be sold/);
+  assert.match(validateCasinoShopRole(shopRole({ managed: true }), "guild", 5, false) ?? "", /managed by Discord/);
+  assert.match(validateCasinoShopRole(shopRole({ permissionBits: 1n }), "guild", 5, false) ?? "", /without Discord permissions/);
+  assert.match(validateCasinoShopRole(shopRole({ position: 5 }), "guild", 5, false) ?? "", /below the bot's highest role/);
+  assert.match(validateShopPrice(0, false) ?? "", /price must be between 1 and/);
+  assert.match(validateCasinoTipAmount(0, false) ?? "", /tip must be between 1 and/);
+  const raw = new Error("Missing Permissions (50013) GET /guilds/123/roles/456");
+  const shown = casinoShopRoleErrorMessage(raw, false);
+  assert.match(shown, /^I couldn't verify this role/);
+  assert.doesNotMatch(shown, /Missing Permissions|50013|\/guilds\//);
+  // French remains the default for existing callers.
+  assert.match(validateShopPrice(0) ?? "", /Le prix doit être compris/);
+});
