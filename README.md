@@ -306,6 +306,14 @@ artifacts/
         research-charts-selection.ts — Sélections de mesure en attente (complétion, annulation)
         research-charts-build.ts   — Construction depuis tableaux vérifiés, lien ou données saisies
         casino*.ts                 — Casino virtuel et profils
+        casino.ts                   — Façade casino (ré-exporte les modules casino-*)
+        casino-shared.ts            — Validation de mise et création de partie de base
+        casino-challenges.ts        — Défis de jeu (affichage et réclamation)
+        casino-leaderboard.ts       — Classement casino du serveur
+        casino-roulette.ts          — Roulette (pari et règlement)
+        casino-blackjack.ts         — Blackjack (démarrage, boutons tirer/rester)
+        casino-command.ts           — Dispatch commande /casino (solde, quotidien, tip, boutique…)
+        casino-shell-recovery.ts    — Récupération d'une partie Shell Game orpheline
         casino-store.ts            — Façade store casino (ré-exporte les modules casino-store-*)
         casino-store-shared.ts     — Erreurs, types du portefeuille et contexte d'accès Mongo
         casino-store-cosmetics.ts  — Cosmétiques de profil et boosts de défi (achat, équipement)
