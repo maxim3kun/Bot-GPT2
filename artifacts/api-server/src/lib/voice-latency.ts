@@ -92,3 +92,37 @@ export async function measureVoiceLatency<T>(
     throw error;
   }
 }
+
+export interface VoiceLatencyStageSummary {
+  stage: VoiceLatencyStage;
+  samples: number;
+  p50Ms: number;
+  p95Ms: number;
+}
+
+/** Compact per-stage summary; stages without samples are omitted entirely. */
+export function getVoiceLatencySummary(): VoiceLatencyStageSummary[] {
+  const order: VoiceLatencyStage[] = [
+    "first_response", "transcription", "generation", "synthesis", "playback", "capture",
+  ];
+  return order.flatMap((stage) => {
+    const samples = samplesByStage.get(stage) ?? [];
+    const percentiles = calculateVoiceLatencyPercentiles(samples);
+    return percentiles ? [{ stage, samples: samples.length, ...percentiles }] : [];
+  });
+}
+
+const STAGE_LABELS_FR: Record<VoiceLatencyStage, string> = {
+  first_response: "1re voix", transcription: "transcription", generation: "IA",
+  synthesis: "voix", playback: "lecture", capture: "capture",
+};
+
+/** One compact French line for !status, or null when nothing was measured. */
+export function formatVoiceLatencySummaryFr(
+  summary: readonly VoiceLatencyStageSummary[] = getVoiceLatencySummary(),
+): string | null {
+  if (!summary.length) return null;
+  return summary
+    .map((item) => `${STAGE_LABELS_FR[item.stage]} p50 **${item.p50Ms} ms** · p95 ${item.p95Ms} ms (${item.samples})`)
+    .join("\n");
+}

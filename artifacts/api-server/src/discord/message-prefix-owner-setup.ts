@@ -9,6 +9,7 @@ import { sendSetupGuide } from "./help-builders.js";
 import { configuredImageProviders } from "./image-provider.js";
 import { handleAnimationTest } from "./shellgame.js";
 import { isBotOwner } from "./owner.js";
+import { formatVoiceLatencySummaryFr } from "../lib/voice-latency.js";
 import { type PrefixCommandContext } from "./message-handler-context.js";
 
 // Setup guide, mode, owner status, artist cache, YouTube stream test and
@@ -144,6 +145,9 @@ export async function handleOwnerSetupPrefixCommand(ctx: PrefixCommandContext): 
           { name: "💎 Gemini",         value: geminiValue,                                 inline: true },
           SP,
           ...usageFields,
+          ...(formatVoiceLatencySummaryFr()
+            ? [{ name: "🎙️ Latence vocale (session)", value: formatVoiceLatencySummaryFr()!, inline: false }]
+            : []),
           { name: "⚔️ AI Battle",      value: token2Ok ? "✅ Active" : "❌ Désactivée",   inline: true },
           { name: "🏠 Serveurs",        value: `**${guilds}** serveur${guilds !== 1 ? "s" : ""}\n${users} membres`,  inline: true },
           SP,

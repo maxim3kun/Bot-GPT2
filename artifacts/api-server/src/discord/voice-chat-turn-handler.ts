@@ -20,7 +20,7 @@ import { getConsent, requireConsent } from "./ai-consent.js";
 import { isFeatureEnabled } from "../bootstrap/feature-flags.js";
 import { getGuildFeatures } from "../lib/features-store.js";
 import { type CommandOptions } from "./ai-command-dispatch.js";
-import { createFirstAudibleLatencyRecorder } from "../lib/voice-latency.js";
+import { createFirstAudibleLatencyRecorder, measureVoiceLatency } from "../lib/voice-latency.js";
 import { handleTransportVoiceInput } from "./transport-menu.js";
 import { handleVoiceDirectMessageRequest } from "./direct-message-request.js";
 import { parseVoiceMessageIntent, parseVoiceTimerIntent } from "./voice-action-intent.js";
@@ -276,7 +276,9 @@ export function registerVoiceChatTurnHandler(deps: VoiceChatTurnHandlerDeps): vo
         }
       };
     }
-    await answerAiQuestion(voiceMessage, voicePrompt, language, await getPrefix(guildId), commandOptions);
+    const voicePrefix = await getPrefix(guildId);
+    await measureVoiceLatency("generation", () =>
+      answerAiQuestion(voiceMessage, voicePrompt, language, voicePrefix, commandOptions));
     return true;
   });
 }

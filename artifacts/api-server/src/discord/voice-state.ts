@@ -10,7 +10,15 @@ import { setVoiceCleanupHook } from "./radio.js";
 import { logger } from "../lib/logger";
 
 export const speakingGuilds = new Set<string>();
-export const INTERRUPTION_PCM_THRESHOLD_BYTES = 16_000;
+/** PCM bytes of speech needed to barge in over the bot (default 16 000,
+ *  about 80 ms). Lower interrupts faster but risks echo triggers;
+ *  bounded 4 000–64 000 via VOICE_INTERRUPTION_PCM_BYTES. */
+export const INTERRUPTION_PCM_THRESHOLD_BYTES = (() => {
+  const parsed = Number(process.env["VOICE_INTERRUPTION_PCM_BYTES"]);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.max(4_000, Math.min(64_000, Math.floor(parsed)))
+    : 16_000;
+})();
 export const activeVoiceReplies = new Map<string, AbortController>();
 
 // ── State ─────────────────────────────────────────────────────────────────────

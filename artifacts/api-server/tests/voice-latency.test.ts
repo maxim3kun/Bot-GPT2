@@ -32,3 +32,16 @@ test("First-audible latency is recorded once from the end-of-speech timestamp", 
   assert.equal(recordFirstAudible(), false);
   assert.deepEqual(events, [{ stage: "first_response", durationMs: 250 }]);
 });
+
+import { formatVoiceLatencySummaryFr, getVoiceLatencySummary, recordVoiceLatency } from "../src/lib/voice-latency.js";
+
+test("Voice latency summary omits unmeasured stages and formats compactly", () => {
+  assert.equal(formatVoiceLatencySummaryFr([]), null);
+  recordVoiceLatency("generation", 800);
+  recordVoiceLatency("generation", 1_200);
+  const summary = getVoiceLatencySummary();
+  const generation = summary.find((item) => item.stage === "generation");
+  assert.ok(generation);
+  assert.equal(generation.samples, 2);
+  assert.match(formatVoiceLatencySummaryFr(summary) ?? "", /IA p50/);
+});

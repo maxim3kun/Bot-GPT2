@@ -86,6 +86,8 @@ Seul `DISCORD_TOKEN` est obligatoire ; chaque fonction s'active avec ses propres
 | `GROQ_API_KEY_2` … `GROQ_API_KEY_20` | Clés Groq supplémentaires : répartition de charge et relais après limite ou panne d'une clé |
 | `GEMINI_API_KEY` | Routage de secours consenti pour les demandes mélangées ; ne reçoit que le texte de la demande |
 | `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID` | Voix clonée ElevenLabs pour les réponses vocales |
+| `VOICE_END_OF_SPEECH_MS` | Silence avant transcription d’un tour vocal (défaut 1000, borné 400–3000) ; plus bas = plus réactif, risque de couper les pauses |
+| `VOICE_INTERRUPTION_PCM_BYTES` | Parole nécessaire pour interrompre le bot en parlant par-dessus (défaut 16000 ≈ 80 ms, borné 4000–64000) |
 | `ACCOUNT_ID` + `TOKEN_API` | Génération d'images Cloudflare Workers AI (FLUX.1 schnell) |
 | `HUGGINGFACE_TOKEN` | Fournisseur d'images de secours |
 | `SUNO_API_KEY` | Génération musicale Suno (`!music generator`, `!credits`) |

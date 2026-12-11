@@ -1,5 +1,14 @@
 export const RADIO_DUCK_VOLUME = 0.22;
-export const VOICE_END_OF_SPEECH_MS = 1_000;
+function boundedEnvMs(name: string, fallback: number, min: number, max: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.max(min, Math.min(max, Math.floor(parsed)))
+    : fallback;
+}
+
+/** Silence before a spoken turn is sent to transcription (default 1000 ms).
+ *  Lower feels snappier but can cut slow speakers; bounded 400–3000. */
+export const VOICE_END_OF_SPEECH_MS = boundedEnvMs("VOICE_END_OF_SPEECH_MS", 1_000, 400, 3_000);
 export const VOICE_FOLLOW_UP_WINDOW_MS = 2 * 60_000;
 
 const VOICE_WAKE_WORD_PATTERN =
