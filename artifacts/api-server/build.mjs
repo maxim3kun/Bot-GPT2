@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
-import { cp, mkdir, rm, access } from "node:fs/promises";
+import { cp, mkdir, rm, access, readdir, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
@@ -24,9 +24,33 @@ async function buildActivityAssets() {
     });
     child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`Activity build exited ${code}`))));
   });
+  // The VRM avatar lives as a static file in public/activity/assets and is
+  // not part of the Vite build output: preserve it across the wipe below,
+  // otherwise every Railway deploy deletes it and /activity/assets/avatar.vrm
+  // answers 404 (2D fallback instead of the 3D avatar).
+  const preserved = new Map();
+  try {
+    const assetsDir = path.join(destinationDir, "assets");
+    for (const name of await readdir(assetsDir)) {
+      if (name.endsWith(".vrm")) {
+        preserved.set(name, await readFile(path.join(assetsDir, name)));
+      }
+    }
+  } catch {
+    // No previous build output: nothing to preserve.
+  }
   await rm(destinationDir, { recursive: true, force: true });
   await mkdir(path.dirname(destinationDir), { recursive: true });
   await cp(sourceDir, destinationDir, { recursive: true });
+  for (const [name, content] of preserved) {
+    const target = path.join(destinationDir, "assets", name);
+    try {
+      await access(target);
+    } catch {
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, content);
+    }
+  }
 }
 
 /** Regenerate DJ assets only when the generator script is newer than the output */
