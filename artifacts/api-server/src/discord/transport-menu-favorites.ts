@@ -6,6 +6,7 @@ import type { TransitMode } from "./transport-query.js";
 import { logger } from "../lib/logger.js";
 import type { TransportFavorite, TransportPreferencesStore } from "./transport-preferences.js";
 import { bestEffortPreference, type TransportSearch, type TransportVoiceOptions } from "./transport-menu-context.js";
+import { guardComponentInteraction } from "./interaction-error-reply.js";
 
 export type TransportSearchFn = (
   message: Message, parsed: TransportSearch, language: string, prefix?: string,
@@ -56,7 +57,7 @@ export async function handleTransportFavorites(
     allowedMentions: { parse: [] },
   });
   const collector = prompt.createMessageComponentCollector({ time: 5 * 60_000 });
-  collector.on("collect", async interaction => {
+  collector.on("collect", async interaction => guardComponentInteraction(interaction, async () => {
     if (!interaction.customId.startsWith(`${id}:`)) return;
     if (interaction.user.id !== message.author.id) {
       await interaction.reply({ content: french ? "Cette liste appartient à la personne qui l’a ouverte."
@@ -85,9 +86,9 @@ export async function handleTransportFavorites(
       logger.warn({ err: error }, "Could not launch selected transport favorite");
       await prompt.edit({ content: french ? "Ce favori n’a pas pu être ouvert. Relance la commande pour réessayer."
         : "This favorite could not be opened. Run the command again to retry.",
-        components: [], allowedMentions: { parse: [] } });
+        components: [], allowedMentions: { parse: [] } }).catch(() => undefined);
     }
-  });
+  }));
   collector.on("end", (_collected, reason) => {
     if (reason === "time") void prompt.edit({
       content: french ? "La sélection des favoris a expiré." : "Favorite selection expired.",

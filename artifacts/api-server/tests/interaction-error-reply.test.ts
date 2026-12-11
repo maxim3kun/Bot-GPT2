@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   acknowledgeInteractionError,
   guardButtonInteraction,
+  guardComponentInteraction,
   interactionErrorMessage,
   safeAutocompleteRespond,
   type AcknowledgeableInteraction,
@@ -95,4 +96,16 @@ test("autocomplete and chart modal route failures through the safe acknowledgeme
   assert.ok(modal.includes("getEffectiveLanguage(interaction.guildId, interaction.user.id)"));
   assert.equal(modal.includes("getEffectiveLanguage(null,"), false);
   assert.ok(modal.includes("acknowledgeInteractionError(interaction, french)"));
+});
+
+test("guard acknowledges a throwing dropdown collector handler", async () => {
+  const { interaction, calls } = fakeInteraction({ customId: "transport:favorite" });
+  await guardComponentInteraction(interaction, async () => {
+    throw new Error("Unknown Message (10008)");
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.method, "reply");
+  assert.doesNotMatch(calls[0]?.content ?? "", /10008|Unknown Message/);
+  const favorites = readFileSync("src/discord/transport-menu-favorites.ts", "utf8");
+  assert.ok(favorites.includes("guardComponentInteraction(interaction"));
 });

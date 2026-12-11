@@ -18,6 +18,7 @@ import {
 import {
   reportModuleFailure,
 } from "./module-technician.js";
+import { acknowledgeInteractionError } from "./interaction-error-reply.js";
 import {
   type ResearchRetryPlanner,
 } from "./ai-research-retry.js";
@@ -202,6 +203,7 @@ async function sendPersonaPreview(
       }
     } catch (error) {
       logger.warn({ error }, "Could not finish guided persona preview");
+      await acknowledgeInteractionError(interaction, language === "fr");
     }
   });
   collector.on("end", (_collected, reason) => {

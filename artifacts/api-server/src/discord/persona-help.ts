@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuild
 import { getPrefix } from "./prefix-store.js";
 import { reportModuleFailure } from "./module-technician.js";
 import type { UserLang } from "./user-lang-store.js";
+import { acknowledgeInteractionError } from "./interaction-error-reply.js";
 
 export const PERSONA_HELP_PAGES = 4;
 
@@ -148,7 +149,8 @@ export async function sendPersonaHelp(message: Message, language: UserLang): Pro
       page = next;
       await interaction.update({ embeds: [buildPersonaHelp(language, page, prefix)], components: components() });
     } catch (error) {
-      await reportModuleFailure(message, "help", error);
+      await reportModuleFailure(message, "help", error).catch(() => null);
+      await acknowledgeInteractionError(interaction, fr);
     }
   });
   collector.on("end", () => { void reply.edit({ components: components(true) }).catch(() => null); });

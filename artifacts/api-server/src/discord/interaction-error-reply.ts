@@ -56,12 +56,24 @@ export async function guardButtonInteraction<T extends AcknowledgeableInteractio
   interaction: T,
   run: () => Promise<void>,
 ): Promise<void> {
+  return guardComponentInteraction(interaction, run);
+}
+
+/**
+ * Same guarantee for dropdown-menu (and any component) collectors: a handler
+ * failure is logged and acknowledged FR/EN instead of escaping the collector
+ * as an unhandled rejection with Discord's generic failure message.
+ */
+export async function guardComponentInteraction<T extends AcknowledgeableInteraction & { customId: string }>(
+  interaction: T,
+  run: () => Promise<void>,
+): Promise<void> {
   try {
     await run();
   } catch (err) {
     logger.error(
       { err, customId: interaction.customId.split(":")[0] },
-      "Button interaction failed",
+      "Component interaction failed",
     );
     await acknowledgeInteractionError(interaction);
   }

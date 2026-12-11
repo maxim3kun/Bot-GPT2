@@ -217,7 +217,7 @@ export async function openOwnerPanel(message: Message, client: Client): Promise<
       await update(
         `⚠️ L’action « ${action} » a échoué. Aucun changement n’est confirmé. Le détail a été enregistré pour diagnostic.`,
         recovery,
-      );
+      ).catch((updateError) => logger.error({ err: updateError, action }, "Owner panel recovery update failed"));
     }
   });
 
