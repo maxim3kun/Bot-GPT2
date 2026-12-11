@@ -54,3 +54,82 @@ test("restored state survives a restart", () => {
   assert.equal(snapshot.seq, saved.seq);
   assert.equal(snapshot.position.x, saved.position.x);
 });
+
+// 2026-12-11 12:00 in Paris (11:00 UTC), a plain daytime moment.
+const NOON_PARIS = Date.UTC(2026, 11, 11, 11, 0, 0);
+
+test("autonomy: a tired companion takes himself to bed and sleeps", () => {
+  const companion = new SharedCompanion({
+    now: NOON_PARIS,
+    random: () => 0.5,
+    restored: { energy: 20, fullness: 80, mood: 80 },
+  });
+  let seen = companion.snapshot(NOON_PARIS + 10_000);
+  assert.equal(seen.activity.kind, "bed");
+  seen = companion.snapshot(NOON_PARIS + 120_000);
+  assert.equal(seen.sleeping, true);
+  assert.equal(seen.activity.kind, "sleeping");
+  assert.ok(Math.abs(seen.position.x - 0.4) < 0.1, "he is at the bed");
+});
+
+test("autonomy: a hungry companion gets himself a snack", () => {
+  const companion = new SharedCompanion({
+    now: NOON_PARIS,
+    random: () => 0.5,
+    restored: { energy: 90, fullness: 25, mood: 80 },
+  });
+  const seen = companion.snapshot(NOON_PARIS + 10_000);
+  assert.equal(seen.activity.kind, "snack");
+  const later = companion.snapshot(NOON_PARIS + 90_000);
+  assert.ok(later.fullness > 25, `snack raised fullness to ${later.fullness}`);
+});
+
+test("autonomy: at night he goes to sleep on his own", () => {
+  const lateNight = Date.UTC(2026, 11, 11, 23, 30, 0); // 00:30 Paris
+  const companion = new SharedCompanion({
+    now: lateNight,
+    random: () => 0.5,
+    restored: { energy: 60, fullness: 80, mood: 80 },
+  });
+  const seen = companion.snapshot(lateNight + 180_000);
+  assert.equal(seen.sleeping, true);
+});
+
+test("autonomy: visitor interaction interrupts his activity politely", () => {
+  const companion = new SharedCompanion({
+    now: NOON_PARIS,
+    random: () => 0.1,
+    restored: { energy: 90, fullness: 80, mood: 80 },
+  });
+  companion.snapshot(NOON_PARIS + 10_000);
+  const after = companion.act("pet", { id: "v" }, NOON_PARIS + 12_000);
+  assert.equal(after.activity.kind, "idle");
+  assert.equal(after.position.moving, false);
+  // And he resumes living his life afterwards.
+  const later = companion.snapshot(NOON_PARIS + 180_000);
+  assert.notEqual(later.activity.kind, "idle");
+});
+
+test("autonomy: velocity always points where he faces, never backwards", () => {
+  const companion = new SharedCompanion({
+    now: NOON_PARIS,
+    random: () => 0.42,
+    restored: { energy: 90, fullness: 80, mood: 80 },
+  });
+  let previous = companion.snapshot(NOON_PARIS);
+  for (let seconds = 1; seconds <= 240; seconds += 1) {
+    const seen = companion.snapshot(NOON_PARIS + seconds * 1000);
+    const speed = Math.hypot(seen.position.vx, seen.position.vz);
+    if (speed > 0.01) {
+      const facingDot = (seen.position.vx * Math.sin(seen.position.heading)
+        + seen.position.vz * Math.cos(seen.position.heading)) / speed;
+      assert.ok(facingDot > 0.5, `velocity aligned with facing, dot=${facingDot}`);
+    }
+    // Position never jumps backwards against the previous heading.
+    const dx = seen.position.x - previous.position.x;
+    const dz = seen.position.z - previous.position.z;
+    const back = dx * Math.sin(previous.position.heading) + dz * Math.cos(previous.position.heading);
+    assert.ok(back > -0.02, `no backward step, back=${back}`);
+    previous = seen;
+  }
+});

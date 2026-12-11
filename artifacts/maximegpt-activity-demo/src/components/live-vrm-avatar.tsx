@@ -68,7 +68,8 @@ import {
   roomWalkCyclesForDistance,
   roomWalkCyclesForSegmentDistance,
   roomWalkStrideLengthForSegment,
-  sampleRoomWalkClipPose,
+  advanceSharedWalk,
+  predictedSharedPosition,
   ROOM_WALK_CYCLE_SECONDS,
   roomRoutePointAtProgress,
   planRoomWalkPath,
@@ -76,7 +77,6 @@ import {
   routeProgressFromPosition,
   type RoomObstacle,
   type RoomRoutePoint,
-  type RoomWalkClip,
 } from './live-room-gait';
 import { retargetJointRotation, shouldRetargetIdleBone } from './live-motion-retarget';
 // Served as a static asset (not bundled): the optimized VRM lives in
@@ -84,11 +84,17 @@ import { retargetJointRotation, shouldRetargetIdleBone } from './live-motion-ret
 // with the prebuilt Activity. VITE_AVATAR_VRM_URL can override the location.
 const avatarUrl = (import.meta.env.VITE_AVATAR_VRM_URL ?? '/activity/assets/avatar.vrm').trim();
 import motionPackUrl from '../assets/animations/cc0-humanoid-motions.glb?url';
-import walkClipData from '../assets/quaternius-walk-loop.json';
 
 export interface LiveMoveRequest { xRatio: number; yRatio: number; at: number }
 /** Server-shared companion position (avatar-height units), updated by polling. */
-export interface LiveSharedPosition { x: number; z: number; heading: number; moving: boolean; receivedAt: number }
+export interface LiveSharedPosition {
+  x: number; z: number; heading: number; moving: boolean; receivedAt: number;
+  vx?: number; vz?: number;
+  waypoint?: { x: number; z: number } | null;
+  activity?: string;
+  travelling?: boolean;
+  sleeping?: boolean;
+}
 export interface LiveCameraOrbit { azimuth: number; elevation: number; zoom: number }
 
 interface LiveVrmAvatarProps {
@@ -296,10 +302,10 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     const sourceRetargetDelta = new Quaternion();
     const camera = new PerspectiveCamera(40, 1, 0.05, 100);
     const scene = new Scene();
-    // Deep violet night behind the room: orbiting the camera never
+    // Calm deep blue-night behind the room: orbiting the camera never
     // reveals a beige void or the raw edge of the set.
-    scene.background = new Color(0x160b2e);
-    scene.fog = new Fog(0x160b2e, 7, 16);
+    scene.background = new Color(0x101826);
+    scene.fog = new Fog(0x101826, 7, 16);
     const modelRoot = new Object3D();
     const gazeTarget = new Object3D();
 
@@ -315,15 +321,15 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     // phone-width canvas while cutting fragment work by ~3x.
     const maxPixelRatio = isPhone ? (lowPowerDevice ? 1.75 : 2) : 2;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
-    renderer.setClearColor(0x160b2e, 1);
+    renderer.setClearColor(0x101826, 1);
     renderer.domElement.setAttribute('aria-hidden', 'true');
     host.appendChild(renderer.domElement);
     scene.add(modelRoot);
     scene.add(gazeTarget);
     motionPreference.addEventListener('change', updateMotionPreference);
 
-    const ambient = new AmbientLight(0xcfc4ee, 0.85);
-    const hemisphere = new HemisphereLight(0xb9a8e8, 0x5c4633, 0.95);
+    const ambient = new AmbientLight(0xd8dee8, 0.8);
+    const hemisphere = new HemisphereLight(0xaebfd4, 0x5c4633, 0.9);
     const keyLight = new DirectionalLight(0xffe5c7, 2.65);
     keyLight.position.set(-3, 5, 4);
     keyLight.castShadow = !isPhone;
@@ -334,7 +340,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     keyLight.shadow.camera.bottom = -3.5;
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.025;
-    const fillLight = new DirectionalLight(0x9d8cff, 0.7);
+    const fillLight = new DirectionalLight(0x8fb0d8, 0.45);
     fillLight.position.set(3, 2, -3);
     scene.add(ambient, hemisphere, keyLight, fillLight);
 
@@ -657,16 +663,22 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         const positionProgress = isBedPose(activity.activity)
           ? 1
           : routeProgressFromPosition(modelRoot.position.x, modelRoot.position.z, activeRoutePoints);
+        const sharedActivity = sharedPositionRef?.current?.activity;
+        const sharedTravelling = Boolean(sharedPositionRef?.current?.travelling);
         const walkingOut = activity.activity === 'walking-to-window';
-        const atWindow = activity.activity === 'looking-out-window';
+        const atWindow = activity.activity === 'looking-out-window'
+          || (sharedActivity === 'window' && !sharedTravelling);
         const walkingBack = activity.activity === 'walking-to-desk';
         const walkingToBed = activity.activity === 'walking-to-bed';
         const walkingFromBed = activity.activity === 'walking-from-bed';
-        const playingAtDesk = activity.activity === 'playing-at-desk';
+        const playingAtDesk = activity.activity === 'playing-at-desk'
+          || (sharedActivity === 'desk' && !sharedTravelling);
         const checkingPlant = activity.activity === 'checking-plant';
-        const stretching = activity.activity === 'stretching';
+        const stretching = activity.activity === 'stretching'
+          || (sharedActivity === 'stretch' && !sharedTravelling);
+        const sharedSleeping = Boolean(sharedPositionRef?.current?.sleeping);
         const fallingAsleep = activity.activity === 'falling-asleep';
-        const sleeping = activity.activity === 'sleeping';
+        const sleeping = activity.activity === 'sleeping' || sharedSleeping;
         const wakingUp = activity.activity === 'waking-up';
         const bedPose = fallingAsleep || sleeping || wakingUp;
         // --- Companion wandering (replaces the old broken autonomy walk) ---
@@ -710,17 +722,40 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         let sharedWalking = false;
         if (shared && motionFactor > 0 && !bedPose) {
           const age = Math.min((performance.now() - shared.receivedAt) / 1000, 2.5);
-          const predictedX = (shared.x + (shared.moving ? Math.sin(shared.heading) * 0.3 * age : 0)) * h;
-          const predictedZ = (shared.z + (shared.moving ? Math.cos(shared.heading) * 0.3 * age : 0)) * h;
-          const beforeX = modelRoot.position.x;
-          const beforeZ = modelRoot.position.z;
-          const lambda = shared.moving ? 3.2 : 2.2;
-          modelRoot.position.x = MathUtils.damp(modelRoot.position.x, predictedX, lambda, delta);
-          modelRoot.position.z = MathUtils.damp(modelRoot.position.z, predictedZ, lambda, delta);
-          const stepped = Math.hypot(modelRoot.position.x - beforeX, modelRoot.position.z - beforeZ);
-          wanderDistance += stepped;
-          sharedWalking = shared.moving && stepped > h * 0.0004;
-          if (shared.moving) wanderHeading = shared.heading;
+          const predicted = predictedSharedPosition(
+            { x: shared.x * h, z: shared.z * h },
+            { x: (shared.vx ?? 0) * h, z: (shared.vz ?? 0) * h },
+            shared.waypoint ? { x: shared.waypoint.x * h, z: shared.waypoint.z * h } : null,
+            shared.moving ? age : 0,
+          );
+          const distToPredicted = Math.hypot(
+            predicted.x - modelRoot.position.x,
+            predicted.z - modelRoot.position.z,
+          );
+          if (distToPredicted > h * 1.4) {
+            // First sync (or a long-hidden tab): place him, do not walk
+            // across the room to catch up.
+            modelRoot.position.x = predicted.x;
+            modelRoot.position.z = predicted.z;
+          } else {
+            // Forward-only steps toward the prediction, phase-locked to the
+            // forward distance actually travelled: no moonwalk, ever. When
+            // idle, face the target first so he still converges.
+            const stepHeading = shared.moving
+              ? shared.heading
+              : Math.atan2(predicted.x - modelRoot.position.x, predicted.z - modelRoot.position.z);
+            const step = advanceSharedWalk(
+              { x: modelRoot.position.x, z: modelRoot.position.z },
+              predicted,
+              stepHeading,
+              h * (shared.moving ? 0.34 : 0.2) * delta,
+            );
+            modelRoot.position.x = step.x;
+            modelRoot.position.z = step.z;
+            wanderDistance += step.forwardDistance;
+            sharedWalking = shared.moving && step.moving;
+          }
+          wanderHeading = shared.heading;
           wanderTarget = null;
           wanderPath = [];
         }
@@ -901,7 +936,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           monitorPositionX - modelRoot.position.x,
           monitorPositionZ - modelRoot.position.z,
         );
-        const facingTarget = (moving || wanderTarget
+        const facingTarget = (moving || wanderTarget || sharedPositionRef?.current
           ? wanderHeading
           : atWindow
             ? routeHeading
@@ -930,17 +965,18 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           Math.sin(elapsed * 0.52) * 0.008 * idleSway * (1 - wanderBlend),
           0,
         );
-        // Soft distance-driven leg swing, blended in/out. Amplitude is
-        // matched to the stride so feet stay planted instead of sliding;
-        // knees bend only while that leg swings forward.
-        // Legs rest neutral here; the authored Quaternius walk cycle is
-        // blended over this pose below, phase-locked to distance travelled.
-        setBonePose('leftUpperLeg', sleeping ? 0.12 : 0, 0, 0, 16);
-        setBonePose('rightUpperLeg', sleeping ? 0.12 : 0, 0, 0, 16);
-        setBonePose('leftLowerLeg', sleeping ? -0.32 : 0, 0, 0, 16);
-        setBonePose('rightLowerLeg', sleeping ? -0.32 : 0, 0, 0, 16);
-        setBonePose('leftFoot', sleeping ? 0.12 : 0, 0, 0, 16);
-        setBonePose('rightFoot', sleeping ? 0.12 : 0, 0, 0, 16);
+        // Simple procedural walk, phase-locked to forward distance
+        // travelled: modest amplitude matched to the stride so feet stay
+        // planted, knees bend only while that leg swings forward. The
+        // authored clip read as a bizarre moonwalk on this rig, so it is
+        // no longer used for the stroll.
+        const legBlend = bedPose ? 0 : wanderBlend;
+        setBonePose('leftUpperLeg', walkPose.leftHip * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
+        setBonePose('rightUpperLeg', walkPose.rightHip * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
+        setBonePose('leftLowerLeg', -walkPose.leftKnee * 0.9 * legBlend + (sleeping ? -0.32 : 0), 0, 0, 16);
+        setBonePose('rightLowerLeg', -walkPose.rightKnee * 0.9 * legBlend + (sleeping ? -0.32 : 0), 0, 0, 16);
+        setBonePose('leftFoot', walkPose.leftFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
+        setBonePose('rightFoot', walkPose.rightFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0, 16);
         setBonePose(
           'spine',
           breath
@@ -975,7 +1011,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             : speaking ? Math.sin(elapsed * 0.9) * speechGesture * 0.04
               : playingAtDesk ? -0.38 + Math.sin(elapsed * 7.8) * 0.012
             : checkingPlant ? -0.22 + Math.sin(elapsed * 1.1) * 0.015
-              : Math.sin(elapsed * 0.6) * 0.015 * idleSway,
+              : Math.sin(elapsed * 0.6) * 0.015 * idleSway + walkPose.leftArmSwing * wanderBlend,
           0,
           speaking ? 1.14 + speechGesture * 0.03 : stretching ? 2.24 + Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? 0.82 : checkingPlant ? 0.94 : 1.18 + Math.sin(elapsed * 0.9) * 0.008 * idleSway,
         );
@@ -985,7 +1021,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             : speaking ? Math.sin(elapsed * 0.9 + 1) * speechGesture * 0.04
               : playingAtDesk ? -0.38 + Math.sin(elapsed * 7.8 + 1.4) * 0.012
             : checkingPlant ? -0.18 + Math.sin(elapsed * 0.95 + 1) * 0.012
-              : Math.sin(elapsed * 0.6 + 1) * 0.015 * idleSway,
+              : Math.sin(elapsed * 0.6 + 1) * 0.015 * idleSway + walkPose.rightArmSwing * wanderBlend,
           0,
           stretching ? -2.24 - Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? -0.82 : checkingPlant ? -1.0 : -1.18 - Math.sin(elapsed * 0.9 + 0.6) * 0.008 * idleSway,
         );
@@ -1003,21 +1039,6 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         );
         setBonePose('leftHand', 0, 0, 0);
         setBonePose('rightHand', 0, 0, 0);
-        // Authored walk cycle (Quaternius Walk_Loop, CC0), mirrored into
-        // this VRM's bone convention and blended over the idle pose.
-        // Phase comes from distance travelled, so feet plant instead of
-        // skating, and the blend eases him in and out of the stroll.
-        if (wanderBlend > 0.002 && !bedPose) {
-          sampleRoomWalkClipPose(
-            walkClipData as RoomWalkClip,
-            walkCycles * walkClipData.duration,
-            walkRetargetedPoses as Map<string, Quaternion>,
-          );
-          for (const [name, pose] of walkRetargetedPoses) {
-            const bone = bones.get(name);
-            if (bone) bone.quaternion.slerp(pose, wanderBlend);
-          }
-        }
         if (false as boolean) {
           const footPhase = getRoomWalkFootPhase(walkCycles);
           const { leftStance, rightStance } = footPhase;

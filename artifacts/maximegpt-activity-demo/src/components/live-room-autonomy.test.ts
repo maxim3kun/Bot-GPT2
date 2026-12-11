@@ -46,6 +46,8 @@ import {
   pushOutOfRoomObstacles,
   roomSegmentBlocked,
   routeProgressFromPosition,
+  advanceSharedWalk,
+  predictedSharedPosition,
   type RoomObstacle,
 } from './live-room-gait.ts';
 
@@ -482,4 +484,30 @@ test('mirrors the Quaternius walk clip into VRM bone convention', () => {
   assert.ok(pose.get('rightUpperArm')!.z < -0.55, 'right arm hangs down');
   assert.ok(pose.get('leftUpperLeg')!.x > 0.25, 'hip flexion sign');
   assert.ok(pose.get('leftLowerLeg')!.x < -0.4, 'knee bends backward, not hyperextended');
+});
+
+test('shared walk never moonwalks: no backward or sideways step', () => {
+  // Facing +Z (heading 0), target behind him after a turn/poll correction.
+  const back = advanceSharedWalk({ x: 0, z: 0 }, { x: 0, z: -1 }, 0, 0.1);
+  assert.equal(back.moving, false);
+  assert.equal(back.forwardDistance, 0);
+  assert.deepEqual({ x: back.x, z: back.z }, { x: 0, z: 0 });
+  // Target mostly sideways: lateral drift is capped below forward motion.
+  const side = advanceSharedWalk({ x: 0, z: 0 }, { x: 1, z: 0.2 }, 0, 0.1);
+  assert.ok(side.forwardDistance > 0);
+  assert.ok(Math.abs(side.x) <= side.forwardDistance * 0.35 + 1e-9);
+  assert.ok(side.z > 0, 'still moves forwards');
+  // Straight ahead: full step, phase distance equals travel.
+  const ahead = advanceSharedWalk({ x: 0, z: 0 }, { x: 0, z: 1 }, 0, 0.1);
+  assert.ok(Math.abs(ahead.forwardDistance - 0.1) < 1e-9);
+  assert.ok(Math.abs(ahead.z - 0.1) < 1e-9);
+});
+
+test('shared prediction never overshoots the waypoint', () => {
+  const predicted = predictedSharedPosition(
+    { x: 0, z: 0 }, { x: 0, z: 0.26 }, { x: 0, z: 0.3 }, 2.2,
+  );
+  assert.ok(predicted.z <= 0.3 + 1e-9, `predicted z=${predicted.z}`);
+  const free = predictedSharedPosition({ x: 0, z: 0 }, { x: 0.26, z: 0 }, null, 1);
+  assert.ok(Math.abs(free.x - 0.26) < 1e-9);
 });

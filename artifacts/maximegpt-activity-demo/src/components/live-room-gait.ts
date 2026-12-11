@@ -159,14 +159,14 @@ export function getRoomWalkPose(seconds: number): RoomWalkPose {
   const rightLift = Math.sin(Math.PI * rightSwing);
 
   return {
-    leftHip: stride * 0.13,
-    rightHip: -stride * 0.13,
-    leftKnee: leftLift * 0.32,
-    rightKnee: rightLift * 0.32,
+    leftHip: stride * 0.11,
+    rightHip: -stride * 0.11,
+    leftKnee: leftLift * 0.26,
+    rightKnee: rightLift * 0.26,
     leftFoot: -leftLift * 0.055,
     rightFoot: -rightLift * 0.055,
-    leftArmSwing: -stride * 0.14,
-    rightArmSwing: stride * 0.14,
+    leftArmSwing: -stride * 0.09,
+    rightArmSwing: stride * 0.09,
     pelvisSway: Math.sin(phase * 2) * 0.014,
     // Dip only, never a lift: the rest pose already has straight legs, so
     // any positive bob raises both feet off the floor and reads as floating.
@@ -537,4 +537,83 @@ export function pushOutOfRoomObstacles(point: RoomRoutePoint, obstacles: readonl
     }
   }
   return { x, z };
+}
+
+/**
+ * Predict where the shared companion is between server polls, without ever
+ * overshooting the waypoint he is walking toward. Overshooting a turn and
+ * then damping back to the server position was the moonwalk: the body slid
+ * backwards while the legs kept walking forwards.
+ */
+export function predictedSharedPosition(
+  position: RoomRoutePoint,
+  velocity: RoomRoutePoint,
+  waypoint: RoomRoutePoint | null,
+  ageSeconds: number,
+): RoomRoutePoint {
+  const age = clamp(Number.isFinite(ageSeconds) ? ageSeconds : 0, 0, 2.2);
+  const predicted = {
+    x: position.x + velocity.x * age,
+    z: position.z + velocity.z * age,
+  };
+  if (waypoint) {
+    const segX = waypoint.x - position.x;
+    const segZ = waypoint.z - position.z;
+    const segLength = Math.hypot(segX, segZ);
+    if (segLength > 1e-9) {
+      const along = ((predicted.x - position.x) * segX + (predicted.z - position.z) * segZ) / segLength;
+      if (along > segLength) {
+        predicted.x -= (segX / segLength) * (along - segLength);
+        predicted.z -= (segZ / segLength) * (along - segLength);
+      }
+    }
+  }
+  return predicted;
+}
+
+export interface SharedWalkStep {
+  x: number;
+  z: number;
+  /** Forward distance actually travelled; drives the gait phase (monotone). */
+  forwardDistance: number;
+  moving: boolean;
+}
+
+/**
+ * One client step toward the predicted shared position. The step is
+ * projected onto the facing direction: he only ever moves forwards (with a
+ * small lateral correction), never backwards or sideways. If the target is
+ * behind him (a turn, a poll correction), he waits and turns instead of
+ * moonwalking back to it.
+ */
+export function advanceSharedWalk(
+  current: RoomRoutePoint,
+  predicted: RoomRoutePoint,
+  heading: number,
+  maxStep: number,
+): SharedWalkStep {
+  const dx = predicted.x - current.x;
+  const dz = predicted.z - current.z;
+  const dist = Math.hypot(dx, dz);
+  const cap = Math.max(0, Number.isFinite(maxStep) ? maxStep : 0);
+  if (dist <= 1e-9 || cap <= 0) {
+    return { x: current.x, z: current.z, forwardDistance: 0, moving: false };
+  }
+  const stepLength = Math.min(dist, cap);
+  const stepX = (dx / dist) * stepLength;
+  const stepZ = (dz / dist) * stepLength;
+  const faceX = Math.sin(heading);
+  const faceZ = Math.cos(heading);
+  const forward = stepX * faceX + stepZ * faceZ;
+  if (forward <= 0) {
+    return { x: current.x, z: current.z, forwardDistance: 0, moving: false };
+  }
+  // Lateral correction capped well below the forward motion.
+  const lateral = clamp(stepX * faceZ - stepZ * faceX, -forward * 0.35, forward * 0.35);
+  return {
+    x: current.x + faceX * forward + faceZ * lateral,
+    z: current.z + faceZ * forward - faceX * lateral,
+    forwardDistance: forward,
+    moving: forward > 1e-6,
+  };
 }

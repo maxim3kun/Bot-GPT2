@@ -72,6 +72,12 @@ export interface SharedCompanionPosition {
   heading: number;
   moving: boolean;
   receivedAt: number;
+  vx?: number;
+  vz?: number;
+  waypoint?: { x: number; z: number } | null;
+  activity?: string;
+  travelling?: boolean;
+  sleeping?: boolean;
 }
 
 interface CompanionState {
@@ -88,7 +94,11 @@ const DEFAULT_COMPANION: CompanionState = {
 };
 
 interface SharedCompanionResponse extends CompanionState {
-  position: { x: number; z: number; heading: number; moving: boolean };
+  position: {
+    x: number; z: number; heading: number; moving: boolean;
+    vx?: number; vz?: number; waypoint?: { x: number; z: number } | null;
+  };
+  activity?: { kind: string; travelling: boolean; thoughtFr: string; thoughtEn: string };
   lastAction: { kind: ReactionKind | 'move'; food?: string; id: string; at: number; seq: number } | null;
   seq: number;
 }
@@ -128,6 +138,7 @@ export function LiveAvatarCall({
   const [companion, setCompanion] = useState<CompanionState>(DEFAULT_COMPANION);
   const [foodOpen, setFoodOpen] = useState(false);
   const [bubble, setBubble] = useState('');
+  const [activityThought, setActivityThought] = useState<{ fr: string; en: string } | null>(null);
   const [reaction, setReaction] = useState<{ kind: ReactionKind; at: number } | null>(null);
   const [floaters, setFloaters] = useState<{ id: number; emoji: string; left: number }[]>([]);
   const sharedPositionRef = useRef<SharedCompanionPosition | null>(null);
@@ -191,7 +202,16 @@ export function LiveAvatarCall({
       updatedAt: shared.updatedAt,
     });
     if (shared.position) {
-      sharedPositionRef.current = { ...shared.position, receivedAt: performance.now() };
+      sharedPositionRef.current = {
+        ...shared.position,
+        activity: shared.activity?.kind,
+        travelling: shared.activity?.travelling,
+        sleeping: Boolean(shared.sleeping),
+        receivedAt: performance.now(),
+      };
+    }
+    if (shared.activity) {
+      setActivityThought({ fr: shared.activity.thoughtFr, en: shared.activity.thoughtEn });
     }
     const action = shared.lastAction;
     if (action && action.seq > lastSeenSeqRef.current) {
@@ -322,7 +342,9 @@ export function LiveAvatarCall({
         ? t('Je suis un peu fatigué… une sieste ?', "I'm a little tired… nap time?")
         : companion.mood < 35
           ? t('Tu me fais un câlin ?', 'Could I have a cuddle?')
-          : t('Salut ! Nourris-moi, caresse-moi, ou parle-moi au micro.', 'Hi! Feed me, pet me, or talk to me with the mic.');
+          : activityThought
+            ? t(activityThought.fr, activityThought.en)
+            : t('Salut ! Nourris-moi, caresse-moi, ou parle-moi au micro.', 'Hi! Feed me, pet me, or talk to me with the mic.');
 
   const bubbleText = starting
     ? statusNote
