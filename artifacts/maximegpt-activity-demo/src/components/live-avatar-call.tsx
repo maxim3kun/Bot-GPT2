@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import {
   AudioLines,
   CircleHelp,
@@ -13,6 +13,12 @@ import {
 } from 'lucide-react';
 import { AvatarCharacter, type AvatarMode } from './avatar-character';
 import './live-avatar-call.css';
+
+// The 3D bedroom avatar (three.js + VRM) is heavy: load it lazily so the
+// call UI paints instantly with the 2D portrait, then swap in the VRM.
+const LiveVrmAvatar = lazy(() =>
+  import('./live-vrm-avatar').then((module) => ({ default: module.LiveVrmAvatar })),
+);
 
 export type LiveVoiceStatus = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error';
 
@@ -138,7 +144,16 @@ export function LiveAvatarCall({
           <div className={`live-avatar-scene live-avatar-scene--${mode}`} data-mode={mode}>
             <div className="live-avatar-aura" aria-hidden="true" />
             <div className="live-avatar-video" data-mode={mode}>
-              <AvatarCharacter mode={mode} audioLevel={safeLevel} accessibleLabel="Maxime" />
+              <div className="live-vrm-fallback" aria-hidden="true">
+                <AvatarCharacter mode={mode} audioLevel={safeLevel} accessibleLabel="Maxime" />
+              </div>
+              <Suspense fallback={null}>
+                <LiveVrmAvatar
+                  mode={mode === 'idle' ? 'ready' : mode}
+                  audioLevel={safeLevel}
+                  blinking={false}
+                />
+              </Suspense>
             </div>
             <span className="live-avatar-aria" aria-live="polite">
               {mode === 'speaking' && answer ? `Maxime te répond : ${answer}` : currentLabel}

@@ -73,7 +73,10 @@ import {
   type RoomWalkClip,
 } from './live-room-gait';
 import { retargetJointRotation, shouldRetargetIdleBone } from './live-motion-retarget';
-import avatarUrl from '../../../../attached_assets/avatar_1794982764789.vrm?url';
+// Served as a static asset (not bundled): the optimized VRM lives in
+// artifacts/api-server/public/activity/assets/avatar.vrm so Railway ships it
+// with the prebuilt Activity. VITE_AVATAR_VRM_URL can override the location.
+const avatarUrl = (import.meta.env.VITE_AVATAR_VRM_URL ?? '/activity/assets/avatar.vrm').trim();
 import motionPackUrl from '../assets/animations/cc0-humanoid-motions.glb?url';
 import walkClipData from '../assets/quaternius-walk-loop.json';
 
@@ -193,7 +196,10 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
     try {
       renderer = new WebGLRenderer({
         alpha: true,
-        antialias: true,
+        // MSAA at phone resolution is one of the main frame costs in the
+        // Discord webview; the lower pixel ratio below keeps edges clean.
+        antialias: !isPhone,
+        stencil: false,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -258,9 +264,14 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = !lowPowerDevice;
+    // Real shadow maps are desktop-only; phones keep the baked contact
+    // shadow from the bedroom scene, which reads the same at this size.
+    renderer.shadowMap.enabled = !isPhone;
     renderer.shadowMap.type = PCFShadowMap;
-    const maxPixelRatio = isPhone ? (lowPowerDevice ? 2 : 2.65) : 2.2;
+    // 2.65 on phones rendered ~1.6M pixels per frame inside Discord and
+    // was the main fluidity killer. 1.5 keeps the avatar crisp on a
+    // phone-width canvas while cutting fragment work by ~3x.
+    const maxPixelRatio = isPhone ? (lowPowerDevice ? 1.25 : 1.5) : 1.75;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     renderer.setClearColor(0xf1f0eb, 0);
     renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -273,8 +284,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
     const hemisphere = new HemisphereLight(0xfff5e8, 0x8b7966, 1.05);
     const keyLight = new DirectionalLight(0xffe5c7, 2.65);
     keyLight.position.set(-3, 5, 4);
-    keyLight.castShadow = !lowPowerDevice;
-    keyLight.shadow.mapSize.set(isPhone ? 768 : 1024, isPhone ? 768 : 1024);
+    keyLight.castShadow = !isPhone;
+    keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.left = -4.5;
     keyLight.shadow.camera.right = 4.5;
     keyLight.shadow.camera.top = 4;
@@ -331,7 +342,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
         }
 
         VRMUtils.rotateVRM0(vrm);
-        const textureAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+        const textureAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), isPhone ? 4 : 8);
         const avatarTextures = new Set<Texture>();
         vrm.scene.traverse((object) => {
           if (!('material' in object)) return;
@@ -351,8 +362,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
         }
         vrm.scene.traverse((object) => {
           if (!(object instanceof Mesh)) return;
-          object.castShadow = !lowPowerDevice;
-          object.receiveShadow = !lowPowerDevice;
+          object.castShadow = !isPhone;
+          object.receiveShadow = !isPhone;
         });
         modelRoot.add(vrm.scene);
         vrm.scene.updateMatrixWorld(true);
@@ -523,7 +534,13 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking }: LiveVrmAvatarProps
       },
     );
 
+    // Cap the frame rate: 30 fps on phones halves GPU/CPU work in the
+    // Discord webview with no visible loss for this scene, and hidden
+    // tabs render nothing at all.
+    const frameIntervalMs = isPhone ? 1000 / 30 : 1000 / 60;
     renderer.setAnimationLoop((time) => {
+      if (document.visibilityState !== 'visible') return;
+      if (lastFrame && time - lastFrame < frameIntervalMs) return;
       const delta = lastFrame ? Math.min((time - lastFrame) / 1000, 0.05) : 0;
       lastFrame = time;
       elapsed += delta;
