@@ -344,6 +344,15 @@ artifacts/
         owner-learning-panel.ts — Panneau questions d'amélioration du propriétaire
         ai-*.ts                    — Mémoire, consentement, routage, recherche…
       lib/                   — Clients et utilitaires (Suno, recherche web, logger…)
+        web-search.ts          — Façade recherche web (ré-exporte les modules web-search-*)
+        web-search-shared.ts   — Types, constantes et helpers partagés de la recherche web
+        web-search-html.ts     — Parsing HTML (texte, descriptions, tableaux, dates)
+        web-search-plan.ts     — Plan de recherche par sujet et requêtes ciblées
+        web-search-quality.ts  — Score de qualité, doublons, conflits et confiance
+        web-search-fetch.ts    — Appels DuckDuckGo, lecture des pages et erreurs fournisseur
+        web-search-news.ts     — Actualités récentes vérifiées et flux RSS des éditeurs
+        web-search-service.ts  — Orchestration de la recherche web (searchWeb)
+        web-search-format.ts   — Contexte LLM, panneau des sources et réponse actualités
       routes/                — Routes Express
     tests/                   — Suites de tests ciblées (scripts test:*)
 lib/
