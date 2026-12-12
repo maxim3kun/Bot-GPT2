@@ -702,7 +702,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         const roomObstacles: RoomObstacle[] = [
           { kind: 'rect', minX: h * 0.9, maxX: h * 1.86, minZ: h * -0.78, maxZ: h * -0.26 },
           { kind: 'circle', x: h * 0.9, z: h * -0.52, radius: h * 0.3 },
-          { kind: 'rect', minX: h * -1.01, maxX: h * 0.49, minZ: h * -1.01, maxZ: h * -0.21 },
+          { kind: 'rect', minX: h * -2.2, maxX: h * -0.8, minZ: h * -0.95, maxZ: h * -0.15 },
+          { kind: 'rect', minX: h * 1.85, maxX: h * 2.75, minZ: h * -0.95, maxZ: h * -0.2 },
         ];
         const setWanderTarget = (target: { x: number; z: number; faceWindow?: boolean }) => {
           wanderTarget = target;
@@ -717,7 +718,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         if (req && req.at !== lastMoveRequestAt) {
           lastMoveRequestAt = req.at;
           setWanderTarget({
-            x: clamp(h * 0.85 + req.xRatio * h * 0.5, h * 0.38, deskPositionX),
+            x: clamp(h * 0.35 + req.xRatio * h * 1.1, h * -0.65, deskPositionX),
             z: clamp(h * (0.5 - req.yRatio * 0.55), h * -0.14, h * 0.42),
           });
         }
@@ -866,9 +867,11 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           modelRoot.position.x = pose.x * h;
           modelRoot.position.z = pose.z * h;
           modelRoot.position.y = roomFloorY + pose.y * h;
+          modelRoot.rotation.x = pose.rotX;
           modelRoot.rotation.z = pose.rotZ;
           modelRoot.rotation.y = MathUtils.damp(modelRoot.rotation.y, 0, 6, delta);
         } else {
+          modelRoot.rotation.x = 0;
           modelRoot.rotation.z = 0;
         }
         const walkCycles = roomWalkCyclesForDistance(wanderDistance, avatarHeight);
@@ -897,7 +900,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           bedroom.avatarShadow.position.x = modelRoot.position.x;
           bedroom.avatarShadow.position.z = modelRoot.position.z;
           bedroom.avatarShadow.visible = !bedPose;
-          bedroom.sleepCover.visible = sleepBlend > 0.72;
+          bedroom.sleepCover.visible = sleepBlend > 0.88;
           bedroom.updateMonitor(elapsed, playingAtDesk);
           bedroom.keyboardKeys.forEach((key, index) => {
             const restY = Number(key.userData.restY);
@@ -985,8 +988,10 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         setBonePose(
           'hips',
           0,
-          Math.sin(elapsed * 0.52) * 0.008 * idleSway * (1 - wanderBlend),
-          Math.sin(elapsed * 0.21) * 0.012 * idleSway * (1 - wanderBlend) * (1 - sleepBlend),
+          walkPose.pelvisYaw * wanderBlend
+            + Math.sin(elapsed * 0.52) * 0.008 * idleSway * (1 - wanderBlend),
+          walkPose.pelvisRoll * wanderBlend
+            + Math.sin(elapsed * 0.21) * 0.02 * idleSway * (1 - wanderBlend) * (1 - sleepBlend),
         );
         // Simple procedural walk, phase-locked to forward distance
         // travelled: modest amplitude matched to the stride so feet stay
@@ -994,12 +999,13 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         // authored clip read as a bizarre moonwalk on this rig, so it is
         // no longer used for the stroll.
         const legBlend = bedPose ? 0 : wanderBlend;
-        setBonePose('leftUpperLeg', walkPose.leftHip * legBlend + (sleeping ? 0.12 : 0), 0, 0, 42);
-        setBonePose('rightUpperLeg', walkPose.rightHip * legBlend + (sleeping ? 0.12 : 0), 0, 0, 42);
-        setBonePose('leftLowerLeg', -walkPose.leftKnee * 0.9 * legBlend + (sleeping ? -0.32 : 0), 0, 0, 42);
-        setBonePose('rightLowerLeg', -walkPose.rightKnee * 0.9 * legBlend + (sleeping ? -0.32 : 0), 0, 0, 42);
-        setBonePose('leftFoot', walkPose.leftFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0, 42);
-        setBonePose('rightFoot', walkPose.rightFoot * legBlend + (sleeping ? 0.12 : 0), 0, 0, 42);
+        const sitAmount = sleepBlend > 0.001 ? sleepPoseAt(sleepBlend).sit : 0;
+        setBonePose('leftUpperLeg', walkPose.leftHip * legBlend + sitAmount * 1.35 + sleepBlend * 0.04, 0, 0, 42);
+        setBonePose('rightUpperLeg', walkPose.rightHip * legBlend + sitAmount * 1.35 + sleepBlend * 0.04, 0, 0, 42);
+        setBonePose('leftLowerLeg', -walkPose.leftKnee * 0.9 * legBlend - sitAmount * 1.3 - sleepBlend * 0.08, 0, 0, 42);
+        setBonePose('rightLowerLeg', -walkPose.rightKnee * 0.9 * legBlend - sitAmount * 1.3 - sleepBlend * 0.08, 0, 0, 42);
+        setBonePose('leftFoot', walkPose.leftFoot * legBlend + sitAmount * 0.1 + sleepBlend * 0.18, 0, 0, 42);
+        setBonePose('rightFoot', walkPose.rightFoot * legBlend + sitAmount * 0.1 + sleepBlend * 0.18, 0, 0, 42);
         setBonePose(
           'spine',
           breath
@@ -1008,7 +1014,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           0,
           0,
         );
-        setBonePose('chest', Math.sin(elapsed * 0.9) * 0.008 * idleSway, Math.sin(elapsed * 0.3) * 0.008 * idleSway, Math.sin(elapsed * 0.4) * 0.005 * idleSway);
+        setBonePose('chest', Math.sin(elapsed * 0.9) * 0.008 * idleSway, walkPose.shoulderYaw * wanderBlend + Math.sin(elapsed * 0.3) * 0.008 * idleSway, Math.sin(elapsed * 0.4) * 0.005 * idleSway);
         // Gentle life only: no spontaneous gestures. Those read as
         // uncanny on this rig; breathing, micro-sway, blinking and a
         // slight head/gaze drift are enough.
@@ -1034,7 +1040,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             : speaking ? Math.sin(elapsed * 0.9) * speechGesture * 0.04
               : playingAtDesk ? -0.38 + Math.sin(elapsed * 7.8) * 0.012
             : checkingPlant ? -0.22 + Math.sin(elapsed * 1.1) * 0.015
-              : Math.sin(elapsed * 0.6) * 0.015 * idleSway + walkPose.leftArmSwing * wanderBlend,
+              : Math.sin(elapsed * 0.6) * 0.015 * idleSway + walkPose.leftArmSwing * wanderBlend - sleepBlend * 0.12,
           0,
           speaking ? 1.38 + speechGesture * 0.02 : stretching ? ARM_REST_Z - 0.04 + Math.sin(elapsed * 1.15) * 0.02 : playingAtDesk ? 1.32 : checkingPlant ? 1.32 : ARM_REST_Z + Math.sin(elapsed * 0.9) * 0.008 * idleSway,
         );
@@ -1044,19 +1050,19 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             : speaking ? Math.sin(elapsed * 0.9 + 1) * speechGesture * 0.04
               : playingAtDesk ? -0.38 + Math.sin(elapsed * 7.8 + 1.4) * 0.012
             : checkingPlant ? -0.18 + Math.sin(elapsed * 0.95 + 1) * 0.012
-              : Math.sin(elapsed * 0.6 + 1) * 0.015 * idleSway + walkPose.rightArmSwing * wanderBlend,
+              : Math.sin(elapsed * 0.6 + 1) * 0.015 * idleSway + walkPose.rightArmSwing * wanderBlend - sleepBlend * 0.12,
           0,
           stretching ? -(ARM_REST_Z - 0.04) - Math.sin(elapsed * 1.15) * 0.02 : playingAtDesk ? -1.32 : checkingPlant ? -1.32 : -ARM_REST_Z - Math.sin(elapsed * 0.9 + 0.6) * 0.008 * idleSway,
         );
         setBonePose(
           'leftLowerArm',
-          speaking ? -0.14 : stretching ? -0.1 : playingAtDesk ? -0.3 : checkingPlant ? -0.3 : -0.1 + Math.sin(elapsed * 0.6) * 0.01 * idleSway,
+          speaking ? -0.14 : stretching ? -0.1 : playingAtDesk ? -0.3 : checkingPlant ? -0.3 : -0.1 - walkPose.leftElbow * wanderBlend - sleepBlend * 0.22 + Math.sin(elapsed * 0.6) * 0.01 * idleSway,
           0,
           0.035,
         );
         setBonePose(
           'rightLowerArm',
-          speaking ? -0.14 : stretching ? -0.1 : playingAtDesk ? -0.3 : checkingPlant ? -0.3 : -0.1 - Math.sin(elapsed * 0.6 + 1) * 0.01 * idleSway,
+          speaking ? -0.14 : stretching ? -0.1 : playingAtDesk ? -0.3 : checkingPlant ? -0.3 : -0.1 - walkPose.rightElbow * wanderBlend - sleepBlend * 0.22 - Math.sin(elapsed * 0.6 + 1) * 0.01 * idleSway,
           0,
           -0.035,
         );

@@ -38,21 +38,26 @@ export const LIVE_BEDROOM_WINDOW_BODY_CLEARANCE_RATIO = 0.2;
 export const LIVE_BEDROOM_WINDOW_STANDOFF_RATIO = 0.35;
 export const LIVE_BEDROOM_WINDOW_APPROACH_Z_RATIO =
   LIVE_BEDROOM_WINDOW_GLASS_Z_RATIO + LIVE_BEDROOM_WINDOW_STANDOFF_RATIO;
-export const LIVE_BEDROOM_CHAIR_SEAT_HEIGHT_RATIO = 0.42;
+export const LIVE_BEDROOM_CHAIR_SEAT_HEIGHT_RATIO = 0.27;
 export const LIVE_BEDROOM_RUG_SURFACE_OFFSET_RATIO = 0.002;
-export const LIVE_BEDROOM_BED_X_RATIO =
-  LIVE_BEDROOM_DESK_X_RATIO - LIVE_BEDROOM_WINDOW_DISTANCE_RATIO - 0.82;
-export const LIVE_BEDROOM_BED_Z_RATIO = -0.61;
-// Mattress center is 0.27h with a thickness of 0.18h: its top is 0.36h.
-// The sleep root sits a body half-thickness above that so he lies ON the
-// mattress, visible, never sunk into it or the floor.
-export const LIVE_BEDROOM_BED_SURFACE_Y_RATIO = 0.36;
-export const LIVE_BEDROOM_BED_SLEEP_Y_RATIO = 0.42;
-export const LIVE_BEDROOM_BED_LENGTH_RATIO = 1.5;
-export const LIVE_BEDROOM_BED_WIDTH_RATIO = 0.7;
-export const LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO = LIVE_BEDROOM_BED_X_RATIO + 0.66;
-export const LIVE_BEDROOM_BED_APPROACH_X_RATIO = LIVE_BEDROOM_BED_X_RATIO + 0.66;
-export const LIVE_BEDROOM_BED_APPROACH_Z_RATIO = LIVE_BEDROOM_BED_Z_RATIO + 0.48;
+// Room layout (avatar-height units, back wall z=-0.92, window centred
+// x=0.56 spanning 0.12..1.00): bed against the solid left stretch of
+// back wall, window clear in the middle, desk right, bookcase far
+// right. Nothing overlaps; the front lane (z>=-0.1) stays open.
+export const LIVE_BEDROOM_WINDOW_X_RATIO = 0.56;
+export const LIVE_BEDROOM_BED_X_RATIO = -1.5;
+export const LIVE_BEDROOM_BED_Z_RATIO = -0.55;
+export const LIVE_BEDROOM_BOOKCASE_X_RATIO = 2.3;
+// Mattress top 0.26h: a real seat height, so sitting on the edge puts
+// his feet near the floor. Lying root plane sits a body half-thickness
+// above the duvet so the whole body rests ON the bed, visible.
+export const LIVE_BEDROOM_BED_SURFACE_Y_RATIO = 0.26;
+export const LIVE_BEDROOM_BED_SLEEP_Y_RATIO = 0.37;
+export const LIVE_BEDROOM_BED_LENGTH_RATIO = 1.25;
+export const LIVE_BEDROOM_BED_WIDTH_RATIO = 0.62;
+export const LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO = LIVE_BEDROOM_BED_X_RATIO + 0.5;
+export const LIVE_BEDROOM_BED_APPROACH_X_RATIO = -1.05;
+export const LIVE_BEDROOM_BED_APPROACH_Z_RATIO = 0.02;
 
 export function createLiveBedroomScene(avatarHeight: number, windowX: number): LiveBedroomScene {
   const h = Math.max(avatarHeight, 0.1);
@@ -292,7 +297,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   const floorCenterZ = wallZ + roomD / 2;
   const wallH = 3.3 * h;
   const wallT = 0.09 * h;
-  const winW = 0.88 * h;
+  const winW = 0.8 * h;
   const winH = 0.82 * h;
   // Lower the aperture into the camera's actual vertical field of view at the back wall.
   const winY = 0.84 * h;
@@ -304,7 +309,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   const deskX = LIVE_BEDROOM_DESK_X_RATIO * h;
   const walkStartX = (LIVE_BEDROOM_DESK_X_RATIO - LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO) * h;
   const walkStartZ = LIVE_BEDROOM_DESK_STAND_Z_RATIO * h;
-  const deskY = 0.48 * h;
+  const deskY = 0.44 * h;
   // Keep the desk beside and slightly behind the avatar so it never hides the body.
   const deskZ = -0.52 * h;
 
@@ -412,10 +417,10 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   const chairFabric = 0x66788a;
   makeRoundedBox('desk-chair-seat', [0.27 * h, 0.05 * h, 0.25 * h],
     [chairX, chairSeatY, chairZ], chairFabric, 0.95, 0.045 * h, fabricTexture);
-  makeCylinder('desk-chair-post', 0.035 * h, 0.045 * h, 0.2 * h,
-    [chairX, 0.3 * h, chairZ], 0x555a5d, 18);
+  makeCylinder('desk-chair-post', 0.035 * h, 0.045 * h, 0.16 * h,
+    [chairX, 0.17 * h, chairZ], 0x555a5d, 18);
   makeCylinder('desk-chair-base', 0.11 * h, 0.11 * h, 0.035 * h,
-    [chairX, 0.13 * h, chairZ], 0x555a5d, 20);
+    [chairX, 0.07 * h, chairZ], 0x555a5d, 20);
   for (let spoke = 0; spoke < 5; spoke += 1) {
     const angle = spoke * Math.PI * 2 / 5;
     const x = Math.sin(angle);
@@ -423,14 +428,14 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     const bar = makeRoundedBox(
       `desk-chair-spoke-${spoke}`,
       [0.02 * h, 0.02 * h, 0.2 * h],
-      [chairX + x * 0.085 * h, 0.13 * h, chairZ + z * 0.085 * h],
+      [chairX + x * 0.085 * h, 0.07 * h, chairZ + z * 0.085 * h],
       0x555a5d,
       0.6,
       0.01 * h,
     );
     bar.rotation.y = angle;
     makeSphere(`desk-chair-caster-${spoke}`, [0.018 * h, 0.014 * h, 0.018 * h],
-      [chairX + x * 0.18 * h, 0.05 * h, chairZ + z * 0.18 * h], 0x62696a, 0.48);
+      [chairX + x * 0.18 * h, 0.03 * h, chairZ + z * 0.18 * h], 0x62696a, 0.48);
   }
   const keyboardX = deskX - 0.22 * h;
   makeRoundedBox('keyboard-base', [0.25 * h, 0.02 * h, 0.085 * h], [keyboardX, deskY + 0.04 * h, deskZ + 0.075 * h], 0x333a3b, 0.42, 0.012 * h);
@@ -553,8 +558,8 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     plantLeaves.push(sprout);
   }
 
-  // Bookshelf and objects on the far wall, outside the walking corridor.
-  const shelfX = windowX - 1.35 * h;
+  // Bookcase on the far right of the back wall, clear of desk and bed.
+  const shelfX = LIVE_BEDROOM_BOOKCASE_X_RATIO * h;
   const shelfZ = -0.61 * h;
   makeRoundedBox('bookcase-back', [0.74 * h, 1.28 * h, 0.075 * h], [shelfX, 0.66 * h, shelfZ], 0xffffff, 0.78, 0.02 * h, woodTexture);
   for (const y of [0.06, 0.46, 0.86, 1.25]) {
@@ -572,27 +577,27 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
 
   // A proper bed: wooden frame with legs, headboard at the head end
   // (left), thick mattress, pillow under the head, folded duvet. Sized
-  // 1.5h long so the whole body lies on it with room to spare.
+  // 1.25h long so the whole body lies on it with room to spare.
   const bedX = LIVE_BEDROOM_BED_X_RATIO * h;
   const bedZ = LIVE_BEDROOM_BED_Z_RATIO * h;
   const bedL = LIVE_BEDROOM_BED_LENGTH_RATIO * h;
   const bedW = LIVE_BEDROOM_BED_WIDTH_RATIO * h;
   const frameWood = 0x6b4a33;
-  makeRoundedBox('bed-frame', [bedL, 0.14 * h, bedW], [bedX, 0.15 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
+  makeRoundedBox('bed-frame', [bedL, 0.12 * h, bedW], [bedX, 0.09 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    makeRoundedBox(`bed-leg-${sx}-${sz}`, [0.07 * h, 0.1 * h, 0.07 * h],
-      [bedX + sx * (bedL / 2 - 0.08 * h), 0.05 * h, bedZ + sz * (bedW / 2 - 0.08 * h)], frameWood, 0.8, 0.02 * h, woodTexture);
+    makeRoundedBox(`bed-leg-${sx}-${sz}`, [0.07 * h, 0.08 * h, 0.07 * h],
+      [bedX + sx * (bedL / 2 - 0.08 * h), 0.04 * h, bedZ + sz * (bedW / 2 - 0.08 * h)], frameWood, 0.8, 0.02 * h, woodTexture);
   }
-  makeRoundedBox('bed-headboard', [0.08 * h, 0.72 * h, bedW], [bedX - bedL / 2 - 0.02 * h, 0.44 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
-  makeRoundedBox('bed-footboard', [0.06 * h, 0.34 * h, bedW], [bedX + bedL / 2 + 0.01 * h, 0.26 * h, bedZ], frameWood, 0.8, 0.025 * h, woodTexture);
-  makeRoundedBox('bed-mattress', [bedL - 0.04 * h, 0.18 * h, bedW - 0.04 * h], [bedX, 0.27 * h, bedZ], 0xf3efe6, 0.98, 0.05 * h, fabricTexture);
-  makeRoundedBox('bed-pillow', [0.34 * h, 0.1 * h, 0.44 * h], [bedX - 0.26 * h, 0.4 * h, bedZ], 0xf7f3ea, 0.98, 0.045 * h, fabricTexture);
-  makeRoundedBox('bed-duvet', [0.92 * h, 0.07 * h, bedW - 0.02 * h], [bedX + 0.24 * h, 0.385 * h, bedZ], 0x7d93a8, 0.96, 0.035 * h, fabricTexture);
-  makeRoundedBox('bed-duvet-fold', [0.16 * h, 0.09 * h, bedW - 0.02 * h], [bedX - 0.18 * h, 0.4 * h, bedZ], 0x93a9bc, 0.96, 0.04 * h, fabricTexture);
+  makeRoundedBox('bed-headboard', [0.08 * h, 0.68 * h, bedW], [bedX - bedL / 2 - 0.02 * h, 0.34 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
+  makeRoundedBox('bed-footboard', [0.06 * h, 0.3 * h, bedW], [bedX + bedL / 2 + 0.01 * h, 0.18 * h, bedZ], frameWood, 0.8, 0.025 * h, woodTexture);
+  makeRoundedBox('bed-mattress', [bedL - 0.04 * h, 0.16 * h, bedW - 0.04 * h], [bedX, 0.18 * h, bedZ], 0xf3efe6, 0.98, 0.05 * h, fabricTexture);
+  makeRoundedBox('bed-pillow', [0.3 * h, 0.09 * h, 0.42 * h], [bedX - 0.34 * h, 0.285 * h, bedZ], 0xf7f3ea, 0.98, 0.045 * h, fabricTexture);
+  makeRoundedBox('bed-duvet', [0.82 * h, 0.05 * h, bedW - 0.02 * h], [bedX + 0.16 * h, 0.27 * h, bedZ], 0x7d93a8, 0.96, 0.035 * h, fabricTexture);
+  makeRoundedBox('bed-duvet-fold', [0.14 * h, 0.06 * h, bedW - 0.02 * h], [bedX - 0.22 * h, 0.285 * h, bedZ], 0x93a9bc, 0.96, 0.04 * h, fabricTexture);
   const sleepCover = makeRoundedBox(
     'sleep-duvet',
-    [0.98 * h, 0.1 * h, bedW - 0.01 * h],
-    [bedX + 0.22 * h, 0.45 * h, bedZ],
+    [0.5 * h, 0.035 * h, bedW - 0.04 * h],
+    [bedX + 0.34 * h, 0.4 * h, bedZ],
     0x7d93a8,
     0.96,
     0.045 * h,
@@ -626,7 +631,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     addBulb(lx * h, wallH - drop * h - 0.05 * h, lz * h, 0.028 * h);
   }
   // Framed night posters flanking the window wall.
-  for (const [px, py, pw, ph] of [[-1.85, 1.55, 0.5, 0.66], [2.35, 1.5, 0.44, 0.58], [2.35, 0.78, 0.44, 0.4]] as const) {
+  for (const [px, py, pw, ph] of [[-1.5, 1.62, 0.5, 0.66], [-0.28, 1.05, 0.4, 0.52], [2.3, 1.68, 0.44, 0.5]] as const) {
     makeRoundedBox(`poster-frame-${px}-${py}`, [pw * h, ph * h, 0.04 * h],
       [px * h, py * h, wallZ + 0.08 * h], 0x8a6a4e, 0.6, 0.02 * h);
     makeBox(`poster-art-${px}-${py}`, [(pw - 0.07) * h, (ph - 0.07) * h, 0.01 * h],
@@ -636,11 +641,11 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   // Textured rug under the route and a soft contact shadow that follows Maxime.
   const rugThickness = 0.018 * h;
   const rugSurfaceOffset = LIVE_BEDROOM_RUG_SURFACE_OFFSET_RATIO * h;
-  makeRoundedBox('bedroom-rug', [1.8 * h, rugThickness, 1.15 * h],
+  makeRoundedBox('bedroom-rug', [2.1 * h, rugThickness, 1.15 * h],
     [
-      (walkStartX + windowX) / 2,
+      0.35 * h,
       LIVE_BEDROOM_FLOOR_TOP_RATIO * h - rugThickness / 2 + rugSurfaceOffset,
-      (walkStartZ + LIVE_BEDROOM_WINDOW_APPROACH_Z_RATIO * h) / 2,
+      0.08 * h,
     ],
     0xffffff, 0.99, 0.018 * h, rugTexture);
   const shadowCanvas = document.createElement('canvas');

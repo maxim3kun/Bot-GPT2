@@ -95,7 +95,7 @@ const SPOTS: Record<string, { x: number; z: number; face: number }> = {
   desk: { x: 1.22, z: -0.12, face: Math.PI },
   window: { x: 0.6, z: -0.38, face: Math.PI },
   rug: { x: 0.88, z: 0.34, face: 0 },
-  bed: { x: 0.4, z: -0.13, face: -Math.PI / 2 },
+  bed: { x: -1.05, z: 0.02, face: Math.PI },
   open: { x: 0.85, z: 0.02, face: 0 },
 };
 const LANE_Z = 0.08;
@@ -153,7 +153,7 @@ export class SharedCompanion {
       mood: clampGauge(restored?.mood ?? 75),
       energy: clampGauge(restored?.energy ?? 80),
       sleeping,
-      x: sleeping ? SPOTS.bed!.x : clamp(Number(restored?.position?.x ?? SPOTS.desk!.x), -0.2, 1.6),
+      x: sleeping ? SPOTS.bed!.x : clamp(Number(restored?.position?.x ?? SPOTS.desk!.x), -1.2, 1.6),
       z: sleeping ? SPOTS.bed!.z : clamp(Number(restored?.position?.z ?? SPOTS.desk!.z), -0.5, 0.55),
       heading: Number(restored?.position?.heading ?? 0),
       speed: 0,
@@ -232,7 +232,7 @@ export class SharedCompanion {
         if (!s.sleeping) {
           // Same mapping the client used for tap-to-move, in room units.
           const target = {
-            x: clamp(0.85 + clamp(Number(input.xRatio ?? 0), -1, 1) * 0.5, 0.38, 1.22),
+            x: clamp(0.35 + clamp(Number(input.xRatio ?? 0), -1, 1) * 1.1, -0.65, 1.22),
             z: clamp(0.5 - clamp(Number(input.yRatio ?? 0.8), 0, 1) * 0.55, -0.14, 0.42),
           };
           s.path = this.planPath(target);
@@ -268,7 +268,8 @@ export class SharedCompanion {
     const obstacles = [
       { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
       { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
-      { minX: -1.01, maxX: 0.49, minZ: -1.01, maxZ: -0.21 },
+      { minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
+      { minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
     ];
     const blocked = (a: { x: number; z: number }, b: { x: number; z: number }) =>
       obstacles.some((o) => {

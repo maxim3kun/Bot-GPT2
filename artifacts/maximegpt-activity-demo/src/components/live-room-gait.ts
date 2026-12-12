@@ -12,6 +12,11 @@ export interface RoomWalkPose {
   leftArmSwing: number;
   rightArmSwing: number;
   pelvisSway: number;
+  pelvisYaw: number;
+  pelvisRoll: number;
+  shoulderYaw: number;
+  leftElbow: number;
+  rightElbow: number;
   bodyBob: number;
   torsoTwist: number;
 }
@@ -175,8 +180,8 @@ function legPoseAt(phase: number, swingStart: number): LegPose {
     const hip = Math.asin(-sinAmplitude + 2 * sinAmplitude * eased);
     return {
       hip,
-      knee: Math.sin(Math.PI * p) * 0.55,
-      foot: -hip * 0.4 + Math.sin(Math.PI * p) * 0.1,
+      knee: Math.sin(Math.PI * p) * 0.68,
+      foot: -hip * 0.45 + Math.sin(Math.PI * p) * 0.16,
     };
   }
   // Stance: foot offset decreases LINEARLY with phase, so the planted
@@ -185,7 +190,7 @@ function legPoseAt(phase: number, swingStart: number): LegPose {
   // from zero to 1.57x body speed, which is precisely the surfing look.
   const q = (local - swingFraction) / ROOM_WALK_STANCE_FRACTION;
   const hip = Math.asin(sinAmplitude - 2 * sinAmplitude * q);
-  return { hip, knee: 0.03 * Math.sin(Math.PI * q), foot: -hip * 0.55 };
+  return { hip, knee: 0.06 * Math.sin(Math.PI * q) + 0.02, foot: -hip * 0.6 };
 }
 
 export function getRoomWalkPose(seconds: number): RoomWalkPose {
@@ -194,6 +199,10 @@ export function getRoomWalkPose(seconds: number): RoomWalkPose {
   const phase = cycle / ROOM_WALK_CYCLE_SECONDS;
   const left = legPoseAt(phase, LEFT_SWING_START);
   const right = legPoseAt(phase, RIGHT_SWING_START);
+  // Human, relaxed gait: pelvis and shoulders counter-rotate, arms
+  // swing opposite their same-side leg with soft elbows, a small dip
+  // (never a lift, so planted feet stay planted) twice per cycle.
+  const swing = (left.hip - right.hip) / 2;
   return {
     leftHip: left.hip,
     rightHip: right.hip,
@@ -201,35 +210,51 @@ export function getRoomWalkPose(seconds: number): RoomWalkPose {
     rightKnee: right.knee,
     leftFoot: left.foot,
     rightFoot: right.foot,
-    leftArmSwing: -left.hip * 0.38,
-    rightArmSwing: -right.hip * 0.38,
-    // No lateral pelvis sway or vertical bob: both shift planted feet
-    // sideways/upwards and read as surfing on a flat floor.
-    pelvisSway: 0,
-    bodyBob: 0,
-    torsoTwist: (right.hip - left.hip) * 0.03,
+    leftArmSwing: -left.hip * 0.52,
+    rightArmSwing: -right.hip * 0.52,
+    pelvisSway: Math.sin(phase * TWO_PI) * 0.006,
+    pelvisYaw: swing * 0.16,
+    pelvisRoll: Math.sin(phase * TWO_PI) * 0.028,
+    shoulderYaw: -swing * 0.2,
+    leftElbow: 0.16 + Math.max(0, -left.hip) * 0.35,
+    rightElbow: 0.16 + Math.max(0, -right.hip) * 0.35,
+    bodyBob: -0.004 * (0.5 - 0.5 * Math.cos(phase * TWO_PI * 2)),
+    torsoTwist: -swing * 0.1,
   };
 }
 
 /**
- * Sleep transition keyframes (height ratios). He climbs onto the bed
- * first (lift + move over the mattress while still upright), only then
- * tips over to lie along it: the body never sweeps through the bed
- * frame, footboard or floor. Root is at the feet; lying, the body
- * extends one height toward -X, head over the pillow.
+ * Sleep transition keyframes (height ratios), played forwards to lie
+ * down and backwards to get up: stand beside the bed -> sit on the
+ * edge (hips/knees bent, feet near the floor) -> swing onto the bed
+ * and lie on his back along it, head on the pillow. Lying orientation
+ * is Euler XYZ (-pi/2, 0, pi/2): local +Y (head) points -X along the
+ * bed and local +Z (front) points +Y up, so he lies ON his back with
+ * body thickness vertical. The old rotZ-only pose laid him on his
+ * side, width vertical, sunk halfway into the mattress.
  */
-export interface SleepPose { x: number; z: number; y: number; rotZ: number }
+export interface SleepPose {
+  x: number; z: number; y: number;
+  rotX: number; rotZ: number;
+  /** 0 standing/lying straight, 1 sitting with bent hips and knees. */
+  sit: number;
+}
 const smoothstep = (t: number) => { const c = clamp(t, 0, 1); return c * c * (3 - 2 * c); };
 export function sleepPoseAt(blend: number): SleepPose {
   const t = clamp(blend, 0, 1);
-  const climb = smoothstep((t - 0.08) / 0.3);
-  const lift = smoothstep(t / 0.25);
-  const tip = smoothstep((t - 0.38) / 0.62);
+  const sit = smoothstep(t / 0.3);
+  const lie = smoothstep((t - 0.34) / 0.66);
+  // Sit spot: root (feet) in front of the bed edge; root drops so the
+  // hips land on the mattress top once the legs bend.
+  const sitX = -1.05; const sitZ = -0.14; const sitY = -0.19;
+  const lieX = -1.0; const lieZ = -0.55; const lieY = 0.37;
   return {
-    x: 0.4,
-    z: -0.13 + (-0.4 + 0.13) * climb + (-0.61 + 0.4) * tip,
-    y: 0.38 * lift + 0.04 * tip,
-    rotZ: tip * Math.PI / 2,
+    x: -1.05 + (sitX + 1.05) * sit + (lieX - sitX) * lie,
+    z: 0.02 + (sitZ - 0.02) * sit + (lieZ - sitZ) * lie,
+    y: sitY * sit + (lieY - sitY) * lie + Math.sin(lie * Math.PI) * 0.2,
+    rotX: -lie * Math.PI / 2 + 0,
+    rotZ: lie * Math.PI / 2,
+    sit: sit * (1 - lie),
   };
 }
 

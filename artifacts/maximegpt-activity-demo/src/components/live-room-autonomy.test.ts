@@ -17,6 +17,7 @@ import {
   LIVE_BEDROOM_BED_SLEEP_Y_RATIO,
   LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO,
   LIVE_BEDROOM_BED_LENGTH_RATIO,
+  LIVE_BEDROOM_BED_WIDTH_RATIO,
   LIVE_BEDROOM_BED_X_RATIO,
   LIVE_BEDROOM_CHAIR_Z_RATIO,
   LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO,
@@ -233,7 +234,7 @@ test('places the lying avatar on top of the mattress and inside its length', () 
 
   assert.ok(lyingAvatarLeft >= mattressLeft);
   assert.ok(lyingAvatarRight <= mattressRight);
-  assert.ok(Math.abs(mattressTop - 0.36 * height) < 1e-8);
+  assert.ok(Math.abs(mattressTop - 0.26 * height) < 1e-8);
   assert.ok(mattressTop > LIVE_BEDROOM_FLOOR_TOP_RATIO * height);
 });
 
@@ -395,8 +396,8 @@ test('keeps the walk cycle balanced and alternates the feet and arms', () => {
   assert.ok(Math.abs(half.leftHip - start.rightHip) < 1e-10);
   assert.ok(Math.abs(half.rightHip - start.leftHip) < 1e-10);
   assert.ok(Math.abs(quarter.leftArmSwing) <= 0.19);
-  assert.ok(Math.abs(quarter.leftKnee) <= 0.55);
-  assert.equal(start.pelvisSway, 0);
+  assert.ok(Math.abs(quarter.leftKnee) <= 0.7);
+  assert.ok(Math.abs(start.pelvisSway) <= 0.006);
   assert.ok(Math.abs(quarter.pelvisSway) <= 0.022);
 });
 
@@ -433,11 +434,12 @@ test('softens the source animation when retargeting it onto the VRM rest pose', 
 const ROOM_OBSTACLES: RoomObstacle[] = [
   { kind: 'rect', minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
   { kind: 'circle', x: 0.9, z: -0.52, radius: 0.3 },
-  { kind: 'rect', minX: -1.01, maxX: 0.49, minZ: -1.01, maxZ: -0.21 },
+  { kind: 'rect', minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
+  { kind: 'rect', minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
 ];
 const ROOM_POIS = [
   { x: 1.22, z: -0.12 }, { x: 0.6, z: -0.38 }, { x: 0.88, z: 0.34 },
-  { x: 0.4, z: -0.13 }, { x: 0.85, z: 0.02 },
+  { x: -1.05, z: 0.02 }, { x: 0.85, z: 0.02 },
 ];
 
 test('walk bob never lifts the feet off the floor', () => {
@@ -565,38 +567,55 @@ test('stance foot speed equals body speed at every instant (zero surfing)', () =
     maxHip = Math.max(maxHip, Math.abs(pose.leftHip));
     maxKnee = Math.max(maxKnee, pose.leftKnee, pose.rightKnee);
     maxArm = Math.max(maxArm, Math.abs(pose.leftArmSwing));
-    assert.equal(pose.bodyBob, 0);
-    assert.equal(pose.pelvisSway, 0);
+    assert.ok(pose.bodyBob <= 0 && pose.bodyBob >= -0.006);
+    assert.ok(Math.abs(pose.pelvisSway) <= 0.006);
+    assert.ok(Math.abs(pose.pelvisYaw) <= 0.06);
+    assert.ok(pose.pelvisYaw * pose.shoulderYaw <= 0, 'pelvis/shoulders counter-rotate');
   }
-  assert.ok(maxHip >= 0.25 && maxKnee >= 0.4 && maxArm <= 0.2);
+  assert.ok(maxHip >= 0.25 && maxKnee >= 0.4 && maxArm <= 0.22);
 });
 
-test('sleep transition climbs onto the bed before tipping over, never through it', () => {
-  let previous = sleepPoseAt(0);
-  assert.deepEqual(previous, { x: 0.4, z: -0.13, y: 0, rotZ: 0 });
+test('sleep transition sits on the bed edge, then lies on his back', () => {
+  const start = sleepPoseAt(0);
+  assert.deepEqual(start, { x: -1.05, z: 0.02, y: 0, rotX: 0, rotZ: 0, sit: 0 });
+  let sawSit = false;
   for (let i = 1; i <= 100; i += 1) {
     const pose = sleepPoseAt(i / 100);
-    assert.ok(pose.z <= previous.z + 1e-9, 'monotone toward the bed centre');
-    assert.ok(pose.y >= previous.y - 1e-9, 'never sinks');
-    assert.ok(pose.rotZ >= previous.rotZ - 1e-9, 'tips one way only');
-    // While still mostly upright he must already be lifted clear of
-    // the mattress top (0.36) before crossing over the bed (z < -0.26).
-    if (pose.z < -0.26 && pose.rotZ < 0.2) {
-      assert.ok(pose.y > 0.3, `lifted before crossing bed edge: y=${pose.y} z=${pose.z}`);
-    }
-    previous = pose;
+    if (pose.sit > 0.9) sawSit = true;
+    // Body plane never below the mattress top once lying (blend > 0.8):
+    // back at y-0.07 must clear the duvet top (~0.30).
+    if (i > 80) assert.ok(pose.y - 0.07 >= 0.29, `sunk at ${i}: y=${pose.y}`);
   }
+  assert.ok(sawSit, 'passes through a sitting pose on the edge');
+  const sitting = sleepPoseAt(0.3);
+  assert.ok(sitting.sit > 0.95 && Math.abs(sitting.rotZ) < 0.01, 'upright while sitting');
   const lying = sleepPoseAt(1);
   assert.ok(Math.abs(lying.rotZ - Math.PI / 2) < 1e-9);
+  assert.ok(Math.abs(lying.rotX + Math.PI / 2) < 1e-9, 'on his back, face up');
+  assert.equal(lying.sit, 0);
   assert.ok(lying.y > LIVE_BEDROOM_BED_SURFACE_Y_RATIO);
   const headX = lying.x - 1;
-  assert.ok(headX > -1.01 && lying.x < 0.49, 'whole body on the bed');
+  assert.ok(headX > -2.13 && lying.x < -0.87, 'whole body on the bed');
   assert.ok(Math.abs(lying.z - LIVE_BEDROOM_BED_Z_RATIO) < 1e-9, 'centred on the bed');
+});
+
+test('room layout: bed, window, desk and bookcase never overlap', () => {
+  const bed = { min: LIVE_BEDROOM_BED_X_RATIO - LIVE_BEDROOM_BED_LENGTH_RATIO / 2, max: LIVE_BEDROOM_BED_X_RATIO + LIVE_BEDROOM_BED_LENGTH_RATIO / 2 };
+  const win = { min: 0.56 - 0.4, max: 0.56 + 0.4 };
+  const desk = { min: LIVE_BEDROOM_DESK_X_RATIO - 0.39, max: LIVE_BEDROOM_DESK_X_RATIO + 0.39 };
+  const shelf = { min: 2.3 - 0.41, max: 2.3 + 0.41 };
+  const spans = [bed, win, desk, shelf].sort((a, b) => a.min - b.min);
+  for (let i = 1; i < spans.length; i += 1) {
+    assert.ok(spans[i]!.min > spans[i - 1]!.max, `overlap: ${JSON.stringify(spans)}`);
+  }
+  // Bed back edge flush with the back wall, front lane open.
+  assert.ok(Math.abs((LIVE_BEDROOM_BED_Z_RATIO - LIVE_BEDROOM_BED_WIDTH_RATIO / 2) + 0.92) < 0.07);
+  assert.ok(LIVE_BEDROOM_BED_APPROACH_Z_RATIO > LIVE_BEDROOM_BED_Z_RATIO + LIVE_BEDROOM_BED_WIDTH_RATIO / 2);
 });
 
 test('sleeping body lies on the mattress, inside the bed, above the floor', () => {
   assert.ok(LIVE_BEDROOM_BED_SLEEP_Y_RATIO > LIVE_BEDROOM_BED_SURFACE_Y_RATIO);
-  assert.ok(LIVE_BEDROOM_BED_SURFACE_Y_RATIO > 0.3);
+  assert.ok(LIVE_BEDROOM_BED_SURFACE_Y_RATIO > 0.2);
   const feetX = LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO;
   const headX = feetX - 1; // body extends one height from the root when lying
   const bedLeft = LIVE_BEDROOM_BED_X_RATIO - LIVE_BEDROOM_BED_LENGTH_RATIO / 2;

@@ -69,7 +69,7 @@ test("autonomy: a tired companion takes himself to bed and sleeps", () => {
   seen = companion.snapshot(NOON_PARIS + 120_000);
   assert.equal(seen.sleeping, true);
   assert.equal(seen.activity.kind, "sleeping");
-  assert.ok(Math.abs(seen.position.x - 0.4) < 0.1, "he is at the bed");
+  assert.ok(Math.abs(seen.position.x + 1.05) < 0.1, "he is at the bed");
 });
 
 test("autonomy: a hungry companion gets himself a snack", () => {
@@ -141,15 +141,16 @@ test("visitor sleep walks to the bed first, never sleeps mid-room", () => {
   assert.equal(asked.activity.kind, "bed");
   const later = companion.snapshot(NOON_PARIS + 120_000);
   assert.equal(later.sleeping, true);
-  assert.ok(Math.abs(later.position.x - 0.4) < 0.05);
-  assert.ok(Math.abs(later.position.z - -0.13) < 0.05);
+  assert.ok(Math.abs(later.position.x + 1.05) < 0.05);
+  assert.ok(Math.abs(later.position.z - 0.02) < 0.05);
 });
 
 test("autonomy never crosses desk, chair or bed over a long life", () => {
   const obstacles = [
     { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
     { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
-    { minX: -1.01, maxX: 0.49, minZ: -1.01, maxZ: -0.21 },
+    { minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
+    { minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
   ];
   for (const seed of [0.05, 0.3, 0.55, 0.8]) {
     let calls = 0;
@@ -166,7 +167,7 @@ test("autonomy never crosses desk, chair or bed over a long life", () => {
         assert.equal(inside, false,
           `seed ${seed} t=${seconds} inside furniture at ${seen.position.x},${seen.position.z} (${seen.activity.kind})`);
       }
-      assert.ok(seen.position.x >= -0.2 && seen.position.x <= 1.6);
+      assert.ok(seen.position.x >= -1.2 && seen.position.x <= 1.6);
       assert.ok(seen.position.z >= -0.5 && seen.position.z <= 0.55);
     }
   }
