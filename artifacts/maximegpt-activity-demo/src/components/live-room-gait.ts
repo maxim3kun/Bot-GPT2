@@ -56,10 +56,19 @@ export interface RoomWalkClip {
   tracks: readonly RoomRotationTrack[];
 }
 
-// One full Quaternius cycle (two steps) at the softened leg amplitude
-// below covers about 0.62 avatar heights; phase is distance-driven with
-// this stride so the stance foot stays planted instead of skating.
-export const ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO = 0.62;
+// One full cycle (two steps) covers about 0.52 avatar heights. The hip
+// amplitude below is matched to it: leg length ~0.48 heights, so a hip
+// swing of 0.27 rad moves each foot ~0.26 heights per step, exactly the
+// distance the body travels in that step. The previous pairing (0.11 rad
+// hips, 0.62 stride) moved the feet barely a third of the body travel,
+// which read as surfing/skating across the floor.
+export const ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO = 0.52;
+export const ROOM_WALK_HIP_AMPLITUDE = 0.27;
+// Upper-arm Z rotation from the normalized T-pose that hangs the arm
+// along the body (~8 degrees out). 1.18 left the arms ~22 degrees out
+// with palms forward: the surfer pose.
+export const ARM_REST_Z = 1.42;
+export const ARM_MAX_OUT_Z = 1.3;
 
 const TWO_PI = Math.PI * 2;
 const LEFT_SWING_START = 0.12;
@@ -159,14 +168,14 @@ export function getRoomWalkPose(seconds: number): RoomWalkPose {
   const rightLift = Math.sin(Math.PI * rightSwing);
 
   return {
-    leftHip: stride * 0.11,
-    rightHip: -stride * 0.11,
-    leftKnee: leftLift * 0.26,
-    rightKnee: rightLift * 0.26,
-    leftFoot: -leftLift * 0.055,
-    rightFoot: -rightLift * 0.055,
-    leftArmSwing: -stride * 0.09,
-    rightArmSwing: stride * 0.09,
+    leftHip: stride * ROOM_WALK_HIP_AMPLITUDE,
+    rightHip: -stride * ROOM_WALK_HIP_AMPLITUDE,
+    leftKnee: leftLift * 0.5,
+    rightKnee: rightLift * 0.5,
+    leftFoot: -leftLift * 0.12,
+    rightFoot: -rightLift * 0.12,
+    leftArmSwing: -stride * 0.16,
+    rightArmSwing: stride * 0.16,
     pelvisSway: Math.sin(phase * 2) * 0.014,
     // Dip only, never a lift: the rest pose already has straight legs, so
     // any positive bob raises both feet off the floor and reads as floating.

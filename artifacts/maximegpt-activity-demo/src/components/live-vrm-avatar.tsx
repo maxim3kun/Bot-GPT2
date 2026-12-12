@@ -69,6 +69,7 @@ import {
   roomWalkCyclesForSegmentDistance,
   roomWalkStrideLengthForSegment,
   advanceSharedWalk,
+  ARM_REST_Z,
   predictedSharedPosition,
   ROOM_WALK_CYCLE_SECONDS,
   roomRoutePointAtProgress,
@@ -489,8 +490,8 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           baseRotations.set(name, bone.rotation.clone());
           baseQuaternions.set(name, bone.quaternion.clone());
           const motionRest = bone.rotation.clone();
-          if (name === 'leftUpperArm') motionRest.z += 1.18;
-          if (name === 'rightUpperArm') motionRest.z -= 1.18;
+          if (name === 'leftUpperArm') motionRest.z += ARM_REST_Z;
+          if (name === 'rightUpperArm') motionRest.z -= ARM_REST_Z;
           if (name === 'leftLowerArm') motionRest.z -= 0.04;
           if (name === 'rightLowerArm') motionRest.z += 0.04;
           motionRestQuaternions.set(name, new Quaternion().setFromEuler(motionRest));
@@ -810,7 +811,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             wanderSpeed = MathUtils.damp(wanderSpeed, 0, 4, delta);
           }
         }
-        wanderBlend = MathUtils.damp(wanderBlend, wanderWalking ? 1 : 0, 3, delta);
+        wanderBlend = MathUtils.damp(wanderBlend, wanderWalking ? 1 : 0, wanderWalking ? 7 : 3.5, delta);
         const moving = wanderWalking;
         modelRoot.position.y = roomFloorY;
         const routeProgress = roomRouteMotion.update(
@@ -1013,7 +1014,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             : checkingPlant ? -0.22 + Math.sin(elapsed * 1.1) * 0.015
               : Math.sin(elapsed * 0.6) * 0.015 * idleSway + walkPose.leftArmSwing * wanderBlend,
           0,
-          speaking ? 1.14 + speechGesture * 0.03 : stretching ? 2.24 + Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? 0.82 : checkingPlant ? 0.94 : 1.18 + Math.sin(elapsed * 0.9) * 0.008 * idleSway,
+          speaking ? 1.34 + speechGesture * 0.02 : stretching ? ARM_REST_Z - 0.06 + Math.sin(elapsed * 1.15) * 0.03 : playingAtDesk ? 1.2 : checkingPlant ? 1.16 : ARM_REST_Z + Math.sin(elapsed * 0.9) * 0.008 * idleSway,
         );
         setBonePose(
           'rightUpperArm',
@@ -1023,17 +1024,17 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
             : checkingPlant ? -0.18 + Math.sin(elapsed * 0.95 + 1) * 0.012
               : Math.sin(elapsed * 0.6 + 1) * 0.015 * idleSway + walkPose.rightArmSwing * wanderBlend,
           0,
-          stretching ? -2.24 - Math.sin(elapsed * 1.15) * 0.08 : playingAtDesk ? -0.82 : checkingPlant ? -1.0 : -1.18 - Math.sin(elapsed * 0.9 + 0.6) * 0.008 * idleSway,
+          stretching ? -(ARM_REST_Z - 0.06) - Math.sin(elapsed * 1.15) * 0.03 : playingAtDesk ? -1.2 : checkingPlant ? -1.16 : -ARM_REST_Z - Math.sin(elapsed * 0.9 + 0.6) * 0.008 * idleSway,
         );
         setBonePose(
           'leftLowerArm',
-          speaking ? -0.18 : stretching ? -0.48 : playingAtDesk ? -0.25 : checkingPlant ? -0.38 : -0.16 + Math.sin(elapsed * 0.6) * 0.01 * idleSway,
+          speaking ? -0.14 : stretching ? -0.1 : playingAtDesk ? -0.3 : checkingPlant ? -0.3 : -0.1 + Math.sin(elapsed * 0.6) * 0.01 * idleSway,
           0,
           0.035,
         );
         setBonePose(
           'rightLowerArm',
-          speaking ? -0.18 : stretching ? -0.48 : playingAtDesk ? -0.25 : checkingPlant ? -0.3 : -0.16 - Math.sin(elapsed * 0.6 + 1) * 0.01 * idleSway,
+          speaking ? -0.14 : stretching ? -0.1 : playingAtDesk ? -0.3 : checkingPlant ? -0.3 : -0.1 - Math.sin(elapsed * 0.6 + 1) * 0.01 * idleSway,
           0,
           -0.035,
         );

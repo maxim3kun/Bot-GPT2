@@ -47,6 +47,9 @@ import {
   roomSegmentBlocked,
   routeProgressFromPosition,
   advanceSharedWalk,
+  ARM_REST_Z,
+  ARM_MAX_OUT_Z,
+  ROOM_WALK_HIP_AMPLITUDE,
   predictedSharedPosition,
   type RoomObstacle,
 } from './live-room-gait.ts';
@@ -384,7 +387,7 @@ test('keeps the walk cycle balanced and alternates the feet and arms', () => {
   assert.ok(Math.abs(half.leftHip + start.leftHip) < 1e-10);
   assert.ok(Math.abs(half.leftArmSwing + start.leftArmSwing) < 1e-10);
   assert.ok(Math.abs(quarter.leftArmSwing) <= 0.19);
-  assert.ok(Math.abs(quarter.leftKnee) <= 0.32);
+  assert.ok(Math.abs(quarter.leftKnee) <= 0.55);
   assert.equal(start.pelvisSway, 0);
   assert.ok(Math.abs(quarter.pelvisSway) <= 0.022);
 });
@@ -510,4 +513,31 @@ test('shared prediction never overshoots the waypoint', () => {
   assert.ok(predicted.z <= 0.3 + 1e-9, `predicted z=${predicted.z}`);
   const free = predictedSharedPosition({ x: 0, z: 0 }, { x: 0.26, z: 0 }, null, 1);
   assert.ok(Math.abs(free.x - 0.26) < 1e-9);
+});
+
+test('arms hang along the body, never in the surfer pose', () => {
+  // From the normalized T-pose, pi/2 hangs the arm straight down.
+  assert.ok(Math.PI / 2 - ARM_REST_Z < 0.17, 'rest arms within ~10 degrees of the body');
+  assert.ok(ARM_MAX_OUT_Z >= 1.3);
+});
+
+test('hip swing moves each foot as far as the body travels per step (no surfing)', () => {
+  const legLengthRatio = 0.48; // hip-to-floor, in avatar heights
+  const footTravelPerStep = 2 * legLengthRatio * Math.sin(ROOM_WALK_HIP_AMPLITUDE);
+  const bodyTravelPerStep = ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO / 2;
+  assert.ok(
+    Math.abs(footTravelPerStep - bodyTravelPerStep) / bodyTravelPerStep < 0.12,
+    `foot ${footTravelPerStep} vs body ${bodyTravelPerStep}`,
+  );
+  // Legs visibly alternate and knees bend during the cycle.
+  let maxHip = 0; let maxKnee = 0; let maxArm = 0;
+  for (let i = 0; i <= 100; i += 1) {
+    const pose = getRoomWalkPose((i / 100) * ROOM_WALK_CYCLE_SECONDS);
+    maxHip = Math.max(maxHip, Math.abs(pose.leftHip));
+    maxKnee = Math.max(maxKnee, pose.leftKnee, pose.rightKnee);
+    maxArm = Math.max(maxArm, Math.abs(pose.leftArmSwing));
+    assert.ok(Math.sign(pose.leftHip) === -Math.sign(pose.rightHip) || pose.leftHip === 0);
+    assert.ok(pose.bodyBob <= 0);
+  }
+  assert.ok(maxHip >= 0.25 && maxKnee >= 0.4 && maxArm <= 0.2);
 });
