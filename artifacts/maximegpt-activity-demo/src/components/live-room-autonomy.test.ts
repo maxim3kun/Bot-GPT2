@@ -55,6 +55,9 @@ import {
   ARM_MAX_OUT_Z,
   ROOM_WALK_HIP_AMPLITUDE,
   predictedSharedPosition,
+  sleepPoseAt,
+  ROOM_WALK_LEG_LENGTH_RATIO,
+  ROOM_WALK_STANCE_FRACTION,
   type RoomObstacle,
 } from './live-room-gait.ts';
 
@@ -385,11 +388,12 @@ test('keeps the walk cycle balanced and alternates the feet and arms', () => {
   const quarter = getRoomWalkPose(ROOM_WALK_CYCLE_SECONDS / 4);
   const half = getRoomWalkPose(ROOM_WALK_CYCLE_SECONDS / 2);
 
-  assert.ok(Math.abs(start.leftHip + start.rightHip) < 1e-10);
-  assert.ok(Math.abs(quarter.leftHip + quarter.rightHip) < 1e-10);
-  assert.ok(Math.abs(quarter.leftArmSwing + quarter.rightArmSwing) < 1e-10);
-  assert.ok(Math.abs(half.leftHip + start.leftHip) < 1e-10);
-  assert.ok(Math.abs(half.leftArmSwing + start.leftArmSwing) < 1e-10);
+  // Legs are half a cycle apart; during double support both feet are
+  // planted so hips need not cancel exactly, but they must oppose.
+  assert.ok(start.leftHip * start.rightHip <= 0);
+  assert.ok(quarter.leftHip * quarter.rightHip <= 0);
+  assert.ok(Math.abs(half.leftHip - start.rightHip) < 1e-10);
+  assert.ok(Math.abs(half.rightHip - start.leftHip) < 1e-10);
   assert.ok(Math.abs(quarter.leftArmSwing) <= 0.19);
   assert.ok(Math.abs(quarter.leftKnee) <= 0.55);
   assert.equal(start.pelvisSway, 0);
@@ -525,25 +529,69 @@ test('arms hang along the body, never in the surfer pose', () => {
   assert.ok(ARM_MAX_OUT_Z >= 1.3);
 });
 
-test('hip swing moves each foot as far as the body travels per step (no surfing)', () => {
-  const legLengthRatio = 0.48; // hip-to-floor, in avatar heights
-  const footTravelPerStep = 2 * legLengthRatio * Math.sin(ROOM_WALK_HIP_AMPLITUDE);
-  const bodyTravelPerStep = ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO / 2;
-  assert.ok(
-    Math.abs(footTravelPerStep - bodyTravelPerStep) / bodyTravelPerStep < 0.12,
-    `foot ${footTravelPerStep} vs body ${bodyTravelPerStep}`,
-  );
-  // Legs visibly alternate and knees bend during the cycle.
+test('stance foot speed equals body speed at every instant (zero surfing)', () => {
+  // Body speed in heights per cycle; stance foot offset derivative must
+  // match it throughout stance, not just on average. A sinusoidal hip
+  // fails this by up to 57%.
+  const bodyPerCycle = ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO;
+  let stanceSamples = 0;
+  for (let i = 0; i < 2000; i += 1) {
+    const phase = i / 2000;
+    const eps = 0.0005;
+    const a = getRoomWalkPose(phase * ROOM_WALK_CYCLE_SECONDS);
+    const b = getRoomWalkPose((phase + eps) * ROOM_WALK_CYCLE_SECONDS);
+    for (const side of ['left', 'right'] as const) {
+      const footPhase = getRoomWalkFootPhase(phase);
+      const inStance = side === 'left' ? footPhase.leftStance : footPhase.rightStance;
+      if (!inStance) continue;
+      const hipA = side === 'left' ? a.leftHip : a.rightHip;
+      const hipB = side === 'left' ? b.leftHip : b.rightHip;
+      // Skip the stance/swing boundary sample.
+      if (Math.abs(hipB - hipA) > 0.01) continue;
+      const footSpeedPerCycle = -(Math.sin(hipB) - Math.sin(hipA))
+        * ROOM_WALK_LEG_LENGTH_RATIO / eps;
+      assert.ok(
+        Math.abs(footSpeedPerCycle - bodyPerCycle) / bodyPerCycle < 0.03,
+        `${side} stance foot speed ${footSpeedPerCycle} vs body ${bodyPerCycle} at phase ${phase}`,
+      );
+      stanceSamples += 1;
+    }
+  }
+  assert.ok(stanceSamples > 1500, `sampled stance ${stanceSamples}`);
+  assert.ok(ROOM_WALK_STANCE_FRACTION > 0.55 && ROOM_WALK_STANCE_FRACTION < 0.7);
   let maxHip = 0; let maxKnee = 0; let maxArm = 0;
   for (let i = 0; i <= 100; i += 1) {
     const pose = getRoomWalkPose((i / 100) * ROOM_WALK_CYCLE_SECONDS);
     maxHip = Math.max(maxHip, Math.abs(pose.leftHip));
     maxKnee = Math.max(maxKnee, pose.leftKnee, pose.rightKnee);
     maxArm = Math.max(maxArm, Math.abs(pose.leftArmSwing));
-    assert.ok(Math.sign(pose.leftHip) === -Math.sign(pose.rightHip) || pose.leftHip === 0);
-    assert.ok(pose.bodyBob <= 0);
+    assert.equal(pose.bodyBob, 0);
+    assert.equal(pose.pelvisSway, 0);
   }
   assert.ok(maxHip >= 0.25 && maxKnee >= 0.4 && maxArm <= 0.2);
+});
+
+test('sleep transition climbs onto the bed before tipping over, never through it', () => {
+  let previous = sleepPoseAt(0);
+  assert.deepEqual(previous, { x: 0.4, z: -0.13, y: 0, rotZ: 0 });
+  for (let i = 1; i <= 100; i += 1) {
+    const pose = sleepPoseAt(i / 100);
+    assert.ok(pose.z <= previous.z + 1e-9, 'monotone toward the bed centre');
+    assert.ok(pose.y >= previous.y - 1e-9, 'never sinks');
+    assert.ok(pose.rotZ >= previous.rotZ - 1e-9, 'tips one way only');
+    // While still mostly upright he must already be lifted clear of
+    // the mattress top (0.36) before crossing over the bed (z < -0.26).
+    if (pose.z < -0.26 && pose.rotZ < 0.2) {
+      assert.ok(pose.y > 0.3, `lifted before crossing bed edge: y=${pose.y} z=${pose.z}`);
+    }
+    previous = pose;
+  }
+  const lying = sleepPoseAt(1);
+  assert.ok(Math.abs(lying.rotZ - Math.PI / 2) < 1e-9);
+  assert.ok(lying.y > LIVE_BEDROOM_BED_SURFACE_Y_RATIO);
+  const headX = lying.x - 1;
+  assert.ok(headX > -1.01 && lying.x < 0.49, 'whole body on the bed');
+  assert.ok(Math.abs(lying.z - LIVE_BEDROOM_BED_Z_RATIO) < 1e-9, 'centred on the bed');
 });
 
 test('sleeping body lies on the mattress, inside the bed, above the floor', () => {

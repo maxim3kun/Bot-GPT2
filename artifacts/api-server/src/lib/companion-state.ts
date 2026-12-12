@@ -66,6 +66,7 @@ interface CompanionInternal {
   x: number;
   z: number;
   heading: number;
+  speed: number;
   vx: number;
   vz: number;
   path: { x: number; z: number }[];
@@ -73,6 +74,7 @@ interface CompanionInternal {
   activityUntil: number;
   faceHeading: number | null;
   pendingDurationMs?: number;
+  pendingSleepMs?: number;
   pausedUntil: number;
   wakeCooldownUntil: number;
   lastAction: CompanionLastAction | null;
@@ -151,9 +153,10 @@ export class SharedCompanion {
       mood: clampGauge(restored?.mood ?? 75),
       energy: clampGauge(restored?.energy ?? 80),
       sleeping,
-      x: clamp(Number(restored?.position?.x ?? SPOTS.desk!.x), -0.2, 1.6),
-      z: clamp(Number(restored?.position?.z ?? SPOTS.desk!.z), -0.5, 0.55),
+      x: sleeping ? SPOTS.bed!.x : clamp(Number(restored?.position?.x ?? SPOTS.desk!.x), -0.2, 1.6),
+      z: sleeping ? SPOTS.bed!.z : clamp(Number(restored?.position?.z ?? SPOTS.desk!.z), -0.5, 0.55),
       heading: Number(restored?.position?.heading ?? 0),
+      speed: 0,
       vx: 0,
       vz: 0,
       path: [],
@@ -212,14 +215,18 @@ export class SharedCompanion {
         s.mood = clampGauge(s.mood + 8);
         break;
       case "sleep":
-        s.sleeping = true;
-        s.activity = "sleeping";
-        s.activityUntil = now + 3 * 3_600_000;
+        // Walk to the bed first; sleeping only starts once he is there
+        // (arrive() + step()), so he never lies down mid-room or sweeps
+        // through the bed frame on the client.
+        if (!s.sleeping) { s.pendingSleepMs = 3 * 3_600_000; this.goTo("bed", "bed", now, 20_000); }
         break;
       case "wake":
-        s.sleeping = false;
-        s.activity = "waking";
-        s.activityUntil = now + 4_000;
+        if (s.sleeping) {
+          s.sleeping = false;
+          s.activity = "waking";
+          s.activityUntil = now + 4_000;
+          s.faceHeading = 0;
+        }
         break;
       case "move": {
         if (!s.sleeping) {
@@ -255,12 +262,35 @@ export class SharedCompanion {
 
   private planPath(target: { x: number; z: number }): { x: number; z: number }[] {
     const s = this.state;
-    // Furniture sits at z < -0.2; detour via the open front lane whenever
-    // either endpoint is behind it, exactly like the client used to.
-    if (s.z < -0.18 || target.z < -0.18) {
-      return [{ x: s.x, z: LANE_Z }, { x: target.x, z: LANE_Z }, target];
-    }
-    return [target];
+    // Furniture footprints expanded by body radius, mirroring the 3D
+    // room: desk, chair with casters, bed. Any segment crossing one is
+    // rerouted via the open front lane, clear of all three.
+    const obstacles = [
+      { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
+      { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
+      { minX: -1.01, maxX: 0.49, minZ: -1.01, maxZ: -0.21 },
+    ];
+    const blocked = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+      obstacles.some((o) => {
+        // Sample the segment finely; room scale makes this exact enough
+        // and impossible to get wrong at corners.
+        const steps = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.02));
+        for (let i = 0; i <= steps; i += 1) {
+          const x = a.x + (b.x - a.x) * (i / steps);
+          const z = a.z + (b.z - a.z) * (i / steps);
+          if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ) return true;
+        }
+        return false;
+      });
+    const from = { x: s.x, z: s.z };
+    if (!blocked(from, target)) return [target];
+    const laneStart = { x: s.x, z: LANE_Z };
+    const laneEnd = { x: target.x, z: LANE_Z };
+    const path: { x: number; z: number }[] = [];
+    if (Math.abs(s.z - LANE_Z) > 0.01) path.push(laneStart);
+    if (Math.abs(target.x - s.x) > 0.01) path.push(laneEnd);
+    path.push(target);
+    return path;
   }
 
   private goTo(kind: CompanionActivityKind, spotName: string, now: number, durationMs: number): void {
@@ -332,7 +362,7 @@ export class SharedCompanion {
       s.vz = 0;
       const hour = parisHourAt(now);
       const morning = hour >= 7 && hour < 23;
-      if (now >= s.activityUntil && (s.energy >= 94 || (morning && s.energy >= 60))) {
+      if (now >= s.activityUntil && (morning ? s.energy >= 60 : s.energy >= 99)) {
         s.sleeping = false;
         s.activity = "waking";
         s.activityUntil = now + 4_000;
@@ -347,16 +377,19 @@ export class SharedCompanion {
       return;
     }
 
-    // Walk toward the next waypoint, turning smoothly first: speed fades
-    // out while he is not facing the way, so he never moonwalks sideways
-    // or backwards through a turn.
+    // Walk toward the next waypoint strictly along the facing
+    // direction, with acceleration/deceleration ramps. Moving toward
+    // the waypoint while still turning (the old code) made the body
+    // slide sideways relative to the legs: the surfing look. Reported
+    // velocity is the real velocity, so client extrapolation matches.
     if (s.path.length > 0) {
       const waypoint = s.path[0]!;
       const dx = waypoint.x - s.x;
       const dz = waypoint.z - s.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 0.025) {
+      if (dist < 0.045) {
         s.path.shift();
+        s.speed = 0;
         s.vx = 0;
         s.vz = 0;
         if (s.path.length === 0) this.arrive(now);
@@ -365,15 +398,20 @@ export class SharedCompanion {
       const desired = Math.atan2(dx, dz);
       const turn = clamp(angleDelta(desired, s.heading), -TURN_RATE * dt, TURN_RATE * dt);
       s.heading += turn;
-      const alignment = Math.max(0, Math.cos(angleDelta(desired, s.heading)));
-      const speed = STROLL_SPEED * alignment * clamp(dist / 0.18, 0.35, 1);
-      const travel = Math.min(dist, speed * dt);
-      s.vx = Math.sin(s.heading) * speed;
-      s.vz = Math.cos(s.heading) * speed;
-      s.x += (dx / dist) * travel;
-      s.z += (dz / dist) * travel;
+      const alignment = Math.cos(angleDelta(desired, s.heading));
+      const desiredSpeed = alignment < 0.35
+        ? 0
+        : STROLL_SPEED * alignment * clamp(dist / 0.22, 0.3, 1);
+      const accel = 0.4; // heights/s^2: gentle start and stop
+      s.speed += clamp(desiredSpeed - s.speed, -accel * dt, accel * dt);
+      const travel = Math.min(dist, s.speed * dt);
+      s.x += Math.sin(s.heading) * travel;
+      s.z += Math.cos(s.heading) * travel;
+      s.vx = Math.sin(s.heading) * s.speed;
+      s.vz = Math.cos(s.heading) * s.speed;
       return;
     }
+    s.speed = 0;
     s.vx = 0;
     s.vz = 0;
 
@@ -411,7 +449,8 @@ export class SharedCompanion {
         s.sleeping = true;
         s.activity = "sleeping";
         // Sleep at least a while; morning/energy rules above wake him.
-        s.activityUntil = now + 20 * 60_000;
+        s.activityUntil = now + (s.pendingSleepMs ?? 20 * 60_000);
+        s.pendingSleepMs = undefined;
       } else {
         this.chooseActivity(now);
       }

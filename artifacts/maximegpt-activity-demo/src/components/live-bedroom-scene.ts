@@ -586,7 +586,7 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
   makeRoundedBox('bed-headboard', [0.08 * h, 0.72 * h, bedW], [bedX - bedL / 2 - 0.02 * h, 0.44 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
   makeRoundedBox('bed-footboard', [0.06 * h, 0.34 * h, bedW], [bedX + bedL / 2 + 0.01 * h, 0.26 * h, bedZ], frameWood, 0.8, 0.025 * h, woodTexture);
   makeRoundedBox('bed-mattress', [bedL - 0.04 * h, 0.18 * h, bedW - 0.04 * h], [bedX, 0.27 * h, bedZ], 0xf3efe6, 0.98, 0.05 * h, fabricTexture);
-  makeRoundedBox('bed-pillow', [0.34 * h, 0.1 * h, 0.44 * h], [bedX - 0.52 * h, 0.4 * h, bedZ], 0xf7f3ea, 0.98, 0.045 * h, fabricTexture);
+  makeRoundedBox('bed-pillow', [0.34 * h, 0.1 * h, 0.44 * h], [bedX - 0.26 * h, 0.4 * h, bedZ], 0xf7f3ea, 0.98, 0.045 * h, fabricTexture);
   makeRoundedBox('bed-duvet', [0.92 * h, 0.07 * h, bedW - 0.02 * h], [bedX + 0.24 * h, 0.385 * h, bedZ], 0x7d93a8, 0.96, 0.035 * h, fabricTexture);
   makeRoundedBox('bed-duvet-fold', [0.16 * h, 0.09 * h, bedW - 0.02 * h], [bedX - 0.18 * h, 0.4 * h, bedZ], 0x93a9bc, 0.96, 0.04 * h, fabricTexture);
   const sleepCover = makeRoundedBox(

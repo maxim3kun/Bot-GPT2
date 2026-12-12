@@ -56,14 +56,19 @@ export interface RoomWalkClip {
   tracks: readonly RoomRotationTrack[];
 }
 
-// One full cycle (two steps) covers about 0.52 avatar heights. The hip
-// amplitude below is matched to it: leg length ~0.48 heights, so a hip
-// swing of 0.27 rad moves each foot ~0.26 heights per step, exactly the
-// distance the body travels in that step. The previous pairing (0.11 rad
-// hips, 0.62 stride) moved the feet barely a third of the body travel,
-// which read as surfing/skating across the floor.
-export const ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO = 0.52;
-export const ROOM_WALK_HIP_AMPLITUDE = 0.27;
+// One full cycle (two steps) covers 0.46 avatar heights. During stance
+// (62% of the cycle) the foot must travel backwards relative to the body
+// at exactly body speed, otherwise it visibly surfs/skates. With leg
+// length ~0.48 heights, stance foot travel is 2*L*sin(hipAmplitude), and
+// body travel during stance is stride*0.62; equating them gives
+// sin(hipAmplitude) = 0.46*0.62/(2*0.48) ~= 0.297.
+export const ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO = 0.46;
+export const ROOM_WALK_LEG_LENGTH_RATIO = 0.48;
+export const ROOM_WALK_STANCE_FRACTION = 0.62;
+export const ROOM_WALK_HIP_AMPLITUDE = Math.asin(
+  (ROOM_WALK_CYCLE_STRIDE_HEIGHT_RATIO * ROOM_WALK_STANCE_FRACTION)
+    / (2 * ROOM_WALK_LEG_LENGTH_RATIO),
+);
 // Upper-arm Z rotation from the normalized T-pose that hangs the arm
 // along the body (~8 degrees out). 1.18 left the arms ~22 degrees out
 // with palms forward: the surfer pose.
@@ -156,31 +161,75 @@ export function roomWalkCyclesForSegmentDistance(
  * Phase is driven by route distance, not wall-clock time, so the steps stay
  * coupled to the character's movement through the room.
  */
+interface LegPose { hip: number; knee: number; foot: number }
+
+function legPoseAt(phase: number, swingStart: number): LegPose {
+  const swingFraction = 1 - ROOM_WALK_STANCE_FRACTION;
+  const local = (((phase - swingStart) % 1) + 1) % 1;
+  const sinAmplitude = Math.sin(ROOM_WALK_HIP_AMPLITUDE);
+  if (local < swingFraction) {
+    // Swing: foot leaves behind the body and lands ahead. Smoothstep in
+    // foot-offset space, knee lifts the foot clear of the floor.
+    const p = local / swingFraction;
+    const eased = p * p * (3 - 2 * p);
+    const hip = Math.asin(-sinAmplitude + 2 * sinAmplitude * eased);
+    return {
+      hip,
+      knee: Math.sin(Math.PI * p) * 0.55,
+      foot: -hip * 0.4 + Math.sin(Math.PI * p) * 0.1,
+    };
+  }
+  // Stance: foot offset decreases LINEARLY with phase, so the planted
+  // foot moves backwards relative to the body at exactly body speed.
+  // A sinusoidal hip (the previous gait) makes stance foot speed vary
+  // from zero to 1.57x body speed, which is precisely the surfing look.
+  const q = (local - swingFraction) / ROOM_WALK_STANCE_FRACTION;
+  const hip = Math.asin(sinAmplitude - 2 * sinAmplitude * q);
+  return { hip, knee: 0.03 * Math.sin(Math.PI * q), foot: -hip * 0.55 };
+}
+
 export function getRoomWalkPose(seconds: number): RoomWalkPose {
   const cycle = ((seconds % ROOM_WALK_CYCLE_SECONDS) + ROOM_WALK_CYCLE_SECONDS)
     % ROOM_WALK_CYCLE_SECONDS;
-  const phase = TWO_PI * cycle / ROOM_WALK_CYCLE_SECONDS;
-  const stride = Math.sin(phase);
-  const gaitPhase = cycle / ROOM_WALK_CYCLE_SECONDS;
-  const leftSwing = swingProgress(gaitPhase, LEFT_SWING_START, LEFT_SWING_END);
-  const rightSwing = swingProgress(gaitPhase, RIGHT_SWING_START, RIGHT_SWING_END);
-  const leftLift = Math.sin(Math.PI * leftSwing);
-  const rightLift = Math.sin(Math.PI * rightSwing);
-
+  const phase = cycle / ROOM_WALK_CYCLE_SECONDS;
+  const left = legPoseAt(phase, LEFT_SWING_START);
+  const right = legPoseAt(phase, RIGHT_SWING_START);
   return {
-    leftHip: stride * ROOM_WALK_HIP_AMPLITUDE,
-    rightHip: -stride * ROOM_WALK_HIP_AMPLITUDE,
-    leftKnee: leftLift * 0.5,
-    rightKnee: rightLift * 0.5,
-    leftFoot: -leftLift * 0.12,
-    rightFoot: -rightLift * 0.12,
-    leftArmSwing: -stride * 0.16,
-    rightArmSwing: stride * 0.16,
-    pelvisSway: Math.sin(phase * 2) * 0.014,
-    // Dip only, never a lift: the rest pose already has straight legs, so
-    // any positive bob raises both feet off the floor and reads as floating.
-    bodyBob: -(1 - Math.cos(phase * 2)) * 0.0025,
-    torsoTwist: -stride * 0.024,
+    leftHip: left.hip,
+    rightHip: right.hip,
+    leftKnee: left.knee,
+    rightKnee: right.knee,
+    leftFoot: left.foot,
+    rightFoot: right.foot,
+    leftArmSwing: -left.hip * 0.38,
+    rightArmSwing: -right.hip * 0.38,
+    // No lateral pelvis sway or vertical bob: both shift planted feet
+    // sideways/upwards and read as surfing on a flat floor.
+    pelvisSway: 0,
+    bodyBob: 0,
+    torsoTwist: (right.hip - left.hip) * 0.03,
+  };
+}
+
+/**
+ * Sleep transition keyframes (height ratios). He climbs onto the bed
+ * first (lift + move over the mattress while still upright), only then
+ * tips over to lie along it: the body never sweeps through the bed
+ * frame, footboard or floor. Root is at the feet; lying, the body
+ * extends one height toward -X, head over the pillow.
+ */
+export interface SleepPose { x: number; z: number; y: number; rotZ: number }
+const smoothstep = (t: number) => { const c = clamp(t, 0, 1); return c * c * (3 - 2 * c); };
+export function sleepPoseAt(blend: number): SleepPose {
+  const t = clamp(blend, 0, 1);
+  const climb = smoothstep((t - 0.08) / 0.3);
+  const lift = smoothstep(t / 0.25);
+  const tip = smoothstep((t - 0.38) / 0.62);
+  return {
+    x: 0.4,
+    z: -0.13 + (-0.4 + 0.13) * climb + (-0.61 + 0.4) * tip,
+    y: 0.38 * lift + 0.04 * tip,
+    rotZ: tip * Math.PI / 2,
   };
 }
 

@@ -133,3 +133,41 @@ test("autonomy: velocity always points where he faces, never backwards", () => {
     previous = seen;
   }
 });
+
+test("visitor sleep walks to the bed first, never sleeps mid-room", () => {
+  const companion = new SharedCompanion({ now: NOON_PARIS, random: () => 0.5 });
+  const asked = companion.act("sleep", {}, NOON_PARIS);
+  assert.equal(asked.sleeping, false, "not asleep where he stood");
+  assert.equal(asked.activity.kind, "bed");
+  const later = companion.snapshot(NOON_PARIS + 120_000);
+  assert.equal(later.sleeping, true);
+  assert.ok(Math.abs(later.position.x - 0.4) < 0.05);
+  assert.ok(Math.abs(later.position.z - -0.13) < 0.05);
+});
+
+test("autonomy never crosses desk, chair or bed over a long life", () => {
+  const obstacles = [
+    { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
+    { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
+    { minX: -1.01, maxX: 0.49, minZ: -1.01, maxZ: -0.21 },
+  ];
+  for (const seed of [0.05, 0.3, 0.55, 0.8]) {
+    let calls = 0;
+    const companion = new SharedCompanion({
+      now: NOON_PARIS,
+      random: () => { calls += 1; return (seed + calls * 0.37) % 1; },
+      restored: { energy: 90, fullness: 80, mood: 80 },
+    });
+    for (let seconds = 0; seconds <= 1800; seconds += 1) {
+      const seen = companion.snapshot(NOON_PARIS + seconds * 1000);
+      for (const o of obstacles) {
+        const inside = seen.position.x > o.minX && seen.position.x < o.maxX
+          && seen.position.z > o.minZ && seen.position.z < o.maxZ;
+        assert.equal(inside, false,
+          `seed ${seed} t=${seconds} inside furniture at ${seen.position.x},${seen.position.z} (${seen.activity.kind})`);
+      }
+      assert.ok(seen.position.x >= -0.2 && seen.position.x <= 1.6);
+      assert.ok(seen.position.z >= -0.5 && seen.position.z <= 0.55);
+    }
+  }
+});
