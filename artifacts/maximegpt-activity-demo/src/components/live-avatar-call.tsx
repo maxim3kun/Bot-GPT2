@@ -1,11 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Apple,
   CakeSlice,
+  Check,
   CircleHelp,
   Gamepad2,
   Hand,
+  Gift,
   Heart,
+  MessageCircle,
+  Send,
+  Star,
   LoaderCircle,
   Mic,
   MicOff,
@@ -100,11 +105,21 @@ interface SharedCompanionResponse extends CompanionState {
     vx?: number; vz?: number; waypoint?: { x: number; z: number } | null;
   };
   activity?: { kind: string; travelling: boolean; thoughtFr: string; thoughtEn: string };
-  lastAction: { kind: ReactionKind | 'move'; food?: string; id: string; at: number; seq: number } | null;
+  lastAction: { kind: ReactionKind | 'move'; food?: string; gift?: GiftKind; name?: string; id: string; at: number; seq: number } | null;
+  journal?: { at: number; fr: string; en: string }[];
+  chat?: { id: string; name: string; text: string; at: number }[];
+  gifts?: Record<GiftKind, number>;
   seq: number;
 }
 
-type ReactionKind = 'feed' | 'pet' | 'play' | 'compliment' | 'sleep' | 'wake';
+type ReactionKind = 'feed' | 'pet' | 'play' | 'compliment' | 'sleep' | 'wake' | 'gift' | 'chat';
+type GiftKind = 'heart' | 'star' | 'cookie' | 'flower';
+const GIFTS: { id: GiftKind; emoji: string; fr: string; en: string }[] = [
+  { id: 'heart', emoji: '💛', fr: 'Cœur', en: 'Heart' },
+  { id: 'star', emoji: '⭐', fr: 'Étoile', en: 'Star' },
+  { id: 'cookie', emoji: '🍪', fr: 'Cookie', en: 'Cookie' },
+  { id: 'flower', emoji: '🌸', fr: 'Fleur', en: 'Flower' },
+];
 
 const FOODS = [
   { id: 'apple', icon: Apple, fr: 'Pomme', en: 'Apple', fullness: 14, mood: 4, emoji: '🍎' },
@@ -138,6 +153,27 @@ export function LiveAvatarCall({
   const [vrmLoaded, setVrmLoaded] = useState(false);
   const [companion, setCompanion] = useState<CompanionState>(DEFAULT_COMPANION);
   const [foodOpen, setFoodOpen] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(
+    () => typeof window !== 'undefined'
+      && new URLSearchParams(window.location.search).get('journal') === '1',
+  );
+  const [journal, setJournal] = useState<{ at: number; fr: string; en: string }[]>([]);
+  const [chatOpen, setChatOpen] = useState(
+    () => typeof window !== 'undefined'
+      && new URLSearchParams(window.location.search).get('chat') === '1',
+  );
+  const [giftOpen, setGiftOpen] = useState(
+    () => typeof window !== 'undefined'
+      && new URLSearchParams(window.location.search).get('gift') === '1',
+  );
+  const [chatMessages, setChatMessages] = useState<{ id: string; name: string; text: string; at: number }[]>([]);
+  const [giftCounts, setGiftCounts] = useState<Record<GiftKind, number>>(
+    { heart: 0, star: 0, cookie: 0, flower: 0 },
+  );
+  const [chatName, setChatName] = useState(() => {
+    try { return window.localStorage.getItem('maximegpt-live-name') ?? ''; } catch { return ''; }
+  });
+  const [chatText, setChatText] = useState('');
   const [bubble, setBubble] = useState('');
   const [activityThought, setActivityThought] = useState<
     { fr: string; en: string; kind: string; travelling: boolean } | null
@@ -157,7 +193,31 @@ export function LiveAvatarCall({
       : 1;
     return { azimuth: 0, elevation: 0, zoom: aspect < 0.75 ? 1.18 : aspect < 1 ? 1.08 : 1 };
   })());
-  const cameraOrbitRef = useRef({ ...defaultOrbitRef.current });
+  // Truman-Show fixed cameras + free camera. Focus points in
+  // avatar-height units, mirroring the room layout. Framings are wide
+  // (zoom > 1 pulls back): the companion and a good slice of room
+  // stay in shot, never a cropped wall. Verified by screenshots in
+  // portrait (390x844) for every view.
+  const CAMERA_VIEWS = [
+    { id: 'general', fr: 'Vue générale', en: 'Overview', orbit: { azimuth: 0, elevation: 0.05, zoom: 1.95, focusX: 0.5, focusZ: -0.2, focusBlend: 1 } },
+    { id: 'desk', fr: 'Bureau', en: 'Desk', orbit: { azimuth: -0.42, elevation: 0.12, zoom: 1.4, focusX: 1.25, focusZ: -0.25, focusBlend: 1 } },
+    { id: 'window', fr: 'Fenêtre', en: 'Window', orbit: { azimuth: 0.3, elevation: 0.08, zoom: 1.55, focusX: 0.45, focusZ: -0.4, focusBlend: 1 } },
+    { id: 'bed', fr: 'Lit', en: 'Bed', orbit: { azimuth: 0.22, elevation: 0.12, zoom: 1.9, focusX: -1.35, focusZ: -0.2, focusBlend: 1 } },
+    { id: 'close', fr: 'Proche', en: 'Close', orbit: { azimuth: 0, elevation: 0.04, zoom: 0.92, focusX: 0, focusZ: 0, focusBlend: 0 } },
+    { id: 'free', fr: 'Libre', en: 'Free', orbit: null },
+  ] as const;
+  type CameraViewId = (typeof CAMERA_VIEWS)[number]['id'];
+  const initialView = ((): CameraViewId => {
+    if (typeof window === 'undefined') return 'free';
+    const wanted = new URLSearchParams(window.location.search).get('view');
+    return CAMERA_VIEWS.some((view) => view.id === wanted) ? (wanted as CameraViewId) : 'free';
+  })();
+  const [cameraView, setCameraView] = useState<CameraViewId>(initialView);
+  const cameraOrbitRef = useRef(
+    CAMERA_VIEWS.find((view) => view.id === initialView)?.orbit
+      ? { ...CAMERA_VIEWS.find((view) => view.id === initialView)!.orbit! }
+      : { ...defaultOrbitRef.current, focusX: 0, focusZ: 0, focusBlend: 0 },
+  );
   const [cameraMoved, setCameraMoved] = useState(false);
   const userCameraRef = useRef(false);
   const sleepFramingRef = useRef(false);
@@ -167,11 +227,40 @@ export function LiveAvatarCall({
   const gestureRef = useRef<{ startX: number; startY: number; at: number; dragged: boolean; pinch: number } | null>(null);
   const bubbleTimer = useRef<number | undefined>(undefined);
 
-  const fr = useMemo(
-    () => (typeof navigator !== 'undefined' ? navigator.language.toLowerCase().startsWith('fr') : true),
-    [],
+  // French by default, whatever the browser language: Maxime's page
+  // speaks French first. The 3-dot menu switches FR/EN and the choice
+  // persists locally on this device.
+  const [lang, setLang] = useState<'fr' | 'en'>(() => {
+    try {
+      return window.localStorage.getItem('maximegpt-live-lang') === 'en' ? 'en' : 'fr';
+    } catch {
+      return 'fr';
+    }
+  });
+  const [menuOpen, setMenuOpen] = useState(
+    () => typeof window !== 'undefined'
+      && new URLSearchParams(window.location.search).get('menu') === '1',
   );
+  const fr = lang === 'fr';
   const t = useCallback((frText: string, enText: string) => (fr ? frText : enText), [fr]);
+  const chooseLang = useCallback((next: 'fr' | 'en') => {
+    setLang(next);
+    setMenuOpen(false);
+    try {
+      window.localStorage.setItem('maximegpt-live-lang', next);
+    } catch { /* private mode: the choice just won't persist */ }
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', dismissOnEscape);
+    return () => window.removeEventListener('keydown', dismissOnEscape);
+  }, [menuOpen]);
 
   const mode: AvatarMode = status === 'ready' || status === 'error' ? 'idle' : status;
   const safeLevel = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
@@ -228,6 +317,12 @@ export function LiveAvatarCall({
         receivedAt: performance.now(),
       };
     }
+    if (Array.isArray(shared.journal)) setJournal(shared.journal);
+    if (Array.isArray(shared.chat)) setChatMessages(shared.chat);
+    if (shared.gifts) setGiftCounts({
+      heart: shared.gifts.heart ?? 0, star: shared.gifts.star ?? 0,
+      cookie: shared.gifts.cookie ?? 0, flower: shared.gifts.flower ?? 0,
+    });
     if (shared.activity) {
       setActivityThought({
         fr: shared.activity.thoughtFr,
@@ -251,9 +346,13 @@ export function LiveAvatarCall({
               ? ['⚽', '⭐', '💛']
               : action.kind === 'compliment'
                 ? ['💖', '✨', '💖']
-                : action.kind === 'sleep'
-                  ? ['💤', '🌙']
-                  : ['☀️', '✨'];
+                : action.kind === 'gift'
+                ? [GIFTS.find((g) => g.id === action.gift)?.emoji ?? '💛', '✨', '💖']
+                : action.kind === 'chat'
+                  ? ['💬', '💛']
+                  : action.kind === 'sleep'
+                    ? ['💤', '🌙']
+                    : ['☀️', '✨'];
         react(action.kind, emojis);
       }
     }
@@ -297,7 +396,10 @@ export function LiveAvatarCall({
     return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
 
-  const animateOrbitTo = useCallback((target: { azimuth: number; elevation: number; zoom: number }) => {
+  const animateOrbitTo = useCallback((target: {
+    azimuth: number; elevation: number; zoom: number;
+    focusX?: number; focusZ?: number; focusBlend?: number;
+  }) => {
     window.cancelAnimationFrame(orbitAnimationRef.current ?? 0);
     const from = { ...cameraOrbitRef.current };
     const startedAt = performance.now();
@@ -309,6 +411,9 @@ export function LiveAvatarCall({
         azimuth: from.azimuth + (target.azimuth - from.azimuth) * eased,
         elevation: from.elevation + (target.elevation - from.elevation) * eased,
         zoom: from.zoom + (target.zoom - from.zoom) * eased,
+        focusX: (from.focusX ?? 0) + ((target.focusX ?? 0) - (from.focusX ?? 0)) * eased,
+        focusZ: (from.focusZ ?? 0) + ((target.focusZ ?? 0) - (from.focusZ ?? 0)) * eased,
+        focusBlend: (from.focusBlend ?? 0) + ((target.focusBlend ?? 0) - (from.focusBlend ?? 0)) * eased,
       };
       if (t < 1) orbitAnimationRef.current = window.requestAnimationFrame(step);
     };
@@ -329,6 +434,9 @@ export function LiveAvatarCall({
       azimuth: 0.78,
       elevation: 0.24,
       zoom: aspect < 0.75 ? 1.45 : aspect < 1.2 ? 1.32 : 1.15,
+      focusX: -1.43,
+      focusZ: 0,
+      focusBlend: 1,
     };
   }, []);
 
@@ -387,6 +495,20 @@ export function LiveAvatarCall({
     }
     return true;
   }, [companion.sleeping, postAction, say, spawnFloaters]);
+
+  const selectCameraView = useCallback((id: CameraViewId) => {
+    setCameraView(id);
+    const view = CAMERA_VIEWS.find((item) => item.id === id);
+    if (!view || id === 'free') {
+      userCameraRef.current = false;
+      animateOrbitTo({ ...defaultOrbitRef.current, focusX: 0, focusZ: 0, focusBlend: 0 });
+      setCameraMoved(false);
+      return;
+    }
+    userCameraRef.current = true;
+    setCameraMoved(true);
+    animateOrbitTo({ ...view.orbit! });
+  }, [animateOrbitTo]);
 
   const wakeIfSleeping = useCallback(() => {
     setCompanion((prev) => (prev.sleeping ? { ...prev, sleeping: false, updatedAt: Date.now() } : prev));
@@ -447,6 +569,37 @@ export function LiveAvatarCall({
     postAction('compliment');
     react('compliment', ['💖', '✨', '💖']);
     say('Oh… merci, ça me fait trop plaisir !', 'Oh… thank you, that makes me so happy!');
+  };
+
+  const sendGift = (gift: (typeof GIFTS)[number]) => {
+    if (disturbAtNight('gift', { gift: gift.id, name: chatName.trim() || undefined })) return;
+    wakeIfSleeping();
+    setGiftCounts((prev) => ({ ...prev, [gift.id]: prev[gift.id] + 1 }));
+    postAction('gift', { gift: gift.id, name: chatName.trim() || undefined });
+    react('gift', [gift.emoji, '✨', '💖']);
+    say(
+      `Oh ! Merci beaucoup pour ${gift.fr.toLowerCase() === 'cœur' ? 'le cœur' : gift.fr.toLowerCase() === 'étoile' ? "l'étoile" : gift.fr.toLowerCase() === 'fleur' ? 'la fleur' : 'le cookie'} !`,
+      `Oh! Thank you so much for the ${gift.en.toLowerCase()}!`,
+    );
+  };
+
+  const sendChat = () => {
+    const text = chatText.trim().slice(0, 140);
+    if (!text) return;
+    const name = chatName.trim().slice(0, 24) || t('Visiteur', 'Visitor');
+    try { window.localStorage.setItem('maximegpt-live-name', name); } catch { /* ignore */ }
+    if (disturbAtNight('chat', { name, text })) { setChatText(''); return; }
+    wakeIfSleeping();
+    setChatMessages((prev) => [...prev.slice(-29), {
+      id: `local-${Date.now()}`, name, text, at: Date.now(),
+    }]);
+    setChatText('');
+    postAction('chat', { name, text });
+    react('chat', ['💬', '💛']);
+    say(
+      `Je te lis, ${name} ! Merci pour ton message, ça me fait plaisir.`,
+      `I read you, ${name}! Thanks for your message, it makes me happy.`,
+    );
   };
 
   const toggleSleep = () => {
@@ -532,7 +685,7 @@ export function LiveAvatarCall({
                 const dist = Math.hypot(a.x - b.x, a.y - b.y);
                 if (gestureRef.current.pinch > 0) {
                   const orbit = cameraOrbitRef.current;
-                  orbit.zoom = Math.max(0.8, Math.min(1.45, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist))));
+                  orbit.zoom = Math.max(0.6, Math.min(2.1, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist)))); orbit.focusBlend = 0; setCameraView('free');
                   userCameraRef.current = true;
                   window.cancelAnimationFrame(orbitAnimationRef.current ?? 0);
                   setCameraMoved(true);
@@ -548,8 +701,10 @@ export function LiveAvatarCall({
               const orbit = cameraOrbitRef.current;
               // Limits keep the whole body in frame: no extreme close-up
               // or sideways orbit that loses him out of shot.
-              orbit.azimuth = Math.max(-0.8, Math.min(0.8, orbit.azimuth - dx * 0.005));
-              orbit.elevation = Math.max(-0.04, Math.min(0.4, orbit.elevation + dy * 0.003));
+              orbit.azimuth = Math.max(-1.05, Math.min(1.05, orbit.azimuth - dx * 0.005));
+              orbit.elevation = Math.max(-0.08, Math.min(0.5, orbit.elevation + dy * 0.003));
+              orbit.focusBlend = 0;
+              setCameraView('free');
               userCameraRef.current = true;
               window.cancelAnimationFrame(orbitAnimationRef.current ?? 0);
               setCameraMoved(true);
@@ -607,6 +762,129 @@ export function LiveAvatarCall({
           </div>
           {/* Sleep "Z z z" lives in the 3D scene, anchored above his head
               in the bed (live-bedroom-scene), not floating in the UI. */}
+          <div className="live-companion-cameras" role="group" aria-label={t('Caméras', 'Cameras')}>
+            {CAMERA_VIEWS.map((view) => (
+              <button
+                key={view.id}
+                type="button"
+                className={`live-companion-camera${cameraView === view.id ? ' live-companion-camera--active' : ''}`}
+                aria-pressed={cameraView === view.id}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => { event.stopPropagation(); selectCameraView(view.id); }}
+                data-testid={`button-camera-${view.id}`}
+              >
+                {t(view.fr, view.en)}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`live-companion-camera${journalOpen ? ' live-companion-camera--active' : ''}`}
+              aria-pressed={journalOpen}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); setJournalOpen((open) => !open); }}
+              data-testid="button-journal"
+            >
+              {t('Journal', 'Journal')}
+            </button>
+            <button
+              type="button"
+              className={`live-companion-camera${chatOpen ? ' live-companion-camera--active' : ''}`}
+              aria-pressed={chatOpen}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); setChatOpen((open) => !open); setGiftOpen(false); }}
+              data-testid="button-chat"
+            >
+              <MessageCircle size={13} aria-hidden="true" /> {t('Chat', 'Chat')}
+            </button>
+            <button
+              type="button"
+              className={`live-companion-camera${giftOpen ? ' live-companion-camera--active' : ''}`}
+              aria-pressed={giftOpen}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); setGiftOpen((open) => !open); setChatOpen(false); }}
+              data-testid="button-gift"
+            >
+              <Gift size={13} aria-hidden="true" /> {t('Cadeau', 'Gift')}
+            </button>
+          </div>
+          {chatOpen && (
+            <div className="live-companion-chat" onPointerDown={(event) => event.stopPropagation()}>
+              <h2>{t('Chat des visiteurs', 'Visitor chat')}</h2>
+              <div className="live-companion-chat-list" aria-live="polite">
+                {chatMessages.length === 0 ? (
+                  <p>{t('Écris-lui un petit mot, il le lira !', 'Write him a little note, he will read it!')}</p>
+                ) : chatMessages.map((message) => (
+                  <p key={message.id}>
+                    <strong>{message.name}</strong> {message.text}
+                  </p>
+                ))}
+              </div>
+              <div className="live-companion-chat-form">
+                <input
+                  value={chatName}
+                  onChange={(event) => setChatName(event.target.value.slice(0, 24))}
+                  placeholder={t('Ton pseudo', 'Your name')}
+                  aria-label={t('Ton pseudo', 'Your name')}
+                  data-testid="input-chat-name"
+                />
+                <input
+                  value={chatText}
+                  onChange={(event) => setChatText(event.target.value.slice(0, 140))}
+                  onKeyDown={(event) => { if (event.key === 'Enter') sendChat(); }}
+                  placeholder={t('Écris à Maxime…', 'Write to Maxime…')}
+                  aria-label={t('Ton message', 'Your message')}
+                  data-testid="input-chat-text"
+                />
+                <button type="button" onClick={sendChat} aria-label={t('Envoyer', 'Send')} data-testid="button-chat-send">
+                  <Send size={15} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+          {giftOpen && (
+            <div className="live-companion-gifts" onPointerDown={(event) => event.stopPropagation()}>
+              <h2>{t('Offrir un cadeau', 'Send a gift')}</h2>
+              <div className="live-companion-gift-grid">
+                {GIFTS.map((gift) => (
+                  <button
+                    key={gift.id}
+                    type="button"
+                    onClick={() => sendGift(gift)}
+                    data-testid={`button-gift-${gift.id}`}
+                  >
+                    <span aria-hidden="true">{gift.emoji}</span>
+                    <span>{t(gift.fr, gift.en)}</span>
+                    <small>{giftCounts[gift.id]}</small>
+                  </button>
+                ))}
+              </div>
+              <p>{t('Reçus aujourd’hui, merci à tous !', 'Received today, thank you everyone!')}</p>
+            </div>
+          )}
+          {journalOpen && (
+            <div className="live-companion-journal" onPointerDown={(event) => event.stopPropagation()}>
+              <h2>{t('Mon journal du jour', 'My journal today')}</h2>
+              {weather && (
+                <p className="live-companion-journal-weather">
+                  {t(weatherThought(weather).fr, weatherThought(weather).en)}
+                </p>
+              )}
+              {journal.length === 0 ? (
+                <p>{t('Rien pour le moment, la journée commence…', 'Nothing yet, the day is just starting…')}</p>
+              ) : (
+                <ul>
+                  {[...journal].reverse().map((entry, index) => (
+                    <li key={`${entry.at}-${index}`}>
+                      <time>{new Intl.DateTimeFormat(fr ? 'fr-FR' : 'en-GB', {
+                        timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit',
+                      }).format(new Date(entry.at))}</time>
+                      <span>{t(entry.fr, entry.en)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {cameraMoved && (
             <button
               type="button"
@@ -673,15 +951,67 @@ export function LiveAvatarCall({
                           ? t('Il dort', 'Sleeping')
                           : t('Disponible', 'Available')}
             </span>
-            <button
-              type="button"
-              className="live-call-icon-button"
-              aria-label={t('Réglages du microphone', 'Microphone settings')}
-              aria-expanded={settingsOpen}
-              aria-controls="live-microphone-settings"
-              onClick={onToggleSettings}
-              data-testid="button-microphone-settings"
-            ><MoreHorizontal size={20} /></button>
+            <div className="live-companion-menu-wrap">
+              <button
+                type="button"
+                className="live-call-icon-button"
+                aria-label={t('Menu', 'Menu')}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
+                data-testid="button-live-menu"
+              ><MoreHorizontal size={20} /></button>
+              {menuOpen && (
+                <>
+                  <div
+                    className="live-companion-menu-backdrop"
+                    aria-hidden="true"
+                    onPointerDown={() => setMenuOpen(false)}
+                  />
+                  <div className="live-companion-menu" role="menu" aria-label={t('Menu', 'Menu')} data-testid="panel-live-menu">
+                    <p className="live-companion-menu-heading">{t('Langue', 'Language')}</p>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={lang === 'fr'}
+                      className={`live-companion-menu-item${lang === 'fr' ? ' live-companion-menu-item--active' : ''}`}
+                      onClick={() => chooseLang('fr')}
+                      data-testid="button-lang-fr"
+                    >
+                      <span>Français</span>
+                      {lang === 'fr' && <Check size={15} aria-hidden="true" />}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={lang === 'en'}
+                      className={`live-companion-menu-item${lang === 'en' ? ' live-companion-menu-item--active' : ''}`}
+                      onClick={() => chooseLang('en')}
+                      data-testid="button-lang-en"
+                    >
+                      <span>English</span>
+                      {lang === 'en' && <Check size={15} aria-hidden="true" />}
+                    </button>
+                    <div className="live-companion-menu-divider" aria-hidden="true" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-companion-menu-item"
+                      aria-expanded={settingsOpen}
+                      aria-controls="live-microphone-settings"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (!settingsOpen) onToggleSettings();
+                      }}
+                      data-testid="button-microphone-settings"
+                    >
+                      <Mic size={15} aria-hidden="true" />
+                      <span>{t('Réglages du microphone', 'Microphone settings')}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
             <button type="button" className="live-call-icon-button" aria-label={t('Effacer la conversation', 'Clear conversation')} onClick={onReset} data-testid="button-reset-conversation">
               <RotateCcw size={16} />
             </button>
@@ -703,7 +1033,7 @@ export function LiveAvatarCall({
                 </option>
               ))}
             </select>
-            <p className="live-call-permission"><i className={`permission-dot${permission === 'Autorisé' ? ' permission-dot--ok' : permission === 'Bloqué' ? ' permission-dot--blocked' : ''}`} /> {t('Autorisation', 'Permission')} : <strong>{permission}</strong></p>
+            <p className="live-call-permission"><i className={`permission-dot${permission === 'Autorisé' ? ' permission-dot--ok' : permission === 'Bloqué' ? ' permission-dot--blocked' : ''}`} /> {t('Autorisation', 'Permission')} : <strong>{permission === 'Autorisé' ? t('Autorisé', 'Allowed') : permission === 'Bloqué' ? t('Bloqué', 'Blocked') : permission === 'Non demandée' ? t('Non demandée', 'Not asked yet') : permission}</strong></p>
             <p className="live-call-settings-note">{t('Le micro s’active après ton clic et reste ouvert jusqu’à ce que tu arrêtes l’écoute.', 'The mic turns on after your click and stays open until you stop listening.')}</p>
             <details className="live-call-privacy" data-testid="text-live-privacy">
               <summary><ShieldCheck size={14} /> {t('Confidentialité', 'Privacy')}</summary>

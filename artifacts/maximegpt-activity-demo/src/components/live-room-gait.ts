@@ -687,11 +687,21 @@ export function pushOutOfRoomObstacles(point: RoomRoutePoint, obstacles: readonl
         else { x = o.x + (dx / d) * o.radius; z = o.z + (dz / d) * o.radius; }
       }
     } else if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ) {
+      // Desk and chair footprints overlap (chair pulled up to the
+      // desk): prefer the shortest push that also lands clear of
+      // every other obstacle, else the two rects would bounce the
+      // point between them frame after frame.
+      const insideAny = (px: number, pz: number) => obstacles.some((other) => (
+        other.kind === 'circle'
+          ? Math.hypot(px - other.x, pz - other.z) < other.radius
+          : px > other.minX && px < other.maxX && pz > other.minZ && pz < other.maxZ
+      ));
       const pushes = [
         { d: x - o.minX, x: o.minX, z }, { d: o.maxX - x, x: o.maxX, z },
         { d: z - o.minZ, x, z: o.minZ }, { d: (o.maxZ - z) * 0.999, x, z: o.maxZ },
       ].sort((p, q) => p.d - q.d);
-      x = pushes[0]!.x; z = pushes[0]!.z;
+      const chosen = pushes.find((push) => !insideAny(push.x, push.z)) ?? pushes[0]!;
+      x = chosen.x; z = chosen.z;
     }
   }
   return { x, z };

@@ -20,11 +20,14 @@
 // on Railway regardless; this only stops companion compute.
 
 export type CompanionActionKind =
-  | "feed" | "pet" | "play" | "compliment" | "sleep" | "wake" | "move";
+  | "feed" | "pet" | "play" | "compliment" | "sleep" | "wake" | "move"
+  | "gift" | "chat";
+
+export type CompanionGiftKind = "heart" | "star" | "cookie" | "flower";
 
 export type CompanionActivityKind =
   | "idle" | "stroll" | "window" | "desk" | "snack" | "play" | "stretch"
-  | "camera" | "bed" | "sleeping" | "waking";
+  | "camera" | "gaming" | "cooking" | "cat" | "bed" | "sleeping" | "waking";
 
 export interface CompanionPosition {
   /** Room coordinates in avatar-height units, matching the 3D scene. */
@@ -51,13 +54,36 @@ export interface CompanionActivity {
 export interface CompanionLastAction {
   kind: CompanionActionKind;
   food?: string;
+  gift?: CompanionGiftKind;
+  /** Visitor pseudo for chat/gift reactions, sanitized server-side. */
+  name?: string;
   /** Client-generated id, echoed so the actor does not react twice. */
   id: string;
   at: number;
   seq: number;
 }
 
+export interface CompanionChatMessage {
+  id: string;
+  name: string;
+  text: string;
+  at: number;
+}
+
+export interface CompanionJournalEntry {
+  at: number;
+  fr: string;
+  en: string;
+}
+
 export interface SharedCompanionState {
+  /** His day so far, newest last: activities, visitors, weather notes. */
+  journal?: CompanionJournalEntry[];
+  /** Recent visitor chat, oldest first, shared by everyone watching. */
+  chat?: CompanionChatMessage[];
+  /** Virtual gifts received today (Europe/Paris day). */
+  gifts?: Record<CompanionGiftKind, number>;
+  giftDay?: string;
   fullness: number;
   mood: number;
   energy: number;
@@ -98,6 +124,15 @@ interface CompanionInternal {
   dormant: boolean;
   dormantSince: number | null;
   returnToBedAfterWaking: boolean;
+  journal: CompanionJournalEntry[];
+  journalDay: string;
+  chat: CompanionChatMessage[];
+  gifts: Record<CompanionGiftKind, number>;
+  giftDay: string;
+  /** While > now, his bubble reacts to the latest chat/gift. */
+  reactionUntil: number;
+  reactionFr: string;
+  reactionEn: string;
   /** Night disturbances (voice/interactions while asleep) in a window. */
   disturbanceCount: number;
   disturbanceWindowStart: number;
@@ -120,7 +155,7 @@ const FOODS: Record<string, { fullness: number; mood: number }> = {
 // Points of interest in avatar-height units, mirroring the 3D room layout,
 // with the heading he faces once there (0 = toward camera, PI = toward wall).
 const SPOTS: Record<string, { x: number; z: number; face: number }> = {
-  desk: { x: 1.22, z: -0.12, face: Math.PI },
+  desk: { x: 1.14, z: -0.12, face: Math.PI },
   window: { x: 0.6, z: -0.38, face: Math.PI },
   rug: { x: 0.88, z: 0.34, face: 0 },
   // Close to the viewers, centre-frame in the open front of the room,
@@ -128,6 +163,11 @@ const SPOTS: Record<string, { x: number; z: number; face: number }> = {
   camera: { x: 0.35, z: 0.78, face: 0 },
   bed: { x: -1.05, z: 0.02, face: Math.PI },
   open: { x: 0.85, z: 0.02, face: 0 },
+  // Snack cart front-left: he cooks facing the viewers, clear of the
+  // bed approach (-1.05, 0.02) and the camera spot (0.35, 0.78).
+  kitchen: { x: -0.2, z: 0.34, face: 0 },
+  // Beside the plush cat's cushion on the rug.
+  cat: { x: 0.42, z: 0.3, face: 0.5 },
 };
 const LANE_Z = 0.08;
 // Clients poll every 2s while watching. 8 minutes of silence means the
@@ -157,15 +197,22 @@ export function parisHourAt(now: number): number {
 }
 const isNightHour = (hour: number) => hour >= 23 || hour < 7;
 
+const parisDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
 const THOUGHTS: Record<CompanionActivityKind, { travelling: [string, string]; doing: [string, string] }> = {
-  idle: { travelling: ["Je me promène un peu…", "Just wandering a bit…"], doing: ["Je profite du calme.", "Enjoying the quiet."] },
+  idle: { travelling: ["Je me promène un peu…", "Just wandering a bit…"], doing: ["Je profite du calme, même si je préfère quand il y a du monde.", "Enjoying the quiet, though I prefer it when people are around."] },
   stroll: { travelling: ["Petite promenade dans la chambre.", "A little stroll around the room."], doing: ["Ça fait du bien de bouger.", "Feels good to move."] },
   window: { travelling: ["Je vais regarder par la fenêtre.", "Going to look out the window."], doing: ["Le ciel est joli ce soir…", "The sky looks lovely…"] },
   desk: { travelling: ["Je vais regarder un live sur mon PC.", "Going to watch a stream on my PC."], doing: ["Je regarde un live, le chat défile…", "Watching a stream, chat is flying…"] },
-  camera: { travelling: ["Je viens vous voir de plus près…", "Coming closer to say hi…"], doing: ["Coucou, vous êtes là ?", "Hey, are you there?"] },
+  camera: { travelling: ["Je viens vous voir de plus près…", "Coming closer to say hi…"], doing: ["Coucou, je sais que vous me regardez, ça me fait plaisir !", "Hey, I know you are watching me, and I like it!"] },
   snack: { travelling: ["J’ai un petit creux, je vais grignoter.", "A bit peckish, time for a snack."], doing: ["Miam, un petit en-cas.", "Yum, a little snack."] },
   play: { travelling: ["Envie de jouer un peu !", "I feel like playing!"], doing: ["On s’amuse bien ici !", "Having fun here!"] },
   stretch: { travelling: ["Je vais m’étirer un peu.", "Going to stretch a little."], doing: ["Aaah, ça détend.", "Aaah, that feels good."] },
+  gaming: { travelling: ["Je vais jouer à un mini-jeu sur mon PC !", "Going to play a mini-game on my PC!"], doing: ["Allez, encore un niveau… oui ! J’ai gagné !", "Come on, one more level… yes! I won!"] },
+  cooking: { travelling: ["Je vais préparer un petit goûter.", "Going to make a little snack."], doing: ["Chocolat chaud et cookies, ça sent bon…", "Hot chocolate and cookies, smells lovely…"] },
+  cat: { travelling: ["Je vais voir mon petit chat.", "Going to see my little cat."], doing: ["Ronron… tu es le plus mignon des chats peluche.", "Purr… you are the cutest plush cat."] },
   bed: { travelling: ["Je suis fatigué, je vais au lit.", "I’m tired, going to bed."], doing: ["Je m’installe pour dormir…", "Getting comfy to sleep…"] },
   sleeping: { travelling: ["Zzz…", "Zzz…"], doing: ["Zzz…", "Zzz…"] },
   waking: { travelling: ["Mmm… je me réveille.", "Mmm… waking up."], doing: ["Bonjour ! Bien dormi.", "Hello! Slept well."] },
@@ -214,6 +261,19 @@ export class SharedCompanion {
       disturbedUntil: 0,
       grumpyUntil: 0,
       lastAction: restored?.lastAction ?? null,
+      journal: Array.isArray(restored?.journal) ? restored.journal.slice(-40) : [],
+      journalDay: "",
+      chat: Array.isArray(restored?.chat) ? restored.chat.slice(-30) : [],
+      gifts: {
+        heart: Math.max(0, Number(restored?.gifts?.heart ?? 0) || 0),
+        star: Math.max(0, Number(restored?.gifts?.star ?? 0) || 0),
+        cookie: Math.max(0, Number(restored?.gifts?.cookie ?? 0) || 0),
+        flower: Math.max(0, Number(restored?.gifts?.flower ?? 0) || 0),
+      },
+      giftDay: typeof restored?.giftDay === "string" ? restored.giftDay : "",
+      reactionUntil: 0,
+      reactionFr: "",
+      reactionEn: "",
       seq: Number(restored?.seq ?? 0),
       updatedAt: Number(restored?.updatedAt ?? now),
     };
@@ -226,6 +286,28 @@ export class SharedCompanion {
    * peek that must not wake him: after a long absence that returns the
    * frozen dormant snapshot in O(1), with no simulation at all.
    */
+  /** Append to today's journal (Europe/Paris day), deduped and capped. */
+  private recordJournal(now: number, fr: string, en: string): void {
+    const s = this.state;
+    const day = parisDay.format(new Date(now));
+    if (s.journalDay !== day) {
+      s.journalDay = day;
+      s.journal = [];
+      this.pushJournal(now,
+        "Nouvelle journée dans ma chambre, sous vos regards.",
+        "A new day in my room, with you watching.");
+    }
+    this.pushJournal(now, fr, en);
+  }
+
+  private pushJournal(now: number, fr: string, en: string): void {
+    const s = this.state;
+    const last = s.journal[s.journal.length - 1];
+    if (last && last.fr === fr && now - last.at < 10 * 60_000) return;
+    s.journal.push({ at: now, fr, en });
+    if (s.journal.length > 40) s.journal = s.journal.slice(-40);
+  }
+
   snapshot(now = Date.now(), options: { present?: boolean } = {}): SharedCompanionState {
     if (options.present === false) {
       this.settleDormantIfAbsent(now);
@@ -336,6 +418,9 @@ export class SharedCompanion {
       s.disturbanceCount = 0;
     }
     s.disturbanceCount += 1;
+    this.recordJournal(now,
+      "On m'a dérangé pendant mon sommeil…",
+      "Someone disturbed my sleep…");
     if (s.disturbanceCount >= 3) {
       // Too much: he gets up, not happy at first, then calms down.
       const hours = s.dormant && s.dormantSince
@@ -365,7 +450,10 @@ export class SharedCompanion {
 
   act(
     kind: CompanionActionKind,
-    input: { food?: string; xRatio?: number; yRatio?: number; id?: string } = {},
+    input: {
+      food?: string; xRatio?: number; yRatio?: number; id?: string;
+      gift?: string; name?: string; text?: string;
+    } = {},
     now = Date.now(),
   ): SharedCompanionState {
     // Interacting is presence too. Only the explicit Réveiller
@@ -398,7 +486,55 @@ export class SharedCompanion {
       s.activity = "idle";
       s.activityUntil = now + 6_000;
     }
+    const cleanName = (value: unknown) => {
+      const cleaned = String(value ?? "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 24);
+      return cleaned || "Visiteur";
+    };
+    const giftKind: CompanionGiftKind =
+      input.gift === "star" || input.gift === "cookie" || input.gift === "flower"
+        ? input.gift : "heart";
     switch (kind) {
+      case "gift": {
+        const day = parisDay.format(new Date(now));
+        if (s.giftDay !== day) {
+          s.giftDay = day;
+          s.gifts = { heart: 0, star: 0, cookie: 0, flower: 0 };
+        }
+        s.gifts[giftKind] += 1;
+        s.sleeping = false;
+        s.mood = clampGauge(s.mood + 7);
+        if (giftKind === "cookie") s.fullness = clampGauge(s.fullness + 6);
+        const giftFr = { heart: "un cœur", star: "une étoile", cookie: "un cookie", flower: "une fleur" }[giftKind];
+        const giftEn = { heart: "a heart", star: "a star", cookie: "a cookie", flower: "a flower" }[giftKind];
+        s.reactionFr = `Oh ! ${cleanName(input.name)} m’a offert ${giftFr}, merci beaucoup !`;
+        s.reactionEn = `Oh! ${cleanName(input.name)} gave me ${giftEn}, thank you so much!`;
+        s.reactionUntil = now + 7_000;
+        break;
+      }
+      case "chat": {
+        const text = String(input.text ?? "")
+          .replace(/[<>]/g, "")
+          .replace(/https?:\/\/\S+/gi, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 140);
+        if (text) {
+          const name = cleanName(input.name);
+          s.chat.push({
+            id: typeof input.id === "string" && input.id ? input.id.slice(0, 64) : `${now}`,
+            name, text, at: now,
+          });
+          if (s.chat.length > 30) s.chat = s.chat.slice(-30);
+          s.sleeping = false;
+          s.mood = clampGauge(s.mood + 3);
+          // He reads it aloud in his bubble and reacts warmly; the
+          // message itself is shown in the shared chat panel.
+          s.reactionFr = `Je te lis, ${name} ! Merci pour ton message, ça me fait plaisir.`;
+          s.reactionEn = `I read you, ${name}! Thanks for your message, it makes me happy.`;
+          s.reactionUntil = now + 7_000;
+        }
+        break;
+      }
       case "feed": {
         const food = FOODS[input.food ?? ""] ?? FOODS.apple!;
         s.sleeping = false;
@@ -451,10 +587,26 @@ export class SharedCompanion {
     // Woken by a visitor: do not march straight back to bed.
     if (wasSleeping && !s.sleeping) s.wakeCooldownUntil = now + 15 * 60_000;
     if (kind !== "move") s.pausedUntil = now + 1_600;
+    const JOURNAL_ACTIONS: Partial<Record<CompanionActionKind, [string, string]>> = {
+      feed: ["Un visiteur m'a donné à manger, merci !", "A visitor fed me, thank you!"],
+      pet: ["On m'a caressé, j'adore.", "Someone petted me, I love it."],
+      play: ["On a joué ensemble.", "We played together."],
+      compliment: ["On m'a fait un compliment.", "Someone complimented me."],
+      wake: ["On m'a réveillé.", "Someone woke me up."],
+      sleep: ["On m'a dit d'aller dormir.", "I was told to go to sleep."],
+      gift: ["Un visiteur m'a offert un cadeau virtuel.", "A visitor gave me a virtual gift."],
+      chat: ["Un visiteur m'a écrit dans le chat du live.", "A visitor wrote to me in the live chat."],
+    };
+    const journalEntry = JOURNAL_ACTIONS[kind];
+    if (journalEntry) this.recordJournal(now, journalEntry[0], journalEntry[1]);
     s.seq += 1;
     s.lastAction = {
       kind,
       ...(kind === "feed" ? { food: FOODS[input.food ?? ""] ? input.food : "apple" } : {}),
+      ...(kind === "gift" ? { gift: giftKind } : {}),
+      ...(kind === "gift" || kind === "chat"
+        ? { name: String(input.name ?? "").replace(/[<>]/g, "").trim().slice(0, 24) || "Visiteur" }
+        : {}),
       id: typeof input.id === "string" ? input.id.slice(0, 64) : "",
       at: now,
       seq: s.seq,
@@ -472,9 +624,10 @@ export class SharedCompanion {
     // rerouted via the open front lane, clear of all three.
     const obstacles = [
       { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
-      { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
+      { minX: 1.3, maxX: 1.78, minZ: -0.4, maxZ: 0.06 },
       { minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
       { minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
+      { minX: -0.5, maxX: 0.1, minZ: 0.48, maxZ: 0.88 },
     ];
     const blocked = (a: { x: number; z: number }, b: { x: number; z: number }) =>
       obstacles.some((o) => {
@@ -501,6 +654,21 @@ export class SharedCompanion {
 
   private goTo(kind: CompanionActivityKind, spotName: string, now: number, durationMs: number): void {
     const s = this.state;
+    const JOURNAL: Partial<Record<CompanionActivityKind, [string, string]>> = {
+      desk: ["Je regarde un live sur mon PC.", "Watching a stream on my PC."],
+      window: ["Je regarde par la fenêtre.", "Looking out the window."],
+      camera: ["Je m'approche de la caméra pour dire bonjour.", "Coming up to the camera to say hi."],
+      snack: ["Petit en-cas.", "A little snack."],
+      play: ["Moment de jeu.", "Play time."],
+      stretch: ["Je m'étire un peu.", "Stretching a little."],
+      bed: ["Je vais au lit.", "Going to bed."],
+      stroll: ["Petite promenade dans la chambre.", "A little stroll around the room."],
+      gaming: ["Je joue à un mini-jeu sur mon PC.", "Playing a mini-game on my PC."],
+      cooking: ["Je prépare un goûter.", "Making a snack."],
+      cat: ["Je câline mon petit chat peluche.", "Cuddling my little plush cat."],
+    };
+    const entry = JOURNAL[kind];
+    if (entry && s.lastActivityKind !== kind) this.recordJournal(now, entry[0], entry[1]);
     s.lastActivityKind = kind;
     const spot = SPOTS[spotName]!;
     s.activity = kind;
@@ -528,14 +696,15 @@ export class SharedCompanion {
       return;
     }
     if (s.fullness < 35) {
-      this.goTo("snack", "desk", now, seconds(18, 30));
+      this.goTo("cooking", "kitchen", now, seconds(25, 40));
       return;
     }
     if (s.mood < 40) {
       // Low mood: play, look outside, or come seek the viewers' company.
       const pick = this.random();
-      if (pick < 0.4) this.goTo("play", "rug", now, seconds(20, 35));
-      else if (pick < 0.75) this.goTo("window", "window", now, seconds(20, 35));
+      if (pick < 0.35) this.goTo("cat", "cat", now, seconds(20, 35));
+      else if (pick < 0.65) this.goTo("play", "rug", now, seconds(20, 35));
+      else if (pick < 0.85) this.goTo("window", "window", now, seconds(20, 35));
       else this.goTo("camera", "camera", now, seconds(18, 30));
       return;
     }
@@ -543,13 +712,15 @@ export class SharedCompanion {
     // and roughly one visit in eight he walks up to the camera to say
     // hi — never twice in a row, so it stays a little event.
     const roll = this.random();
-    if (roll < 0.2) this.goTo("desk", "desk", now, seconds(35, 70));
-    else if (roll < 0.38) this.goTo("window", "window", now, seconds(25, 50));
-    else if (roll < 0.5 && s.lastActivityKind !== "camera") this.goTo("camera", "camera", now, seconds(18, 30));
+    if (roll < 0.16) this.goTo("desk", "desk", now, seconds(35, 70));
+    else if (roll < 0.3) this.goTo("gaming", "desk", now, seconds(35, 65));
+    else if (roll < 0.44) this.goTo("window", "window", now, seconds(25, 50));
+    else if (roll < 0.54 && s.lastActivityKind !== "camera") this.goTo("camera", "camera", now, seconds(18, 30));
     else if (roll < 0.66) this.goTo("stroll", this.random() < 0.5 ? "rug" : "open", now, seconds(12, 25));
-    else if (roll < 0.8) this.goTo("play", "rug", now, seconds(20, 40));
-    else if (roll < 0.9 && s.fullness < 72) this.goTo("snack", "desk", now, seconds(15, 25));
-    else if (roll < 0.96) this.goTo("stretch", "open", now, seconds(12, 20));
+    else if (roll < 0.76) this.goTo("cat", "cat", now, seconds(20, 40));
+    else if (roll < 0.85) this.goTo("play", "rug", now, seconds(20, 40));
+    else if (roll < 0.93 && s.fullness < 78) this.goTo("cooking", "kitchen", now, seconds(25, 40));
+    else if (roll < 0.97) this.goTo("stretch", "open", now, seconds(12, 20));
     else this.goTo("stroll", "rug", now, seconds(12, 25));
   }
 
@@ -650,6 +821,18 @@ export class SharedCompanion {
       case "desk":
         s.mood = clampGauge(s.mood + dt * 0.05);
         break;
+      case "gaming":
+        s.mood = clampGauge(s.mood + dt * 0.16);
+        s.energy = clampGauge(s.energy - dt * 0.03);
+        break;
+      case "cooking":
+        s.fullness = clampGauge(s.fullness + dt * 0.75);
+        s.mood = clampGauge(s.mood + dt * 0.1);
+        break;
+      case "cat":
+        s.mood = clampGauge(s.mood + dt * 0.2);
+        s.energy = clampGauge(s.energy + dt * 0.02);
+        break;
       case "window":
         s.mood = clampGauge(s.mood + dt * 0.09);
         break;
@@ -702,7 +885,9 @@ export class SharedCompanion {
   private toPublic(now: number): SharedCompanionState {
     const s = this.state;
     const travelling = s.path.length > 0 && !s.sleeping;
-    const thought: [string, string] = s.sleeping && now < s.disturbedUntil
+    const thought: [string, string] = !s.sleeping && now < s.reactionUntil && s.reactionFr
+      ? [s.reactionFr, s.reactionEn]
+      : s.sleeping && now < s.disturbedUntil
       ? ["Mmm… ne me dérange pas, je dors…", "Mmm… please don't disturb me, I'm sleeping…"]
       : !s.sleeping && now < s.grumpyUntil
         ? ["Grr… je suis réveillé, mais je suis pas content…", "Grr… I'm up, but I'm not happy about it…"]
@@ -731,6 +916,10 @@ export class SharedCompanion {
         until: s.activityUntil,
       },
       lastAction: s.lastAction,
+      journal: s.journal,
+      chat: s.chat,
+      gifts: { ...s.gifts },
+      giftDay: s.giftDay,
       dormant: s.dormant,
       dormantSince: s.dormantSince,
       lastPresenceAt: s.lastPresenceAt,
@@ -744,5 +933,6 @@ export class SharedCompanion {
 
 export function isCompanionActionKind(value: unknown): value is CompanionActionKind {
   return value === "feed" || value === "pet" || value === "play"
-    || value === "compliment" || value === "sleep" || value === "wake" || value === "move";
+    || value === "compliment" || value === "sleep" || value === "wake" || value === "move"
+    || value === "gift" || value === "chat";
 }

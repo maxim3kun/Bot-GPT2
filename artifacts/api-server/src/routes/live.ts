@@ -273,6 +273,9 @@ router.post("/live/companion/action", async (req: Request, res: Response) => {
     xRatio: typeof body.xRatio === "number" ? body.xRatio : undefined,
     yRatio: typeof body.yRatio === "number" ? body.yRatio : undefined,
     id: typeof body.id === "string" ? body.id : undefined,
+    gift: typeof body.gift === "string" ? body.gift : undefined,
+    name: typeof body.name === "string" ? body.name.slice(0, 40) : undefined,
+    text: typeof body.text === "string" ? body.text.slice(0, 300) : undefined,
   }));
 });
 

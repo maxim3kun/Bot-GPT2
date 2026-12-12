@@ -1443,3 +1443,109 @@
   width: min(62vw, 260px);
 }
 .live-companion-stage--loading .live-avatar-aura { opacity: 0.85; }
+
+/* Truman-Show camera bar: fixed views + free camera. */
+.live-companion-cameras {
+  position: absolute; top: 64px; left: 8px; right: 56px; justify-content: center;
+  z-index: 6; display: flex; gap: 5px;
+  flex-wrap: wrap; padding: 2px;
+}
+.live-companion-cameras::-webkit-scrollbar { display: none; }
+.live-companion-camera {
+  flex: 0 0 auto; padding: 5px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+  color: #dbe7f5; background: rgba(16, 28, 44, 0.55);
+  border: 1px solid rgba(219, 231, 245, 0.28);
+  backdrop-filter: blur(6px); cursor: pointer;
+}
+.live-companion-camera--active {
+  color: #ffe9a8; border-color: rgba(255, 217, 122, 0.7);
+  background: rgba(46, 36, 12, 0.65);
+}
+
+.live-companion-journal {
+  position: absolute; top: 104px; left: 12px; right: 12px; z-index: 7;
+  max-height: 46%; overflow-y: auto; padding: 14px 16px;
+  border-radius: 18px; color: #eef4fb;
+  background: rgba(13, 24, 40, 0.82);
+  border: 1px solid rgba(255, 217, 122, 0.35);
+  backdrop-filter: blur(10px);
+}
+.live-companion-journal h2 { margin: 0 0 8px; font-size: 16px; color: #ffe9a8; }
+.live-companion-journal-weather { margin: 0 0 10px; font-style: italic; opacity: 0.9; }
+.live-companion-journal ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.live-companion-journal li { display: flex; gap: 10px; font-size: 13.5px; line-height: 1.35; }
+.live-companion-journal time { flex: 0 0 auto; color: #ffd97a; font-variant-numeric: tabular-nums; }
+
+/* 3-dot menu (top bar): language FR/EN + microphone settings. */
+.live-companion-menu-wrap { position: relative; }
+.live-companion-menu-backdrop {
+  position: fixed; inset: 0; z-index: 10; background: transparent;
+}
+.live-companion-menu {
+  position: absolute; z-index: 11; top: calc(100% + 8px); right: 0;
+  width: 236px; padding: 8px;
+  border: 1px solid rgba(255, 217, 122, 0.35); border-radius: 16px;
+  color: #eef4fb; background: rgba(13, 24, 40, 0.92);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px);
+  animation: live-companion-pop 180ms ease-out;
+}
+.live-companion-menu-heading {
+  margin: 4px 10px 6px; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase; color: #ffd97a;
+}
+.live-companion-menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 9px 10px; border: 0; border-radius: 10px;
+  color: #eef4fb; background: transparent;
+  font: inherit; font-size: 13.5px; font-weight: 600;
+  text-align: left; cursor: pointer;
+}
+.live-companion-menu-item span { flex: 1 1 auto; }
+.live-companion-menu-item:hover { background: rgba(255, 255, 255, 0.09); }
+.live-companion-menu-item--active { color: #ffe9a8; background: rgba(201, 162, 77, 0.16); }
+.live-companion-menu-divider {
+  height: 1px; margin: 6px 4px; background: rgba(255, 255, 255, 0.14);
+}
+
+/* Visitor chat + virtual gifts panels (shared server state). */
+.live-companion-chat, .live-companion-gifts {
+  position: absolute; top: 104px; left: 12px; right: 12px; z-index: 7;
+  max-height: 52%; overflow-y: auto; padding: 14px 16px;
+  border-radius: 18px; color: #eef4fb;
+  background: rgba(13, 24, 40, 0.86);
+  border: 1px solid rgba(255, 217, 122, 0.35);
+  backdrop-filter: blur(10px);
+}
+.live-companion-chat h2, .live-companion-gifts h2 {
+  margin: 0 0 8px; font-size: 16px; color: #ffe9a8;
+}
+.live-companion-chat-list { display: grid; gap: 6px; margin-bottom: 10px; }
+.live-companion-chat-list p { margin: 0; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.live-companion-chat-list strong { color: #ffd97a; }
+.live-companion-chat-form { display: flex; gap: 6px; }
+.live-companion-chat-form input {
+  min-width: 0; padding: 9px 11px; border-radius: 999px;
+  border: 1px solid rgba(219, 231, 245, 0.35);
+  background: rgba(255, 255, 255, 0.08); color: #eef4fb; font-size: 13.5px;
+}
+.live-companion-chat-form input:first-child { flex: 0 1 104px; }
+.live-companion-chat-form input:nth-child(2) { flex: 1 1 auto; }
+.live-companion-chat-form button {
+  flex: 0 0 auto; width: 38px; height: 38px; border-radius: 999px;
+  display: grid; place-items: center; cursor: pointer;
+  color: #16263f; background: #ffd97a; border: 0;
+}
+.live-companion-gift-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+}
+.live-companion-gift-grid button {
+  display: grid; gap: 2px; justify-items: center; padding: 12px 4px;
+  border-radius: 16px; cursor: pointer; color: #eef4fb;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 217, 122, 0.35); font-size: 13px; font-weight: 600;
+}
+.live-companion-gift-grid button span:first-child { font-size: 24px; }
+.live-companion-gift-grid small { color: #ffd97a; font-variant-numeric: tabular-nums; }
+.live-companion-gifts p { margin: 10px 0 0; font-size: 13px; opacity: 0.9; text-align: center; }

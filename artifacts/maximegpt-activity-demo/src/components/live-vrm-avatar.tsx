@@ -100,7 +100,16 @@ export interface LiveSharedPosition {
   travelling?: boolean;
   sleeping?: boolean;
 }
-export interface LiveCameraOrbit { azimuth: number; elevation: number; zoom: number }
+export interface LiveCameraOrbit {
+  azimuth: number;
+  elevation: number;
+  zoom: number;
+  /** Truman-Show fixed cameras: focus point in avatar-height units. */
+  focusX?: number;
+  focusZ?: number;
+  /** 0 = follow the companion (free camera), 1 = fixed focus. */
+  focusBlend?: number;
+}
 
 interface LiveVrmAvatarProps {
   mode: LiveAvatarModelMode;
@@ -279,9 +288,13 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     let cameraLookZ = 0;
     let baseCameraX = 0;
     let baseCameraZ = 0;
-    let orbitAzimuth = 0;
-    let orbitElevation = 0;
-    let orbitZoom = 1;
+    // Start settled on the requested framing (e.g. ?view=bed): damping
+    // from the free camera would leave the first seconds half-framed
+    // between the companion and the fixed Truman-Show focus.
+    let orbitAzimuth = clamp(cameraOrbitRef?.current.azimuth ?? 0, -1.05, 1.05);
+    let focusBlend = clamp(cameraOrbitRef?.current.focusBlend ?? 0, 0, 1);
+    let orbitElevation = clamp(cameraOrbitRef?.current.elevation ?? 0, -0.12, 0.5);
+    let orbitZoom = clamp(cameraOrbitRef?.current.zoom ?? 1, 0.6, 2.1);
     let walkStartProgress = 0;
     let walkSegmentDistance = 0;
     let wasMoving = false;
@@ -332,7 +345,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
     const idleRetargetRotation = new Quaternion();
     const walkRetargetRotation = new Quaternion();
     const sourceRetargetDelta = new Quaternion();
-    const camera = new PerspectiveCamera(40, 1, 0.05, 100);
+    const camera = new PerspectiveCamera(48, 1, 0.05, 100);
     const scene = new Scene();
     // Calm deep blue-night behind the room: orbiting the camera never
     // reveals a beige void or the raw edge of the set.
@@ -714,10 +727,19 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         const walkingBack = activity.activity === 'walking-to-desk';
         const walkingToBed = activity.activity === 'walking-to-bed';
         const walkingFromBed = activity.activity === 'walking-from-bed';
+        const gamingAtDesk = sharedActivity === 'gaming' && !sharedTravelling
+          && nearSpot(deskPositionX, avatarHeight * LIVE_BEDROOM_DESK_STAND_Z_RATIO);
         const playingAtDesk = activity.activity === 'playing-at-desk'
+          || gamingAtDesk
           || (sharedActivity === 'desk' && !sharedTravelling
             && nearSpot(deskPositionX, avatarHeight * LIVE_BEDROOM_DESK_STAND_Z_RATIO));
-        const checkingPlant = activity.activity === 'checking-plant';
+        // Cooking at the snack cart and cuddling the plush cat reuse
+        // the gentle reach-down pose, only once actually at the spot.
+        const checkingPlant = activity.activity === 'checking-plant'
+          || (sharedActivity === 'cooking' && !sharedTravelling
+            && nearSpot(avatarHeight * -0.2, avatarHeight * 0.34))
+          || (sharedActivity === 'cat' && !sharedTravelling
+            && nearSpot(avatarHeight * 0.42, avatarHeight * 0.3));
         const stretching = activity.activity === 'stretching'
           || (sharedActivity === 'stretch' && !sharedTravelling);
         const atCamera = (
@@ -746,9 +768,10 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         // whenever the direct line would cross one of them.
         const roomObstacles: RoomObstacle[] = [
           { kind: 'rect', minX: h * 0.9, maxX: h * 1.86, minZ: h * -0.78, maxZ: h * -0.26 },
-          { kind: 'circle', x: h * 0.9, z: h * -0.52, radius: h * 0.3 },
+          { kind: 'rect', minX: h * 1.3, maxX: h * 1.78, minZ: h * -0.4, maxZ: h * 0.06 },
           { kind: 'rect', minX: h * -2.2, maxX: h * -0.8, minZ: h * -0.95, maxZ: h * -0.15 },
           { kind: 'rect', minX: h * 1.85, maxX: h * 2.75, minZ: h * -0.95, maxZ: h * -0.2 },
+          { kind: 'rect', minX: h * -0.5, maxX: h * 0.1, minZ: h * 0.48, maxZ: h * 0.88 },
         ];
         const setWanderTarget = (target: { x: number; z: number; faceWindow?: boolean }) => {
           if (wanderSpeed < h * 0.02) wanderMoveHeading = modelRoot.rotation.y;
@@ -1033,9 +1056,9 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           bedroom.avatarShadow.position.z = modelRoot.position.z;
           bedroom.avatarShadow.visible = !bedPose;
           bedroom.sleepCover.visible = sleepBlend > 0.88;
-          bedroom.updateMonitor(elapsed, playingAtDesk
-            || (sharedActivity === 'snack' && !sharedTravelling
-              && nearSpot(deskPositionX, avatarHeight * LIVE_BEDROOM_DESK_STAND_Z_RATIO)));
+          bedroom.updateMonitor(elapsed, gamingAtDesk ? 'game'
+            : playingAtDesk ? 'stream' : 'off');
+          bedroom.updateLife(elapsed, sharedActivity);
           bedroom.keyboardKeys.forEach((key, index) => {
             const restY = Number(key.userData.restY);
             if (!Number.isFinite(restY)) return;
@@ -1087,24 +1110,33 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         // User orbit (drag) + pinch zoom, softly damped and clamped so the
         // companion is never lost and the camera stays inside the room.
         const orbit = cameraOrbitRef?.current;
-        orbitAzimuth = MathUtils.damp(orbitAzimuth, clamp(orbit?.azimuth ?? 0, -0.8, 0.8), 8, delta);
-        orbitElevation = MathUtils.damp(orbitElevation, clamp(orbit?.elevation ?? 0, -0.12, 0.42), 8, delta);
-        orbitZoom = MathUtils.damp(orbitZoom, clamp(orbit?.zoom ?? 1, 0.65, 1.45), 8, delta);
+        orbitAzimuth = MathUtils.damp(orbitAzimuth, clamp(orbit?.azimuth ?? 0, -1.05, 1.05), 8, delta);
+        orbitElevation = MathUtils.damp(orbitElevation, clamp(orbit?.elevation ?? 0, -0.12, 0.5), 8, delta);
+        orbitZoom = MathUtils.damp(orbitZoom, clamp(orbit?.zoom ?? 1, 0.6, 2.1), 8, delta);
         const cameraLookY = avatarHeight * (bedPose ? 0.38 : 0.5);
-        const offsetX = baseCameraX - cameraLookX;
-        const offsetZ = baseCameraZ - cameraLookZ;
+        // Fixed Truman-Show cameras blend the look target (and the
+        // camera offset) toward their focus point; the free camera
+        // (focusBlend 0) keeps following the companion.
+        focusBlend = MathUtils.damp(focusBlend, clamp(orbit?.focusBlend ?? 0, 0, 1), 3.2, delta);
+        const fixedLookX = (orbit?.focusX ?? 0) * avatarHeight;
+        const fixedLookZ = (orbit?.focusZ ?? 0) * avatarHeight;
+        const camLookX = cameraLookX + (fixedLookX - cameraLookX) * focusBlend;
+        const camLookZ = cameraLookZ + (fixedLookZ - cameraLookZ) * focusBlend;
+        const offsetX = (baseCameraX - cameraLookX) * (1 - focusBlend);
+        const offsetZ = (baseCameraZ - cameraLookZ) * (1 - focusBlend)
+          + cameraDistance() * focusBlend;
         const cosA = Math.cos(orbitAzimuth);
         const sinA = Math.sin(orbitAzimuth);
         camera.position.set(
-          cameraLookX + (offsetX * cosA + offsetZ * sinA) * orbitZoom,
+          camLookX + (offsetX * cosA + offsetZ * sinA) * orbitZoom,
           cameraLookY + avatarHeight * 0.32 + Math.sin(orbitElevation) * Math.hypot(offsetX, offsetZ) * orbitZoom,
-          cameraLookZ + (-offsetX * sinA + offsetZ * cosA) * orbitZoom,
+          camLookZ + (-offsetX * sinA + offsetZ * cosA) * orbitZoom,
         );
         // Keep the camera inside the finished room volume at all times.
-        camera.position.x = clamp(camera.position.x, -avatarHeight * 3.4, avatarHeight * 3.4);
-        camera.position.y = clamp(camera.position.y, avatarHeight * 0.28, avatarHeight * 2.6);
-        camera.position.z = clamp(camera.position.z, -avatarHeight * 0.4, avatarHeight * 4.6);
-        camera.lookAt(cameraLookX, cameraLookY, cameraLookZ);
+        camera.position.x = clamp(camera.position.x, -avatarHeight * 3.9, avatarHeight * 3.9);
+        camera.position.y = clamp(camera.position.y, avatarHeight * 0.28, avatarHeight * 2.75);
+        camera.position.z = clamp(camera.position.z, -avatarHeight * 0.4, avatarHeight * 5.25);
+        camera.lookAt(camLookX, cameraLookY, camLookZ);
 
         const deskHeading = Math.atan2(
           monitorPositionX - modelRoot.position.x,

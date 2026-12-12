@@ -73,16 +73,16 @@ test("autonomy: a tired companion takes himself to bed and sleeps", () => {
   assert.ok(Math.abs(seen.position.x + 1.05) < 0.1, "he is at the bed");
 });
 
-test("autonomy: a hungry companion gets himself a snack", () => {
+test("autonomy: a hungry companion cooks himself a snack", () => {
   const companion = new SharedCompanion({
     now: NOON_PARIS,
     random: () => 0.5,
     restored: { energy: 90, fullness: 25, mood: 80 },
   });
   const seen = companion.snapshot(NOON_PARIS + 10_000);
-  assert.equal(seen.activity.kind, "snack");
+  assert.equal(seen.activity.kind, "cooking");
   const later = companion.snapshot(NOON_PARIS + 90_000);
-  assert.ok(later.fullness > 25, `snack raised fullness to ${later.fullness}`);
+  assert.ok(later.fullness > 25, `cooking raised fullness to ${later.fullness}`);
 });
 
 test("autonomy: at night he goes to sleep on his own", () => {
@@ -149,7 +149,7 @@ test("visitor sleep walks to the bed first, never sleeps mid-room", () => {
 test("autonomy never crosses desk, chair or bed over a long life", () => {
   const obstacles = [
     { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
-    { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
+    { minX: 1.3, maxX: 1.78, minZ: -0.4, maxZ: 0.06 },
     { minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
     { minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
   ];
@@ -340,4 +340,48 @@ test("presence: interacting counts as a visitor", () => {
   // 9 minutes after the interaction, at night, he parks dormant.
   const dormant = companion.snapshot(lateNight + 16 * 60_000, { present: false });
   assert.equal(dormant.dormant, true);
+});
+
+test("visitor chat is shared, sanitized, and he reacts in his bubble", () => {
+  const noonParis = Date.UTC(2026, 11, 12, 11, 0);
+  const companion = new SharedCompanion({ now: noonParis, random: () => 0 });
+  const after = companion.act("chat", {
+    name: "Luna<script>", text: "Salut Maxime ! https://spam.example <b>cool</b>", id: "chat-1",
+  }, noonParis + 1_000);
+  assert.equal(after.chat?.length, 1);
+  assert.equal(after.chat?.[0]?.name, "Lunascript");
+  assert.ok(!after.chat?.[0]?.text.includes("http"), "links stripped");
+  assert.ok(!after.chat?.[0]?.text.includes("<"), "markup stripped");
+  assert.match(after.activity.thoughtFr, /Je te lis, Lunascript/);
+  const seenByOther = companion.snapshot(noonParis + 2_000);
+  assert.equal(seenByOther.chat?.[0]?.text, after.chat?.[0]?.text);
+});
+
+test("virtual gifts count for the day and he thanks the giver", () => {
+  const noonParis = Date.UTC(2026, 11, 12, 11, 0);
+  const companion = new SharedCompanion({ now: noonParis, random: () => 0 });
+  companion.act("gift", { gift: "heart", name: "Kev", id: "g1" }, noonParis + 1_000);
+  const after = companion.act("gift", { gift: "cookie", name: "Kev", id: "g2" }, noonParis + 2_000);
+  assert.equal(after.gifts?.heart, 1);
+  assert.equal(after.gifts?.cookie, 1);
+  assert.equal(after.lastAction?.gift, "cookie");
+  assert.match(after.activity.thoughtFr, /Kev m’a offert un cookie, merci/);
+});
+
+test("autonomous life includes gaming, cooking and the plush cat", () => {
+  const noonParis = Date.UTC(2026, 11, 12, 11, 0);
+  const kinds = new Set<string>();
+  for (const roll of [0.22, 0.7, 0.9]) {
+    const companion = new SharedCompanion({
+      now: noonParis,
+      random: () => roll,
+      restored: { fullness: roll === 0.9 ? 20 : 80, mood: 80, energy: 90 },
+    });
+    // Idle settles, then he chooses an activity and walks to its spot.
+    const later = companion.snapshot(noonParis + 55_000);
+    kinds.add(later.activity.kind);
+  }
+  assert.ok(kinds.has("gaming"), `expected gaming, got ${[...kinds]}`);
+  assert.ok(kinds.has("cat"), `expected cat, got ${[...kinds]}`);
+  assert.ok(kinds.has("cooking"), `expected cooking, got ${[...kinds]}`);
 });

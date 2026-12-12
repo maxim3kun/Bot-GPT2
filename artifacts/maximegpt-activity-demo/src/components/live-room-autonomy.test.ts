@@ -18,6 +18,7 @@ import {
   LIVE_BEDROOM_BED_SLEEP_Y_RATIO,
   LIVE_BEDROOM_BED_LENGTH_RATIO,
   LIVE_BEDROOM_BED_WIDTH_RATIO,
+  LIVE_BEDROOM_CHAIR_X_RATIO,
   LIVE_BEDROOM_CHAIR_Z_RATIO,
   LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO,
   LIVE_BEDROOM_DESK_STAND_Z_RATIO,
@@ -282,7 +283,7 @@ test('keeps the curved room stroll clear of the desk, chair, bed, and window', (
   const deskX = LIVE_BEDROOM_DESK_X_RATIO;
   const deskZ = -0.52;
   const desk = { left: deskX - 0.39, right: deskX + 0.39, front: deskZ + 0.17, back: deskZ - 0.17 };
-  const chair = { x: deskX - 0.48, z: LIVE_BEDROOM_CHAIR_Z_RATIO, radiusX: 0.135, radiusZ: 0.125 };
+  const chair = { x: LIVE_BEDROOM_CHAIR_X_RATIO, z: LIVE_BEDROOM_CHAIR_Z_RATIO, radiusX: 0.24, radiusZ: 0.24 };
   const bed = {
     left: windowX - 0.82 - 1.02 / 2,
     right: windowX - 0.82 + 1.02 / 2,
@@ -336,7 +337,7 @@ test('routes Maxime to the bedside without crossing the bed or desk chair', () =
     { x: approachX, z: approachZ },
     36,
   );
-  const chairX = LIVE_BEDROOM_DESK_X_RATIO * height - 0.48 * height;
+  const chairX = LIVE_BEDROOM_CHAIR_X_RATIO * height;
 
   assert.equal(route.length, 37);
   for (const point of route) {
@@ -432,12 +433,12 @@ test('softens the source animation when retargeting it onto the VRM rest pose', 
 // Furniture footprints (height ratios) mirroring live-vrm-avatar.
 const ROOM_OBSTACLES: RoomObstacle[] = [
   { kind: 'rect', minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
-  { kind: 'circle', x: 0.9, z: -0.52, radius: 0.3 },
+  { kind: 'rect', minX: 1.3, maxX: 1.78, minZ: -0.4, maxZ: 0.06 },
   { kind: 'rect', minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
   { kind: 'rect', minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
 ];
 const ROOM_POIS = [
-  { x: 1.22, z: -0.12 }, { x: 0.6, z: -0.38 }, { x: 0.88, z: 0.34 },
+  { x: 1.14, z: -0.12 }, { x: 0.6, z: -0.38 }, { x: 0.88, z: 0.34 },
   { x: -1.05, z: 0.02 }, { x: 0.85, z: 0.02 },
 ];
 
@@ -468,7 +469,7 @@ test('planned strolls between every pair of spots never cross furniture', () => 
 });
 
 test('push-out keeps the avatar outside desk, chair and bed', () => {
-  for (const inside of [{ x: 1.38, z: -0.52 }, { x: 0.9, z: -0.52 }, { x: -0.26, z: -0.61 }]) {
+  for (const inside of [{ x: 1.38, z: -0.52 }, { x: 1.54, z: -0.18 }, { x: -0.26, z: -0.61 }]) {
     const pushed = pushOutOfRoomObstacles(inside, ROOM_OBSTACLES);
     for (const o of ROOM_OBSTACLES) {
       if (o.kind === 'circle') assert.ok(Math.hypot(pushed.x - o.x, pushed.z - o.z) >= o.radius - 1e-9);
@@ -632,7 +633,7 @@ import {
 test('camera visit spot is close to the viewers and clear of furniture', () => {
   const obstacles = [
     { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
-    { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
+    { minX: 1.3, maxX: 1.78, minZ: -0.4, maxZ: 0.06 },
     { minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
     { minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
   ];
