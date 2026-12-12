@@ -174,64 +174,124 @@ function legPoseAt(phase: number, swingStart: number): LegPose {
   const sinAmplitude = Math.sin(ROOM_WALK_HIP_AMPLITUDE);
   if (local < swingFraction) {
     // Swing: foot leaves behind the body and lands ahead. Smoothstep in
-    // foot-offset space, knee lifts the foot clear of the floor.
+    // foot-offset space; the knee flexes early (peak just after toe-off,
+    // like a human leg folding to clear the floor) and extends again
+    // before touchdown. The ankle starts plantarflexed from toe-off,
+    // dorsiflexes for clearance, then levels for heel strike.
     const p = local / swingFraction;
     const eased = p * p * (3 - 2 * p);
     const hip = Math.asin(-sinAmplitude + 2 * sinAmplitude * eased);
     return {
       hip,
-      knee: Math.sin(Math.PI * p) * 0.68,
-      foot: -hip * 0.45 + Math.sin(Math.PI * p) * 0.16,
+      knee: Math.sin(Math.PI * Math.pow(p, 0.82)) * 0.72,
+      foot: -hip * 0.4 + Math.sin(Math.PI * p) * 0.2 - 0.16 * (1 - p) * (1 - p),
     };
   }
   // Stance: foot offset decreases LINEARLY with phase, so the planted
   // foot moves backwards relative to the body at exactly body speed.
   // A sinusoidal hip (the previous gait) makes stance foot speed vary
   // from zero to 1.57x body speed, which is precisely the surfing look.
+  // Knee: soft loading response early, near-straight mid-stance.
+  // Ankle: foot stays roughly flat, then plantarflexes into toe-off
+  // (negative = toes push down/back; positive would lift the toes).
   const q = (local - swingFraction) / ROOM_WALK_STANCE_FRACTION;
   const hip = Math.asin(sinAmplitude - 2 * sinAmplitude * q);
-  return { hip, knee: 0.06 * Math.sin(Math.PI * q) + 0.02, foot: -hip * 0.6 };
+  const toeOff = smoothstep01((q - 0.78) / 0.22);
+  return {
+    hip,
+    knee: 0.02 + 0.07 * Math.sin(Math.PI * Math.min(1, q * 1.6)) * (1 - q * 0.55),
+    foot: -hip * 0.82 - toeOff * 0.3 + 0.13 * (1 - smoothstep01(q / 0.12)),
+  };
 }
 
-export function getRoomWalkPose(seconds: number): RoomWalkPose {
+const smoothstep01 = (t: number) => {
+  const c = clamp(t, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
+/**
+ * Stride-length scale for a given gait amplitude. Step length must shrink
+ * with amplitude (sin of the hip swing), otherwise the planted foot moves
+ * backwards slower than the body and surfs forwards — exactly what an
+ * amplitude floor at low speed used to cause. Phase advance per metre is
+ * 1 / (nominalStride * roomWalkStrideScale(amplitude)).
+ */
+export function roomWalkStrideScale(amplitude: number): number {
+  const a = clamp(Number.isFinite(amplitude) ? amplitude : 0, 0, 1);
+  return Math.sin(a * ROOM_WALK_HIP_AMPLITUDE) / Math.sin(ROOM_WALK_HIP_AMPLITUDE);
+}
+
+/**
+ * Walk pose at a phase, scaled by `amplitude` (0 = standing neutral,
+ * 1 = full stroll stride). Amplitude follows real speed with NO floor:
+ * starting, slowing and stopping shrink the steps toward neutral instead
+ * of gliding on full-size steps. Pair with roomWalkStrideScale so the
+ * stance foot speed matches body speed at every amplitude.
+ *
+ * Sign conventions (this VRM's normalized space: facing -Z, left -X):
+ * hip/shoulder flexion is +X, knee bend -X, elbow flexion is rotation Y
+ * (left -phi, right +phi — see live-vrm-avatar). Pelvis yaw is negative
+ * when the left leg is forward (left pelvis forward), shoulders counter
+ * it; both signs were previously inverted, which read as robotic.
+ * leftElbow/rightElbow are total elbow flexion in radians.
+ */
+export function getRoomWalkPose(seconds: number, amplitude = 1): RoomWalkPose {
+  const a = clamp(Number.isFinite(amplitude) ? amplitude : 1, 0, 1);
   const cycle = ((seconds % ROOM_WALK_CYCLE_SECONDS) + ROOM_WALK_CYCLE_SECONDS)
     % ROOM_WALK_CYCLE_SECONDS;
   const phase = cycle / ROOM_WALK_CYCLE_SECONDS;
   const left = legPoseAt(phase, LEFT_SWING_START);
   const right = legPoseAt(phase, RIGHT_SWING_START);
-  // Human, relaxed gait: pelvis and shoulders counter-rotate, arms
-  // swing opposite their same-side leg with soft elbows, a small dip
-  // (never a lift, so planted feet stay planted) twice per cycle.
   const swing = (left.hip - right.hip) / 2;
+  const leftArmSwing = -left.hip * 0.7;
+  const rightArmSwing = -right.hip * 0.7;
+  // Elbow flexes a little more as that arm swings forwards, relaxes as
+  // it swings back; never fully straight, never folded.
+  const elbow = (armSwing: number) => 0.14 + (0.13 + armSwing * 0.45) * a;
   return {
-    leftHip: left.hip,
-    rightHip: right.hip,
-    leftKnee: left.knee,
-    rightKnee: right.knee,
-    leftFoot: left.foot,
-    rightFoot: right.foot,
-    leftArmSwing: -left.hip * 0.52,
-    rightArmSwing: -right.hip * 0.52,
-    pelvisSway: Math.sin(phase * TWO_PI) * 0.006,
-    pelvisYaw: swing * 0.16,
-    pelvisRoll: Math.sin(phase * TWO_PI) * 0.028,
-    shoulderYaw: -swing * 0.2,
-    leftElbow: 0.16 + Math.max(0, -left.hip) * 0.35,
-    rightElbow: 0.16 + Math.max(0, -right.hip) * 0.35,
-    bodyBob: -0.004 * (0.5 - 0.5 * Math.cos(phase * TWO_PI * 2)),
-    torsoTwist: -swing * 0.1,
+    leftHip: left.hip * a,
+    rightHip: right.hip * a,
+    leftKnee: left.knee * a,
+    rightKnee: right.knee * a,
+    leftFoot: left.foot * a,
+    rightFoot: right.foot * a,
+    leftArmSwing: leftArmSwing * a,
+    rightArmSwing: rightArmSwing * a,
+    // Lateral weight shift toward the stance leg (left swing peaks near
+    // phase 0.31, weight on the right = +X in normalized space).
+    pelvisSway: Math.sin(phase * TWO_PI) * 0.006 * a,
+    pelvisYaw: -swing * 0.18 * a,
+    // Pelvis drops slightly toward the swing side.
+    pelvisRoll: Math.sin(phase * TWO_PI) * 0.035 * a,
+    shoulderYaw: swing * 0.22 * a,
+    leftElbow: elbow(leftArmSwing),
+    rightElbow: elbow(rightArmSwing),
+    // Dip at double support (phase ~0.06/0.56), level at mid-stance;
+    // never a lift, so planted feet stay planted.
+    bodyBob: -0.0055 * (0.5 + 0.5 * Math.cos((phase - 0.06) * TWO_PI * 2)) * a * a,
+    torsoTwist: swing * 0.12 * a,
   };
 }
 
 /**
  * Sleep transition keyframes (height ratios), played forwards to lie
- * down and backwards to get up: stand beside the bed -> sit on the
- * edge (hips/knees bent, feet near the floor) -> swing onto the bed
- * and lie on his back along it, head on the pillow. Lying orientation
- * is Euler XYZ (-pi/2, 0, pi/2): local +Y (head) points -X along the
- * bed and local +Z (front) points +Y up, so he lies ON his back with
- * body thickness vertical. The old rotZ-only pose laid him on his
- * side, width vertical, sunk halfway into the mattress.
+ * down and backwards to get up, aligned with the bedroom scene: bed
+ * centre (-1.5, -0.55), length 1.25 (x -2.125..-0.875), width 0.62
+ * (z -0.86..-0.24), mattress top 0.26, duvet top ~0.295, pillow centre
+ * x -1.84 / top 0.33. This VRM's proportions (measured): hip joint at
+ * 0.546h, hips origin 0.584h, head joint 0.879h, thigh 0.221h, shin
+ * 0.270h, ankle 0.055h.
+ *
+ * Choreography: stand at the approach point -> sit on the bed edge
+ * (hips ON the mattress at z -0.30, just inside the -0.24 edge; the
+ * old sitZ -0.14 left the hips floating in front of the bed, and sitY
+ * -0.19 left them ~7cm too high) with feet flat on the floor in front
+ * -> tip sideways along the bed (rotZ) while the legs swing up and
+ * straighten, buttocks pivoting on the mattress -> roll onto his back
+ * (rotX). Tipping then rolling keeps the head arcing over the bed;
+ * rotating both axes at once swung the head back toward the wall.
+ * Lying: root (feet) x -0.93, so the head centre lands at x ~-1.86,
+ * on the pillow; body plane y 0.38 puts the back on the duvet.
  */
 export interface SleepPose {
   x: number; z: number; y: number;
@@ -239,22 +299,37 @@ export interface SleepPose {
   /** 0 standing/lying straight, 1 sitting with bent hips and knees. */
   sit: number;
 }
-const smoothstep = (t: number) => { const c = clamp(t, 0, 1); return c * c * (3 - 2 * c); };
+export const SLEEP_SIT_X = -1.08;
+export const SLEEP_SIT_Z = -0.3;
+export const SLEEP_SIT_Y = -0.23;
+export const SLEEP_LIE_X = -0.93;
+export const SLEEP_LIE_Z = -0.55;
+export const SLEEP_LIE_Y = 0.38;
 export function sleepPoseAt(blend: number): SleepPose {
   const t = clamp(blend, 0, 1);
-  const sit = smoothstep(t / 0.3);
-  const lie = smoothstep((t - 0.34) / 0.66);
-  // Sit spot: root (feet) in front of the bed edge; root drops so the
-  // hips land on the mattress top once the legs bend.
-  const sitX = -1.05; const sitZ = -0.14; const sitY = -0.19;
-  const lieX = -1.0; const lieZ = -0.55; const lieY = 0.37;
+  const sitIn = smoothstep01(t / 0.26);
+  const tip = smoothstep01((t - 0.3) / 0.38);
+  const roll = smoothstep01((t - 0.66) / 0.3);
+  // Legs stay folded while the body starts tipping (swing up), then
+  // straighten along the bed.
+  const sit = sitIn * (1 - smoothstep01((tip - 0.25) / 0.65));
+  // Root height while tipping: hips pivot on the mattress, so the root
+  // rises as cos(tip) falls. On his side the body centre sits a
+  // half-width above the mattress (0.35), on his back a half-thickness
+  // above the duvet (0.38).
+  const tipY = 0.35 - 0.584 * Math.cos(tip * Math.PI / 2);
+  const y = SLEEP_SIT_Y * sitIn * (1 - tip)
+    + tipY * tip
+    + (SLEEP_LIE_Y - 0.35) * roll
+    + Math.sin(tip * Math.PI) * 0.03;
   return {
-    x: -1.05 + (sitX + 1.05) * sit + (lieX - sitX) * lie,
-    z: 0.02 + (sitZ - 0.02) * sit + (lieZ - sitZ) * lie,
-    y: sitY * sit + (lieY - sitY) * lie + Math.sin(lie * Math.PI) * 0.2,
-    rotX: -lie * Math.PI / 2 + 0,
-    rotZ: lie * Math.PI / 2,
-    sit: sit * (1 - lie),
+    x: -1.05 + (SLEEP_SIT_X + 1.05) * sitIn + (SLEEP_LIE_X - SLEEP_SIT_X) * tip,
+    z: 0.02 + (SLEEP_SIT_Z - 0.02) * sitIn + (SLEEP_LIE_Z - SLEEP_SIT_Z) * tip,
+    y,
+    // Slight lean back while seated, then roll onto his back.
+    rotX: -0.07 * sitIn * (1 - tip) - roll * Math.PI / 2 + 0,
+    rotZ: tip * Math.PI / 2,
+    sit,
   };
 }
 
@@ -691,8 +766,11 @@ export function advanceSharedWalk(
   if (forward <= 0) {
     return { x: current.x, z: current.z, forwardDistance: 0, moving: false };
   }
-  // Lateral correction capped well below the forward motion.
-  const lateral = clamp(stepX * faceZ - stepZ * faceX, -forward * 0.35, forward * 0.35);
+  // Lateral correction capped far below the forward motion: sideways
+  // translation while the legs walk forwards is visible surfing. Path
+  // convergence comes from steering the heading toward the target (the
+  // caller aims facing with a clamped correction), not from sliding.
+  const lateral = clamp(stepX * faceZ - stepZ * faceX, -forward * 0.12, forward * 0.12);
   return {
     x: current.x + faceX * forward + faceZ * lateral,
     z: current.z + faceZ * forward - faceX * lateral,

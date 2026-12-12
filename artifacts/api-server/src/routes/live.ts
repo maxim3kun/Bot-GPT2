@@ -95,6 +95,23 @@ router.post(
         res.status(413).json({ error: "transcript_too_long" });
         return;
       }
+      // Talking to him during sleep hours disturbs him: he stays in
+      // bed and weakly asks not to be disturbed; insisted upon, he
+      // gets up grumpy. Only the Réveiller button wakes him cleanly.
+      const disturbance = (await getCompanion()).disturb();
+      if (disturbance !== "none") {
+        const language = detectPublicLiveLanguage(transcript);
+        const answer = disturbance === "disturbed"
+          ? (language.startsWith("fr")
+            ? "Mmm… ne me dérange pas, je dors…"
+            : "Mmm… please don't disturb me, I'm sleeping…")
+          : (language.startsWith("fr")
+            ? "Grr… d'accord, je me lève, mais je suis pas content…"
+            : "Grr… fine, I'm getting up, but I'm not happy about it…");
+        sessions.appendTurn(sessionId, transcript, answer);
+        res.json({ transcript, answer, language });
+        return;
+      }
       const previous = sessions.getMessages(sessionId);
       const answer = await answerPublicLiveTurn(transcript, previous);
       sessions.appendTurn(sessionId, transcript, answer);
@@ -172,6 +189,11 @@ router.post("/live/close", (req: Request, res: Response) => {
 // In-memory, lazily restored from / persisted to a single Mongo document
 // when available. Clients poll GET and POST their interactions; the
 // response (and everyone else's next poll) carries the shared truth.
+// Polls/interactions are presence: by day he lives unwatched, at night
+// or after a very long absence he parks dormant asleep (no timers, no
+// simulation); a night visitor does not wake him — only the
+// Réveiller button or repeated disturbance does. By day, the next
+// visitor wakes him immediately.
 let companion: SharedCompanion | null = null;
 let companionRestore: Promise<SharedCompanion> | null = null;
 let companionSaveTimer: ReturnType<typeof setTimeout> | null = null;

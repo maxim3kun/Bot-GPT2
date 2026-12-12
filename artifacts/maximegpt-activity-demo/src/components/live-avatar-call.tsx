@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { AvatarCharacter, type AvatarMode } from './avatar-character';
+import { fetchLiveWeather, weatherThought, type LiveWeather } from './live-weather';
 import './live-avatar-call.css';
 
 // The 3D bedroom avatar (three.js + VRM) is heavy: load it lazily so the
@@ -138,15 +139,30 @@ export function LiveAvatarCall({
   const [companion, setCompanion] = useState<CompanionState>(DEFAULT_COMPANION);
   const [foodOpen, setFoodOpen] = useState(false);
   const [bubble, setBubble] = useState('');
-  const [activityThought, setActivityThought] = useState<{ fr: string; en: string } | null>(null);
+  const [activityThought, setActivityThought] = useState<
+    { fr: string; en: string; kind: string; travelling: boolean } | null
+  >(null);
+  const [weather, setWeather] = useState<LiveWeather | null>(null);
   const [reaction, setReaction] = useState<{ kind: ReactionKind; at: number } | null>(null);
   const [floaters, setFloaters] = useState<{ id: number; emoji: string; left: number }[]>([]);
   const sharedPositionRef = useRef<SharedCompanionPosition | null>(null);
   const lastSeenSeqRef = useRef(-1);
   const ownActionIdsRef = useRef(new Set<string>());
   const floaterId = useRef(0);
-  const cameraOrbitRef = useRef({ azimuth: 0, elevation: 0, zoom: 1 });
+  // Default framing: portrait phones zoom out a little so the whole body
+  // (head to feet) clears the top bar and the bubble/action bar below.
+  const defaultOrbitRef = useRef((() => {
+    const aspect = typeof window !== 'undefined' && window.innerHeight > 0
+      ? window.innerWidth / window.innerHeight
+      : 1;
+    return { azimuth: 0, elevation: 0, zoom: aspect < 0.75 ? 1.18 : aspect < 1 ? 1.08 : 1 };
+  })());
+  const cameraOrbitRef = useRef({ ...defaultOrbitRef.current });
   const [cameraMoved, setCameraMoved] = useState(false);
+  const userCameraRef = useRef(false);
+  const sleepFramingRef = useRef(false);
+  const orbitAnimationRef = useRef<number | undefined>(undefined);
+  const [loadSlow, setLoadSlow] = useState(false);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{ startX: number; startY: number; at: number; dragged: boolean; pinch: number } | null>(null);
   const bubbleTimer = useRef<number | undefined>(undefined);
@@ -179,13 +195,15 @@ export function LiveAvatarCall({
     const batch = emojis.map((emoji) => ({
       id: ++floaterId.current,
       emoji,
-      left: 38 + Math.random() * 24,
+      // While he sleeps his head is on the left (in the bed): floaters
+      // rise from there instead of from the middle of the room.
+      left: companion.sleeping ? 12 + Math.random() * 12 : 38 + Math.random() * 24,
     }));
     setFloaters((prev) => [...prev.slice(-8), ...batch]);
     window.setTimeout(() => {
       setFloaters((prev) => prev.filter((f) => !batch.some((b) => b.id === f.id)));
     }, 2400);
-  }, []);
+  }, [companion.sleeping]);
 
   const react = useCallback((kind: ReactionKind, emojis: string[]) => {
     setReaction({ kind, at: Date.now() });
@@ -211,7 +229,12 @@ export function LiveAvatarCall({
       };
     }
     if (shared.activity) {
-      setActivityThought({ fr: shared.activity.thoughtFr, en: shared.activity.thoughtEn });
+      setActivityThought({
+        fr: shared.activity.thoughtFr,
+        en: shared.activity.thoughtEn,
+        kind: shared.activity.kind,
+        travelling: Boolean(shared.activity.travelling),
+      });
     }
     const action = shared.lastAction;
     if (action && action.seq > lastSeenSeqRef.current) {
@@ -263,11 +286,114 @@ export function LiveAvatarCall({
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [applyShared]);
 
+  // Real weather for the window bubble (shared cache with the 3D sky).
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      void fetchLiveWeather().then((next) => { if (!cancelled) setWeather(next); });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 15 * 60_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, []);
+
+  const animateOrbitTo = useCallback((target: { azimuth: number; elevation: number; zoom: number }) => {
+    window.cancelAnimationFrame(orbitAnimationRef.current ?? 0);
+    const from = { ...cameraOrbitRef.current };
+    const startedAt = performance.now();
+    const duration = 1600;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / duration);
+      const eased = t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2;
+      cameraOrbitRef.current = {
+        azimuth: from.azimuth + (target.azimuth - from.azimuth) * eased,
+        elevation: from.elevation + (target.elevation - from.elevation) * eased,
+        zoom: from.zoom + (target.zoom - from.zoom) * eased,
+      };
+      if (t < 1) orbitAnimationRef.current = window.requestAnimationFrame(step);
+    };
+    orbitAnimationRef.current = window.requestAnimationFrame(step);
+  }, []);
+
+  const sleepOrbit = useCallback(() => {
+    const aspect = window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 1;
+    // Orbit to the foot-right of the bed and pull back: the lying body
+    // (head far left in the bed) fits whole, head included, even in
+    // portrait where the horizontal field of view is very narrow.
+    // Values stay inside the renderer's own orbit clamps (azimuth
+    // +-0.8, zoom <= 1.45 in live-vrm-avatar). Checked by projecting the
+    // head (-1.92h) and feet (-1.0h): in narrow portrait (aspect 0.46)
+    // the head lands at ~4% from the left edge, feet at ~34%, both
+    // around 42-46% height, clear of the bubble below.
+    return {
+      azimuth: 0.78,
+      elevation: 0.24,
+      zoom: aspect < 0.75 ? 1.45 : aspect < 1.2 ? 1.32 : 1.15,
+    };
+  }, []);
+
+  // Gentle recentring on the bed when he falls asleep (unless the user
+  // has framed the camera themselves), and back to default on waking.
+  useEffect(() => {
+    if (!vrmLoaded || userCameraRef.current) return;
+    if (companion.sleeping) {
+      sleepFramingRef.current = true;
+      setCameraMoved(true);
+      animateOrbitTo(sleepOrbit());
+    } else if (sleepFramingRef.current) {
+      // Keep the bed framing through the 3.4s get-up transition: returning
+      // to default immediately cut his head off-frame while he was still
+      // lying/sitting in the bed (verified by screenshot).
+      const timer = window.setTimeout(() => {
+        sleepFramingRef.current = false;
+        setCameraMoved(false);
+        animateOrbitTo({ ...defaultOrbitRef.current });
+      }, 4_200);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [companion.sleeping, vrmLoaded, animateOrbitTo, sleepOrbit]);
+
+  // If the 3D model is very slow (or fails), bring the UI back instead
+  // of leaving the loading screen up forever.
+  useEffect(() => {
+    if (vrmLoaded) return;
+    const timer = window.setTimeout(() => setLoadSlow(true), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [vrmLoaded]);
+
+  // Sleep hours (Europe/Paris, mirroring the server): poking him
+  // does not wake him — he stays in bed and weakly asks not to be
+  // disturbed; insisted upon, the server gets him up grumpy. Only
+  // the Réveiller button wakes him cleanly at night.
+  const nightDisturbancesRef = useRef<{ count: number; since: number }>({ count: 0, since: 0 });
+  const disturbAtNight = useCallback((action: string, extra: Record<string, unknown> = {}) => {
+    if (!companion.sleeping) return false;
+    const hour = Number(new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Paris', hour: 'numeric', hourCycle: 'h23',
+    }).format(new Date())) % 24;
+    if (!(hour >= 23 || hour < 7)) return false;
+    const now = Date.now();
+    const track = nightDisturbancesRef.current;
+    if (now - track.since > 10 * 60_000) { track.count = 0; track.since = now; }
+    track.count += 1;
+    postAction(action, extra);
+    spawnFloaters(['💤']);
+    if (track.count >= 3) {
+      track.count = 0;
+      say('Grr… d’accord, je me lève, mais je suis pas content…', "Grr… fine, I'm getting up, but I'm not happy about it…");
+    } else {
+      say('Mmm… ne me dérange pas, je dors…', "Mmm… please don't disturb me, I'm sleeping…");
+    }
+    return true;
+  }, [companion.sleeping, postAction, say, spawnFloaters]);
+
   const wakeIfSleeping = useCallback(() => {
     setCompanion((prev) => (prev.sleeping ? { ...prev, sleeping: false, updatedAt: Date.now() } : prev));
   }, []);
 
   const feed = (food: (typeof FOODS)[number]) => {
+    if (disturbAtNight('feed', { food: food.id })) { setFoodOpen(false); return; }
     wakeIfSleeping();
     setFoodOpen(false);
     setCompanion((prev) => ({
@@ -286,6 +412,7 @@ export function LiveAvatarCall({
   };
 
   const pet = () => {
+    if (disturbAtNight('pet')) return;
     if (companion.sleeping) {
       say('Zzz… doucement, je dors…', 'Zzz… gently, I am sleeping…');
       spawnFloaters(['💤']);
@@ -298,6 +425,7 @@ export function LiveAvatarCall({
   };
 
   const play = () => {
+    if (disturbAtNight('play')) return;
     wakeIfSleeping();
     setCompanion((prev) => ({
       ...prev,
@@ -313,6 +441,7 @@ export function LiveAvatarCall({
   };
 
   const compliment = () => {
+    if (disturbAtNight('compliment')) return;
     wakeIfSleeping();
     setCompanion((prev) => ({ ...prev, sleeping: false, mood: clampGauge(prev.mood + 8), updatedAt: Date.now() }));
     postAction('compliment');
@@ -335,7 +464,9 @@ export function LiveAvatarCall({
   };
 
   const idleBubble = companion.sleeping
-    ? t('Zzz…', 'Zzz…')
+    ? (activityThought && !activityThought.fr.startsWith('Zzz')
+      ? t(activityThought.fr, activityThought.en)
+      : t('Zzz…', 'Zzz…'))
     : companion.fullness < 30
       ? t('J’ai un petit creux… tu me donnes à manger ?', "I'm a bit hungry… could you feed me?")
       : companion.energy < 30
@@ -343,7 +474,9 @@ export function LiveAvatarCall({
         : companion.mood < 35
           ? t('Tu me fais un câlin ?', 'Could I have a cuddle?')
           : activityThought
-            ? t(activityThought.fr, activityThought.en)
+            ? activityThought.kind === 'window' && !activityThought.travelling && weather
+              ? t(weatherThought(weather).fr, weatherThought(weather).en)
+              : t(activityThought.fr, activityThought.en)
             : t('Salut ! Nourris-moi, caresse-moi, ou parle-moi au micro.', 'Hi! Feed me, pet me, or talk to me with the mic.');
 
   const bubbleText = starting
@@ -362,10 +495,13 @@ export function LiveAvatarCall({
     { key: 'energy', label: t('Énergie', 'Energy'), value: companion.energy, icon: '⚡' },
   ] as const;
 
+  const loading = !vrmLoaded && !loadSlow;
+
   return (
     <main className="live-call-page live-companion-page" data-status={status} data-testid="live-voice-page">
       <section
-        className={`live-companion-stage${companion.sleeping ? ' live-companion-stage--sleeping' : ''}`}
+        className={`live-companion-stage${companion.sleeping ? ' live-companion-stage--sleeping' : ''}${loading ? ' live-companion-stage--loading' : ''}`}
+        aria-busy={loading}
         aria-label={t('Ton compagnon Maxime', 'Your companion Maxime')}
         data-testid="live-avatar-stage"
       >
@@ -396,7 +532,9 @@ export function LiveAvatarCall({
                 const dist = Math.hypot(a.x - b.x, a.y - b.y);
                 if (gestureRef.current.pinch > 0) {
                   const orbit = cameraOrbitRef.current;
-                  orbit.zoom = Math.max(0.65, Math.min(1.45, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist))));
+                  orbit.zoom = Math.max(0.8, Math.min(1.45, orbit.zoom * (gestureRef.current.pinch / Math.max(1, dist))));
+                  userCameraRef.current = true;
+                  window.cancelAnimationFrame(orbitAnimationRef.current ?? 0);
                   setCameraMoved(true);
                 }
                 gestureRef.current.pinch = dist;
@@ -408,8 +546,12 @@ export function LiveAvatarCall({
             }
             if (gestureRef.current.dragged) {
               const orbit = cameraOrbitRef.current;
+              // Limits keep the whole body in frame: no extreme close-up
+              // or sideways orbit that loses him out of shot.
               orbit.azimuth = Math.max(-0.8, Math.min(0.8, orbit.azimuth - dx * 0.005));
-              orbit.elevation = Math.max(-0.12, Math.min(0.42, orbit.elevation + dy * 0.003));
+              orbit.elevation = Math.max(-0.04, Math.min(0.4, orbit.elevation + dy * 0.003));
+              userCameraRef.current = true;
+              window.cancelAnimationFrame(orbitAnimationRef.current ?? 0);
               setCameraMoved(true);
             }
           }}
@@ -463,7 +605,8 @@ export function LiveAvatarCall({
               />
             </Suspense>
           </div>
-          {companion.sleeping && <span className="live-companion-zzz" aria-hidden="true">Z z z</span>}
+          {/* Sleep "Z z z" lives in the 3D scene, anchored above his head
+              in the bed (live-bedroom-scene), not floating in the UI. */}
           {cameraMoved && (
             <button
               type="button"
@@ -472,8 +615,15 @@ export function LiveAvatarCall({
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
-                cameraOrbitRef.current = { azimuth: 0, elevation: 0, zoom: 1 };
-                setCameraMoved(false);
+                userCameraRef.current = false;
+                if (companion.sleeping) {
+                  sleepFramingRef.current = true;
+                  animateOrbitTo(sleepOrbit());
+                } else {
+                  sleepFramingRef.current = false;
+                  animateOrbitTo({ ...defaultOrbitRef.current });
+                  setCameraMoved(false);
+                }
               }}
               data-testid="button-recenter-camera"
             >

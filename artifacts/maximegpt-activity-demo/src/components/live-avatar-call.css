@@ -418,8 +418,9 @@
 }
 
 .live-vrm-notice--error {
-  top: auto;
-  bottom: 62px;
+  top: calc(max(10px, env(safe-area-inset-top)) + 64px);
+  bottom: auto;
+  z-index: 9;
   border-color: #ff92924f;
   color: #ffc3c5;
   border-radius: 12px;
@@ -1154,11 +1155,11 @@
 
 .live-vrm-placeholder {
   position: absolute;
-  z-index: 4;
-  bottom: 18px;
+  z-index: 8;
+  top: min(calc(50% + 118px), calc(100% - 84px));
   left: 50%;
   display: grid;
-  width: min(260px, 78%);
+  width: min(300px, 84%);
   justify-items: center;
   gap: 8px;
   padding: 11px 16px;
@@ -1293,11 +1294,8 @@
 .live-companion-reaction--play .live-avatar-video,
 .live-companion-reaction--compliment .live-avatar-video,
 .live-companion-reaction--wake .live-avatar-video { animation: live-companion-hop 900ms ease-in-out; }
-.live-companion-zzz {
-  position: absolute; z-index: 4; top: 24%; left: 58%; color: #d8dee8;
-  font-size: 22px; font-weight: 700; letter-spacing: 0.2em; text-shadow: 0 2px 14px #000a;
-  animation: live-companion-float 2.6s ease-in-out infinite; pointer-events: none;
-}
+/* Sleep "Z z z" is a 3D sprite anchored above his head in the bed
+   (live-bedroom-scene.ts), so it follows him from every angle. */
 .live-companion-floater {
   position: absolute; z-index: 4; bottom: 42%; font-size: 26px; pointer-events: none;
   animation: live-companion-rise 2.3s ease-out forwards;
@@ -1306,10 +1304,6 @@
   0% { transform: translateY(0) scale(0.7); opacity: 0; }
   18% { opacity: 1; }
   100% { transform: translateY(-150px) scale(1.15); opacity: 0; }
-}
-@keyframes live-companion-float {
-  0%, 100% { transform: translateY(0); opacity: 0.75; }
-  50% { transform: translateY(-10px); opacity: 1; }
 }
 .live-companion-top {
   position: absolute; z-index: 6; top: max(10px, env(safe-area-inset-top));
@@ -1343,6 +1337,7 @@
   left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px);
 }
 .live-companion-bottom {
+  transition: opacity 300ms ease, transform 300ms ease, visibility 300ms;
   position: absolute; z-index: 6; left: 0; right: 0;
   bottom: max(10px, env(safe-area-inset-bottom));
   display: flex; flex-direction: column; align-items: center; gap: 10px;
@@ -1416,7 +1411,7 @@
   .live-companion-bubble p { font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-companion-floater, .live-companion-zzz,
+  .live-companion-floater,
   .live-companion-reaction--feed .live-avatar-video,
   .live-companion-reaction--pet .live-avatar-video,
   .live-companion-reaction--play .live-avatar-video,
@@ -1433,3 +1428,18 @@
   border: 1px solid rgba(255, 217, 122, 0.45);
   backdrop-filter: blur(6px); cursor: pointer;
 }
+
+/* Loading: clean full-screen plush + progress. The dialogue bubble and
+   action bar stay hidden until the 3D character is ready (or the load
+   is declared slow), so nothing ever overlaps the loader. */
+.live-companion-stage--loading .live-companion-bottom {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(14px);
+  pointer-events: none;
+}
+.live-companion-stage--loading .live-avatar-scene { cursor: default; }
+.live-companion-stage--loading .live-vrm-fallback .avatar-character {
+  width: min(62vw, 260px);
+}
+.live-companion-stage--loading .live-avatar-aura { opacity: 0.85; }

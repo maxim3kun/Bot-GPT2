@@ -9,16 +9,15 @@ import {
 } from './live-room-autonomy.ts';
 import {
   LIVE_BEDROOM_BED_APPROACH_X_RATIO,
+  LIVE_BEDROOM_CAMERA_SPOT,
   LIVE_BEDROOM_BED_APPROACH_Z_RATIO,
   LIVE_BEDROOM_BED_X_RATIO,
   LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO,
   LIVE_BEDROOM_BED_Z_RATIO,
   LIVE_BEDROOM_BED_SURFACE_Y_RATIO,
   LIVE_BEDROOM_BED_SLEEP_Y_RATIO,
-  LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO,
   LIVE_BEDROOM_BED_LENGTH_RATIO,
   LIVE_BEDROOM_BED_WIDTH_RATIO,
-  LIVE_BEDROOM_BED_X_RATIO,
   LIVE_BEDROOM_CHAIR_Z_RATIO,
   LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO,
   LIVE_BEDROOM_DESK_STAND_Z_RATIO,
@@ -621,4 +620,57 @@ test('sleeping body lies on the mattress, inside the bed, above the floor', () =
   const bedLeft = LIVE_BEDROOM_BED_X_RATIO - LIVE_BEDROOM_BED_LENGTH_RATIO / 2;
   const bedRight = LIVE_BEDROOM_BED_X_RATIO + LIVE_BEDROOM_BED_LENGTH_RATIO / 2;
   assert.ok(headX > bedLeft && feetX < bedRight, `head ${headX} feet ${feetX} bed ${bedLeft}..${bedRight}`);
+});
+
+import {
+  fallbackWeather,
+  parseOpenMeteo,
+  weatherKindFromWmoCode,
+  weatherThought,
+} from './live-weather.ts';
+
+test('camera visit spot is close to the viewers and clear of furniture', () => {
+  const obstacles = [
+    { minX: 0.9, maxX: 1.86, minZ: -0.78, maxZ: -0.26 },
+    { minX: 0.6, maxX: 1.2, minZ: -0.82, maxZ: -0.22 },
+    { minX: -2.2, maxX: -0.8, minZ: -0.95, maxZ: -0.15 },
+    { minX: 1.85, maxX: 2.75, minZ: -0.95, maxZ: -0.2 },
+  ];
+  for (const o of obstacles) {
+    const inside = LIVE_BEDROOM_CAMERA_SPOT.x > o.minX && LIVE_BEDROOM_CAMERA_SPOT.x < o.maxX
+      && LIVE_BEDROOM_CAMERA_SPOT.z > o.minZ && LIVE_BEDROOM_CAMERA_SPOT.z < o.maxZ;
+    assert.equal(inside, false);
+  }
+  // In front of the rug (z 0.34), centre-frame: a real approach.
+  assert.ok(LIVE_BEDROOM_CAMERA_SPOT.z > 0.6);
+  assert.ok(Math.abs(LIVE_BEDROOM_CAMERA_SPOT.x) < 0.6);
+});
+
+test('weather: WMO codes map to renderable skies', () => {
+  assert.equal(weatherKindFromWmoCode(0), 'clear');
+  assert.equal(weatherKindFromWmoCode(3), 'cloudy');
+  assert.equal(weatherKindFromWmoCode(45), 'fog');
+  assert.equal(weatherKindFromWmoCode(61), 'rain');
+  assert.equal(weatherKindFromWmoCode(80), 'rain');
+  assert.equal(weatherKindFromWmoCode(73), 'snow');
+  assert.equal(weatherKindFromWmoCode(95), 'storm');
+});
+
+test('weather: Open-Meteo payload parses, garbage is rejected', () => {
+  const parsed = parseOpenMeteo({
+    current: { temperature_2m: 4.1, weather_code: 61, is_day: 1, cloud_cover: 100 },
+  });
+  assert.deepEqual(parsed, {
+    kind: 'rain', isDay: true, cloudCover: 1, temperatureC: 4.1, estimated: false,
+  });
+  assert.equal(parseOpenMeteo(null), null);
+  assert.equal(parseOpenMeteo({ current: {} }), null);
+  assert.match(weatherThought(parsed!).fr, /pleut/);
+});
+
+test('weather: hour-only fallback follows Europe/Paris day and night', () => {
+  // 2026-12-12 12:00 Paris = 11:00 UTC; 02:00 Paris = 01:00 UTC.
+  assert.equal(fallbackWeather(new Date(Date.UTC(2026, 11, 12, 11))).isDay, true);
+  assert.equal(fallbackWeather(new Date(Date.UTC(2026, 11, 12, 1))).isDay, false);
+  assert.equal(fallbackWeather(new Date(Date.UTC(2026, 11, 12, 11))).estimated, true);
 });

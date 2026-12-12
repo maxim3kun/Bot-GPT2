@@ -6,13 +6,25 @@
 // visitor interactions politely interrupt whatever he was doing.
 // Deliberately simple: one in-memory state, advanced lazily on each
 // read/action, optionally persisted as a single Mongo document.
+// Presence: every client poll/interaction timestamps a visitor, but
+// visitor experience wins over saving compute (which is tiny anyway):
+// by day he lives his normal life even unwatched, so arrivals never
+// find him systematically asleep. He only parks dormant in bed at
+// night (Europe/Paris) or after a very long absence; then there is no
+// timer, no simulation loop and no decay computation while absent —
+// the next visitor's read settles the absence in closed form and
+// does NOT wake him at night: during sleep hours he stays in bed
+// (the Réveiller button, or being disturbed repeatedly, gets him up);
+// by day the next visitor wakes him immediately. The Discord bot
+// process itself keeps running
+// on Railway regardless; this only stops companion compute.
 
 export type CompanionActionKind =
   | "feed" | "pet" | "play" | "compliment" | "sleep" | "wake" | "move";
 
 export type CompanionActivityKind =
   | "idle" | "stroll" | "window" | "desk" | "snack" | "play" | "stretch"
-  | "bed" | "sleeping" | "waking";
+  | "camera" | "bed" | "sleeping" | "waking";
 
 export interface CompanionPosition {
   /** Room coordinates in avatar-height units, matching the 3D scene. */
@@ -56,6 +68,10 @@ export interface SharedCompanionState {
   seq: number;
   updatedAt: number;
   serverNow: number;
+  /** True while parked asleep because nobody has visited for a while. */
+  dormant?: boolean;
+  dormantSince?: number | null;
+  lastPresenceAt?: number | null;
 }
 
 interface CompanionInternal {
@@ -76,7 +92,19 @@ interface CompanionInternal {
   pendingDurationMs?: number;
   pendingSleepMs?: number;
   pausedUntil: number;
+  lastActivityKind: CompanionActivityKind | null;
   wakeCooldownUntil: number;
+  lastPresenceAt: number | null;
+  dormant: boolean;
+  dormantSince: number | null;
+  returnToBedAfterWaking: boolean;
+  /** Night disturbances (voice/interactions while asleep) in a window. */
+  disturbanceCount: number;
+  disturbanceWindowStart: number;
+  /** While > now, his bubble weakly asks not to be disturbed. */
+  disturbedUntil: number;
+  /** While > now, he is up but grumpy after being forced awake. */
+  grumpyUntil: number;
   lastAction: CompanionLastAction | null;
   seq: number;
   updatedAt: number;
@@ -95,10 +123,20 @@ const SPOTS: Record<string, { x: number; z: number; face: number }> = {
   desk: { x: 1.22, z: -0.12, face: Math.PI },
   window: { x: 0.6, z: -0.38, face: Math.PI },
   rug: { x: 0.88, z: 0.34, face: 0 },
+  // Close to the viewers, centre-frame in the open front of the room,
+  // clear of every furniture footprint: he comes to say hi to the camera.
+  camera: { x: 0.35, z: 0.78, face: 0 },
   bed: { x: -1.05, z: 0.02, face: Math.PI },
   open: { x: 0.85, z: 0.02, face: 0 },
 };
 const LANE_Z = 0.08;
+// Clients poll every 2s while watching. 8 minutes of silence means the
+// site/Activity is really empty (a tab switch or a Discord relaunch
+// takes seconds, not minutes). Even then he only parks dormant at
+// night or after LONG_ABSENCE_MS away; a daytime absence of a few
+// hours just lives on, simulated lazily on the next read.
+export const PRESENCE_TIMEOUT_MS = 8 * 60_000;
+export const LONG_ABSENCE_MS = 6 * 3_600_000;
 const STROLL_SPEED = 0.26; // avatar heights per second, a slow companion stroll
 const TURN_RATE = 1.7; // rad/s: he turns in place instead of snapping around
 // Internal gauges stay fractional (rounding each simulation step would
@@ -123,7 +161,8 @@ const THOUGHTS: Record<CompanionActivityKind, { travelling: [string, string]; do
   idle: { travelling: ["Je me promène un peu…", "Just wandering a bit…"], doing: ["Je profite du calme.", "Enjoying the quiet."] },
   stroll: { travelling: ["Petite promenade dans la chambre.", "A little stroll around the room."], doing: ["Ça fait du bien de bouger.", "Feels good to move."] },
   window: { travelling: ["Je vais regarder par la fenêtre.", "Going to look out the window."], doing: ["Le ciel est joli ce soir…", "The sky looks lovely…"] },
-  desk: { travelling: ["Je vais à mon bureau.", "Heading to my desk."], doing: ["Je bricole sur mon ordinateur.", "Tinkering on my computer."] },
+  desk: { travelling: ["Je vais regarder un live sur mon PC.", "Going to watch a stream on my PC."], doing: ["Je regarde un live, le chat défile…", "Watching a stream, chat is flying…"] },
+  camera: { travelling: ["Je viens vous voir de plus près…", "Coming closer to say hi…"], doing: ["Coucou, vous êtes là ?", "Hey, are you there?"] },
   snack: { travelling: ["J’ai un petit creux, je vais grignoter.", "A bit peckish, time for a snack."], doing: ["Miam, un petit en-cas.", "Yum, a little snack."] },
   play: { travelling: ["Envie de jouer un peu !", "I feel like playing!"], doing: ["On s’amuse bien ici !", "Having fun here!"] },
   stretch: { travelling: ["Je vais m’étirer un peu.", "Going to stretch a little."], doing: ["Aaah, ça détend.", "Aaah, that feels good."] },
@@ -147,14 +186,14 @@ export class SharedCompanion {
     this.onChange = options.onChange;
     const now = options.now ?? Date.now();
     const restored = options.restored ?? null;
-    const sleeping = Boolean(restored?.sleeping);
+    const sleeping = Boolean(restored?.sleeping) || Boolean(restored?.dormant);
     this.state = {
       fullness: clampGauge(restored?.fullness ?? 70),
       mood: clampGauge(restored?.mood ?? 75),
       energy: clampGauge(restored?.energy ?? 80),
       sleeping,
       x: sleeping ? SPOTS.bed!.x : clamp(Number(restored?.position?.x ?? SPOTS.desk!.x), -1.2, 1.6),
-      z: sleeping ? SPOTS.bed!.z : clamp(Number(restored?.position?.z ?? SPOTS.desk!.z), -0.5, 0.55),
+      z: sleeping ? SPOTS.bed!.z : clamp(Number(restored?.position?.z ?? SPOTS.desk!.z), -0.5, 0.85),
       heading: Number(restored?.position?.heading ?? 0),
       speed: 0,
       vx: 0,
@@ -164,17 +203,164 @@ export class SharedCompanion {
       activityUntil: now + 4_000,
       faceHeading: null,
       pausedUntil: 0,
+      lastActivityKind: null,
       wakeCooldownUntil: 0,
+      lastPresenceAt: restored?.lastPresenceAt ?? restored?.updatedAt ?? now,
+      dormant: Boolean(restored?.dormant),
+      dormantSince: restored?.dormantSince ?? null,
+      returnToBedAfterWaking: false,
+      disturbanceCount: 0,
+      disturbanceWindowStart: 0,
+      disturbedUntil: 0,
+      grumpyUntil: 0,
       lastAction: restored?.lastAction ?? null,
       seq: Number(restored?.seq ?? 0),
       updatedAt: Number(restored?.updatedAt ?? now),
     };
   }
 
-  /** Advance his autonomous life to `now`, then snapshot. */
-  snapshot(now = Date.now()): SharedCompanionState {
+  /**
+   * Advance his autonomous life to `now`, then snapshot. A normal read
+   * is a visitor poll, so it counts as presence (and wakes him if he
+   * was parked dormant). Pass { present: false } for a server-side
+   * peek that must not wake him: after a long absence that returns the
+   * frozen dormant snapshot in O(1), with no simulation at all.
+   */
+  snapshot(now = Date.now(), options: { present?: boolean } = {}): SharedCompanionState {
+    if (options.present === false) {
+      this.settleDormantIfAbsent(now);
+      if (!this.state.dormant) this.advance(now);
+      return this.toPublic(now);
+    }
+    const transitioned = this.registerPresence(now, true);
     this.advance(now);
-    return this.toPublic(now);
+    const snapshot = this.toPublic(now);
+    // Persist only real transitions (dormant wake), never plain polls.
+    if (transitioned) this.onChange?.(snapshot);
+    return snapshot;
+  }
+
+  /** Park him asleep in bed once nobody has visited for the timeout. */
+  private settleDormantIfAbsent(now: number): boolean {
+    const s = this.state;
+    if (s.dormant || s.lastPresenceAt === null) return false;
+    const absentMs = now - s.lastPresenceAt;
+    if (absentMs <= PRESENCE_TIMEOUT_MS) return false;
+    // Daytime, merely unwatched: he keeps living (lazy simulation on
+    // read), so a visitor never arrives to a systematically sleeping
+    // companion. Park only at night or after a very long absence.
+    const night = isNightHour(parisHourAt(now));
+    if (!night && absentMs < LONG_ABSENCE_MS) return false;
+    const since = s.lastPresenceAt + PRESENCE_TIMEOUT_MS;
+    // Live out the last unwatched minutes (bounded by the timeout),
+    // then he takes himself to bed. Nobody sees the move, so the
+    // position is set directly instead of simulating the walk.
+    this.advance(since);
+    s.dormant = true;
+    s.dormantSince = since;
+    s.sleeping = true;
+    s.activity = "sleeping";
+    s.activityUntil = since + 12 * 3_600_000;
+    s.x = SPOTS.bed!.x;
+    s.z = SPOTS.bed!.z;
+    s.heading = 0;
+    s.faceHeading = null;
+    s.path = [];
+    s.speed = 0;
+    s.vx = 0;
+    s.vz = 0;
+    s.pendingDurationMs = undefined;
+    s.pendingSleepMs = undefined;
+    s.returnToBedAfterWaking = false;
+    s.updatedAt = since;
+    return true;
+  }
+
+  /**
+   * A visitor is here (poll or interaction). If he was dormant, apply
+   * the whole absence's sleep to the gauges in closed form — the same
+   * rates step() uses while sleeping, without iterating — and wake
+   * him gently. Returns true when a transition happened.
+   */
+  private registerPresence(now: number, wakeTransition: boolean, explicitWake = false): boolean {
+    const s = this.state;
+    let transitioned = this.settleDormantIfAbsent(now);
+    // Sleep hours: a visitor merely arriving/polling does not wake
+    // him. He stays dormant in bed until morning, the Réveiller
+    // button, or repeated disturbance (see disturb()).
+    if (s.dormant && !explicitWake && isNightHour(parisHourAt(now))) {
+      s.lastPresenceAt = now;
+      return transitioned;
+    }
+    if (s.dormant) {
+      const hours = Math.max(0, now - (s.dormantSince ?? now)) / 3_600_000;
+      s.fullness = clampGauge(s.fullness - hours * 5);
+      s.mood = clampGauge(s.mood - hours * 2);
+      s.energy = clampGauge(s.energy + hours * 30);
+      s.dormant = false;
+      s.dormantSince = null;
+      s.sleeping = false;
+      s.path = [];
+      s.speed = 0;
+      s.vx = 0;
+      s.vz = 0;
+      s.faceHeading = 0;
+      // Explicit night wake (Réveiller button): he gets up properly
+      // and stays up a while. By day he gets up and lives, without
+      // marching straight back to sleep.
+      s.returnToBedAfterWaking = false;
+      s.wakeCooldownUntil = now + 15 * 60_000;
+      s.activity = wakeTransition ? "waking" : "idle";
+      s.activityUntil = now + 3_500;
+      s.updatedAt = now;
+      transitioned = true;
+    }
+    s.lastPresenceAt = now;
+    return transitioned;
+  }
+
+  /**
+   * Someone talks to him / pokes him while he sleeps at night.
+   * First times he stays in bed and weakly asks not to be disturbed;
+   * if it keeps happening (3 times within 10 minutes) he gets out of
+   * bed grumpy, then calms down. Returns what happened so the voice
+   * route can answer in kind. By day, or awake: no effect.
+   */
+  disturb(now = Date.now()): "none" | "disturbed" | "forced" {
+    const s = this.state;
+    this.settleDormantIfAbsent(now);
+    s.lastPresenceAt = now;
+    if (!s.sleeping || !isNightHour(parisHourAt(now))) return "none";
+    if (now - s.disturbanceWindowStart > 10 * 60_000) {
+      s.disturbanceWindowStart = now;
+      s.disturbanceCount = 0;
+    }
+    s.disturbanceCount += 1;
+    if (s.disturbanceCount >= 3) {
+      // Too much: he gets up, not happy at first, then calms down.
+      const hours = s.dormant && s.dormantSince
+        ? Math.max(0, now - s.dormantSince) / 3_600_000 : 0;
+      s.energy = clampGauge(s.energy + hours * 30);
+      s.dormant = false;
+      s.dormantSince = null;
+      s.sleeping = false;
+      s.disturbanceCount = 0;
+      s.disturbedUntil = 0;
+      s.grumpyUntil = now + 2 * 60_000;
+      s.mood = clampGauge(s.mood - 8);
+      s.activity = "waking";
+      s.activityUntil = now + 4_000;
+      s.faceHeading = 0;
+      s.path = [];
+      s.wakeCooldownUntil = now + 5 * 60_000;
+      s.updatedAt = now;
+      this.onChange?.(this.toPublic(now));
+      return "forced";
+    }
+    s.disturbedUntil = now + 8_000;
+    s.updatedAt = now;
+    this.onChange?.(this.toPublic(now));
+    return "disturbed";
   }
 
   act(
@@ -182,9 +368,28 @@ export class SharedCompanion {
     input: { food?: string; xRatio?: number; yRatio?: number; id?: string } = {},
     now = Date.now(),
   ): SharedCompanionState {
+    // Interacting is presence too. Only the explicit Réveiller
+    // button wakes a dormant companion at night; other pokes while
+    // he sleeps at night count as disturbances, not a wake-up.
+    this.registerPresence(now, false, kind === "wake");
     this.advance(now);
     const s = this.state;
     const wasSleeping = s.sleeping;
+    if (wasSleeping && kind !== "wake" && kind !== "sleep"
+      && isNightHour(parisHourAt(now))) {
+      this.disturb(now);
+      s.seq += 1;
+      s.lastAction = {
+        kind,
+        id: typeof input.id === "string" ? input.id.slice(0, 64) : "",
+        at: now,
+        seq: s.seq,
+      };
+      s.updatedAt = now;
+      const snapshot = this.toPublic(now);
+      this.onChange?.(snapshot);
+      return snapshot;
+    }
     // A visitor interaction politely interrupts his current activity.
     if (kind !== "move") {
       s.path = [];
@@ -296,13 +501,20 @@ export class SharedCompanion {
 
   private goTo(kind: CompanionActivityKind, spotName: string, now: number, durationMs: number): void {
     const s = this.state;
+    s.lastActivityKind = kind;
     const spot = SPOTS[spotName]!;
     s.activity = kind;
     s.faceHeading = spot.face;
     s.path = Math.hypot(spot.x - s.x, spot.z - s.z) < 0.05 ? [] : this.planPath(spot);
-    // The activity clock starts on arrival; until then this is a deadline.
-    s.activityUntil = now + durationMs + 30_000;
-    s.pendingDurationMs = durationMs;
+    if (s.path.length === 0) {
+      // Already there: the activity clock starts immediately.
+      s.activityUntil = now + durationMs;
+      s.pendingDurationMs = undefined;
+    } else {
+      // The activity clock starts on arrival; until then this is a deadline.
+      s.activityUntil = now + durationMs + 30_000;
+      s.pendingDurationMs = durationMs;
+    }
   }
 
   private chooseActivity(now: number): void {
@@ -320,21 +532,30 @@ export class SharedCompanion {
       return;
     }
     if (s.mood < 40) {
-      if (this.random() < 0.5) this.goTo("play", "rug", now, seconds(20, 35));
-      else this.goTo("window", "window", now, seconds(20, 35));
+      // Low mood: play, look outside, or come seek the viewers' company.
+      const pick = this.random();
+      if (pick < 0.4) this.goTo("play", "rug", now, seconds(20, 35));
+      else if (pick < 0.75) this.goTo("window", "window", now, seconds(20, 35));
+      else this.goTo("camera", "camera", now, seconds(18, 30));
       return;
     }
+    // A streamer's day: mostly desk/window, regular strolls and play,
+    // and roughly one visit in eight he walks up to the camera to say
+    // hi — never twice in a row, so it stays a little event.
     const roll = this.random();
-    if (roll < 0.24) this.goTo("desk", "desk", now, seconds(35, 70));
-    else if (roll < 0.44) this.goTo("window", "window", now, seconds(25, 50));
-    else if (roll < 0.62) this.goTo("stroll", this.random() < 0.5 ? "rug" : "open", now, seconds(12, 25));
-    else if (roll < 0.78) this.goTo("play", "rug", now, seconds(20, 40));
+    if (roll < 0.2) this.goTo("desk", "desk", now, seconds(35, 70));
+    else if (roll < 0.38) this.goTo("window", "window", now, seconds(25, 50));
+    else if (roll < 0.5 && s.lastActivityKind !== "camera") this.goTo("camera", "camera", now, seconds(18, 30));
+    else if (roll < 0.66) this.goTo("stroll", this.random() < 0.5 ? "rug" : "open", now, seconds(12, 25));
+    else if (roll < 0.8) this.goTo("play", "rug", now, seconds(20, 40));
     else if (roll < 0.9 && s.fullness < 72) this.goTo("snack", "desk", now, seconds(15, 25));
-    else this.goTo("stretch", "open", now, seconds(12, 20));
+    else if (roll < 0.96) this.goTo("stretch", "open", now, seconds(12, 20));
+    else this.goTo("stroll", "rug", now, seconds(12, 25));
   }
 
   private advance(now: number): void {
     const s = this.state;
+    if (s.dormant) return; // parked asleep: no simulation while absent
     if (now <= s.updatedAt) return;
     let cursor = s.updatedAt;
     // Step the simulation so long unwatched gaps still live a coherent life
@@ -432,6 +653,10 @@ export class SharedCompanion {
       case "window":
         s.mood = clampGauge(s.mood + dt * 0.09);
         break;
+      case "camera":
+        // Saying hi to the viewers cheers him up.
+        s.mood = clampGauge(s.mood + dt * 0.14);
+        break;
       case "play":
         s.mood = clampGauge(s.mood + dt * 0.22);
         s.energy = clampGauge(s.energy - dt * 0.1);
@@ -452,6 +677,12 @@ export class SharedCompanion {
         // Sleep at least a while; morning/energy rules above wake him.
         s.activityUntil = now + (s.pendingSleepMs ?? 20 * 60_000);
         s.pendingSleepMs = undefined;
+      } else if (s.activity === "waking" && s.returnToBedAfterWaking) {
+        s.returnToBedAfterWaking = false;
+        this.goTo("bed", "bed", now, 15_000);
+        const hour = parisHourAt(now);
+        const untilMorningMs = Math.max(20 * 60_000, ((7 - hour + 24) % 24) * 3_600_000);
+        s.pendingSleepMs = untilMorningMs;
       } else {
         this.chooseActivity(now);
       }
@@ -471,7 +702,11 @@ export class SharedCompanion {
   private toPublic(now: number): SharedCompanionState {
     const s = this.state;
     const travelling = s.path.length > 0 && !s.sleeping;
-    const thought = THOUGHTS[s.activity][travelling ? "travelling" : "doing"];
+    const thought: [string, string] = s.sleeping && now < s.disturbedUntil
+      ? ["Mmm… ne me dérange pas, je dors…", "Mmm… please don't disturb me, I'm sleeping…"]
+      : !s.sleeping && now < s.grumpyUntil
+        ? ["Grr… je suis réveillé, mais je suis pas content…", "Grr… I'm up, but I'm not happy about it…"]
+        : THOUGHTS[s.activity][travelling ? "travelling" : "doing"];
     return {
       fullness: Math.round(s.fullness),
       mood: Math.round(s.mood),
@@ -496,6 +731,9 @@ export class SharedCompanion {
         until: s.activityUntil,
       },
       lastAction: s.lastAction,
+      dormant: s.dormant,
+      dormantSince: s.dormantSince,
+      lastPresenceAt: s.lastPresenceAt,
       seq: s.seq,
       updatedAt: s.updatedAt,
       serverNow: now,
