@@ -14,6 +14,10 @@ import {
   LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO,
   LIVE_BEDROOM_BED_Z_RATIO,
   LIVE_BEDROOM_BED_SURFACE_Y_RATIO,
+  LIVE_BEDROOM_BED_SLEEP_Y_RATIO,
+  LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO,
+  LIVE_BEDROOM_BED_LENGTH_RATIO,
+  LIVE_BEDROOM_BED_X_RATIO,
   LIVE_BEDROOM_CHAIR_Z_RATIO,
   LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO,
   LIVE_BEDROOM_DESK_STAND_Z_RATIO,
@@ -218,15 +222,15 @@ test('places the lying avatar on top of the mattress and inside its length', () 
   const height = 1.7;
   const bedCenterX = LIVE_BEDROOM_BED_X_RATIO * height;
   const rootX = LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO * height;
-  const mattressLeft = bedCenterX - 0.65 * height;
-  const mattressRight = bedCenterX + 0.65 * height;
+  const mattressLeft = bedCenterX - (LIVE_BEDROOM_BED_LENGTH_RATIO / 2) * height;
+  const mattressRight = bedCenterX + (LIVE_BEDROOM_BED_LENGTH_RATIO / 2) * height;
   const lyingAvatarLeft = rootX - height;
   const lyingAvatarRight = rootX;
   const mattressTop = LIVE_BEDROOM_BED_SURFACE_Y_RATIO * height;
 
   assert.ok(lyingAvatarLeft >= mattressLeft);
   assert.ok(lyingAvatarRight <= mattressRight);
-  assert.ok(Math.abs(mattressTop - 0.325 * height) < 1e-8);
+  assert.ok(Math.abs(mattressTop - 0.36 * height) < 1e-8);
   assert.ok(mattressTop > LIVE_BEDROOM_FLOOR_TOP_RATIO * height);
 });
 
@@ -540,4 +544,14 @@ test('hip swing moves each foot as far as the body travels per step (no surfing)
     assert.ok(pose.bodyBob <= 0);
   }
   assert.ok(maxHip >= 0.25 && maxKnee >= 0.4 && maxArm <= 0.2);
+});
+
+test('sleeping body lies on the mattress, inside the bed, above the floor', () => {
+  assert.ok(LIVE_BEDROOM_BED_SLEEP_Y_RATIO > LIVE_BEDROOM_BED_SURFACE_Y_RATIO);
+  assert.ok(LIVE_BEDROOM_BED_SURFACE_Y_RATIO > 0.3);
+  const feetX = LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO;
+  const headX = feetX - 1; // body extends one height from the root when lying
+  const bedLeft = LIVE_BEDROOM_BED_X_RATIO - LIVE_BEDROOM_BED_LENGTH_RATIO / 2;
+  const bedRight = LIVE_BEDROOM_BED_X_RATIO + LIVE_BEDROOM_BED_LENGTH_RATIO / 2;
+  assert.ok(headX > bedLeft && feetX < bedRight, `head ${headX} feet ${feetX} bed ${bedLeft}..${bedRight}`);
 });

@@ -43,9 +43,14 @@ export const LIVE_BEDROOM_RUG_SURFACE_OFFSET_RATIO = 0.002;
 export const LIVE_BEDROOM_BED_X_RATIO =
   LIVE_BEDROOM_DESK_X_RATIO - LIVE_BEDROOM_WINDOW_DISTANCE_RATIO - 0.82;
 export const LIVE_BEDROOM_BED_Z_RATIO = -0.61;
-// Mattress center is 0.25h with a thickness of 0.15h: its top is 0.325h.
-export const LIVE_BEDROOM_BED_SURFACE_Y_RATIO = 0.325;
-export const LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO = LIVE_BEDROOM_BED_X_RATIO + 0.62;
+// Mattress center is 0.27h with a thickness of 0.18h: its top is 0.36h.
+// The sleep root sits a body half-thickness above that so he lies ON the
+// mattress, visible, never sunk into it or the floor.
+export const LIVE_BEDROOM_BED_SURFACE_Y_RATIO = 0.36;
+export const LIVE_BEDROOM_BED_SLEEP_Y_RATIO = 0.42;
+export const LIVE_BEDROOM_BED_LENGTH_RATIO = 1.5;
+export const LIVE_BEDROOM_BED_WIDTH_RATIO = 0.7;
+export const LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO = LIVE_BEDROOM_BED_X_RATIO + 0.66;
 export const LIVE_BEDROOM_BED_APPROACH_X_RATIO = LIVE_BEDROOM_BED_X_RATIO + 0.66;
 export const LIVE_BEDROOM_BED_APPROACH_Z_RATIO = LIVE_BEDROOM_BED_Z_RATIO + 0.48;
 
@@ -565,25 +570,35 @@ export function createLiveBedroomScene(avatarHeight: number, windowX: number): L
     }
   }
 
-  // A low bed anchors the room as a bedroom; it sits to the side and behind the walk lane.
+  // A proper bed: wooden frame with legs, headboard at the head end
+  // (left), thick mattress, pillow under the head, folded duvet. Sized
+  // 1.5h long so the whole body lies on it with room to spare.
   const bedX = LIVE_BEDROOM_BED_X_RATIO * h;
   const bedZ = LIVE_BEDROOM_BED_Z_RATIO * h;
-  makeRoundedBox('bed-frame', [1.32 * h, 0.18 * h, 0.62 * h], [bedX, 0.13 * h, bedZ], 0x4a3428, 0.82, 0.035 * h);
-  makeRoundedBox('bed-mattress', [1.3 * h, 0.15 * h, 0.6 * h], [bedX, 0.25 * h, bedZ], 0xf0ede6, 0.98, 0.05 * h, fabricTexture);
-  makeRoundedBox('bed-cover', [0.67 * h, 0.045 * h, 0.57 * h], [bedX + 0.16 * h, 0.34 * h, bedZ + 0.015 * h], 0x71869a, 0.96, 0.028 * h, fabricTexture);
+  const bedL = LIVE_BEDROOM_BED_LENGTH_RATIO * h;
+  const bedW = LIVE_BEDROOM_BED_WIDTH_RATIO * h;
+  const frameWood = 0x6b4a33;
+  makeRoundedBox('bed-frame', [bedL, 0.14 * h, bedW], [bedX, 0.15 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    makeRoundedBox(`bed-leg-${sx}-${sz}`, [0.07 * h, 0.1 * h, 0.07 * h],
+      [bedX + sx * (bedL / 2 - 0.08 * h), 0.05 * h, bedZ + sz * (bedW / 2 - 0.08 * h)], frameWood, 0.8, 0.02 * h, woodTexture);
+  }
+  makeRoundedBox('bed-headboard', [0.08 * h, 0.72 * h, bedW], [bedX - bedL / 2 - 0.02 * h, 0.44 * h, bedZ], frameWood, 0.8, 0.03 * h, woodTexture);
+  makeRoundedBox('bed-footboard', [0.06 * h, 0.34 * h, bedW], [bedX + bedL / 2 + 0.01 * h, 0.26 * h, bedZ], frameWood, 0.8, 0.025 * h, woodTexture);
+  makeRoundedBox('bed-mattress', [bedL - 0.04 * h, 0.18 * h, bedW - 0.04 * h], [bedX, 0.27 * h, bedZ], 0xf3efe6, 0.98, 0.05 * h, fabricTexture);
+  makeRoundedBox('bed-pillow', [0.34 * h, 0.1 * h, 0.44 * h], [bedX - 0.52 * h, 0.4 * h, bedZ], 0xf7f3ea, 0.98, 0.045 * h, fabricTexture);
+  makeRoundedBox('bed-duvet', [0.92 * h, 0.07 * h, bedW - 0.02 * h], [bedX + 0.24 * h, 0.385 * h, bedZ], 0x7d93a8, 0.96, 0.035 * h, fabricTexture);
+  makeRoundedBox('bed-duvet-fold', [0.16 * h, 0.09 * h, bedW - 0.02 * h], [bedX - 0.18 * h, 0.4 * h, bedZ], 0x93a9bc, 0.96, 0.04 * h, fabricTexture);
   const sleepCover = makeRoundedBox(
     'sleep-duvet',
-    [0.96 * h, 0.09 * h, 0.57 * h],
-    [bedX + 0.1 * h, 0.4 * h, bedZ],
-    0x829293,
+    [0.98 * h, 0.1 * h, bedW - 0.01 * h],
+    [bedX + 0.22 * h, 0.45 * h, bedZ],
+    0x7d93a8,
     0.96,
-    0.035 * h,
+    0.045 * h,
     fabricTexture,
   );
   sleepCover.visible = false;
-  makeRoundedBox('bed-pillow', [0.31 * h, 0.08 * h, 0.22 * h], [bedX - 0.3 * h, 0.36 * h, bedZ + 0.11 * h], 0xede8de, 0.98, 0.035 * h, fabricTexture);
-  makeRoundedBox('bed-headboard', [1.08 * h, 0.48 * h, 0.07 * h], [bedX, 0.39 * h, bedZ - 0.33 * h], 0x4a3428, 0.82, 0.035 * h, fabricTexture);
-
 
   // Warm string lights sagging along the back wall + hanging star
   // lanterns: the room reads finished and cozy from every orbit angle.

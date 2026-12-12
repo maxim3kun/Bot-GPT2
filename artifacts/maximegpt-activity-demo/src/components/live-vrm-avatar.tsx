@@ -32,7 +32,7 @@ import {
   LIVE_BEDROOM_BED_APPROACH_X_RATIO,
   LIVE_BEDROOM_BED_APPROACH_Z_RATIO,
   LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO,
-  LIVE_BEDROOM_BED_SURFACE_Y_RATIO,
+  LIVE_BEDROOM_BED_SLEEP_Y_RATIO,
   LIVE_BEDROOM_BED_X_RATIO,
   LIVE_BEDROOM_BED_Z_RATIO,
   LIVE_BEDROOM_DESK_STAND_X_OFFSET_RATIO,
@@ -836,16 +836,18 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
         wasMoving = moving;
         if (bedPose) {
           const sleepRootX = avatarHeight * LIVE_BEDROOM_BED_SLEEP_ROOT_X_RATIO;
-          const sleepRootY = avatarHeight * LIVE_BEDROOM_BED_SURFACE_Y_RATIO;
+          const sleepRootY = avatarHeight * LIVE_BEDROOM_BED_SLEEP_Y_RATIO;
           const sleepRootZ = avatarHeight * LIVE_BEDROOM_BED_Z_RATIO;
           const standX = avatarHeight * LIVE_BEDROOM_BED_APPROACH_X_RATIO;
           const standZ = avatarHeight * LIVE_BEDROOM_BED_APPROACH_Z_RATIO;
           const targetSleepPose = fallingAsleep || sleeping;
           const poseDamping = 1.8;
           modelRoot.position.x = MathUtils.damp(modelRoot.position.x, targetSleepPose ? sleepRootX : standX, poseDamping, delta);
-          modelRoot.position.y = MathUtils.damp(modelRoot.position.y, targetSleepPose ? sleepRootY : roomFloorY, poseDamping, delta);
+          modelRoot.position.y = MathUtils.damp(modelRoot.position.y, targetSleepPose ? sleepRootY : roomFloorY, 3.2, delta);
           modelRoot.position.z = MathUtils.damp(modelRoot.position.z, targetSleepPose ? sleepRootZ : standZ, poseDamping, delta);
-          modelRoot.rotation.z = MathUtils.damp(modelRoot.rotation.z, targetSleepPose ? Math.PI / 2 : 0, poseDamping, delta);
+          const atBed = Math.hypot(modelRoot.position.x - sleepRootX, modelRoot.position.z - sleepRootZ) < avatarHeight * 0.3
+            && modelRoot.position.y > avatarHeight * 0.3;
+          modelRoot.rotation.z = MathUtils.damp(modelRoot.rotation.z, targetSleepPose && atBed ? Math.PI / 2 : 0, poseDamping, delta);
         } else {
           modelRoot.rotation.z = MathUtils.damp(modelRoot.rotation.z, 0, 5, delta);
         }
@@ -937,7 +939,7 @@ export function LiveVrmAvatar({ mode, audioLevel, blinking, happy, wanderingPaus
           monitorPositionX - modelRoot.position.x,
           monitorPositionZ - modelRoot.position.z,
         );
-        const facingTarget = (moving || wanderTarget || sharedPositionRef?.current
+        const facingTarget = (bedPose ? 0 : moving || wanderTarget || sharedPositionRef?.current
           ? wanderHeading
           : atWindow
             ? routeHeading
